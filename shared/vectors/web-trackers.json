@@ -1,0 +1,33 @@
+{
+  "description": "TrackerList.isTracker and neutralize. Mirrors Swift ContentRulesAndTrackerTests.",
+  "tracker": [
+    "https://abc.list-manage.com/track/open.php?u=1",
+    "http://mandrillapp.com/track/open.php?u=1",
+    "https://email.mailgun.org/o/abc123",
+    "https://pixel.mailtrack.io/anything.png",
+    "//click.sendgrid.net/wf/open?upn=1",
+    "https://shop.example/wf/open?id=1"
+  ],
+  "notTracker": [
+    "http://mandrillapp.com/x.png",
+    "https://img.mailgun.org/c/hero.png",
+    "https://notlist-manage.com/logo.png",
+    "https://cdn.example.com/logo.png",
+    "https://evil.test/?u=list-manage.com",
+    "data:image/gif;base64,AAAA",
+    "cid:logo"
+  ],
+  "neutralize": {
+    "html": "<img src=\"https://cdn.example.com/p.png\" width=\"1\" height=\"1\"><img src='https://cdn.example.com/q.png' style=\"width: 0px; height:0\"><img src=\"https://cdn.example.com/photo.png\" width=\"600\"><img src=\"https://a.list-manage.com/track/open.php\" width=\"40\"><img src=\"cid:logo\" width=\"1\">",
+    "count": 3,
+    "removed": [
+      "p.png",
+      "q.png",
+      "list-manage"
+    ],
+    "kept": [
+      "photo.png",
+      "cid:logo"
+    ]
+  }
+}

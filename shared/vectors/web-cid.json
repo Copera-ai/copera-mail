@@ -1,0 +1,60 @@
+{
+  "description": "CidRewriter. The mapper knows the ids logo and 'a b' and turns an id into x-gn://app/c/<id with spaces as %20>. Mirrors Swift CidRewriterTests.",
+  "known": [
+    "logo",
+    "a b"
+  ],
+  "cases": [
+    {
+      "html": "<img src=\"cid:logo\">",
+      "expected": "<img src=\"x-gn://app/c/logo\">"
+    },
+    {
+      "html": "<td background='cid:logo'>",
+      "expected": "<td background='x-gn://app/c/logo'>"
+    },
+    {
+      "html": "<video poster=\"CID:logo\">",
+      "expected": "<video poster=\"x-gn://app/c/logo\">"
+    },
+    {
+      "html": "<img srcset=\"cid:logo 1x, https://x.example/b.png 2x\">",
+      "expected": "<img srcset=\"x-gn://app/c/logo 1x, https://x.example/b.png 2x\">"
+    },
+    {
+      "html": "<div style=\"background:url('cid:logo') no-repeat\">",
+      "expected": "<div style=\"background:url(x-gn://app/c/logo) no-repeat\">"
+    },
+    {
+      "html": "<style>.a{background:url(cid:logo)}</style>",
+      "expected": "<style>.a{background:url(x-gn://app/c/logo)}</style>"
+    },
+    {
+      "html": "<img src=\"cid:a%20b\">",
+      "expected": "<img src=\"x-gn://app/c/a%20b\">"
+    },
+    {
+      "html": "<img src=\"cid:&#108;ogo\">",
+      "expected": "<img src=\"x-gn://app/c/logo\">"
+    },
+    {
+      "html": "<p>see cid:logo in the text</p>",
+      "expected": "<p>see cid:logo in the text</p>"
+    },
+    {
+      "html": "<img src=\"cid:missing\">",
+      "expected": "<img src=\"cid:missing\">"
+    },
+    {
+      "html": "<img src=\"https://example.com/cid:logo\">",
+      "expected": "<img src=\"https://example.com/cid:logo\">"
+    }
+  ],
+  "referenced": {
+    "html": "<img src=\"cid:one\"><img src=\"cid:two\"><div style=\"background:url(cid:one)\"></div>",
+    "ids": [
+      "one",
+      "two"
+    ]
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "description": "x-gn://app route parsing and building. Read by the C# tests (GNative.Core.Tests/Web/VectorTests) and mirrors Swift SchemeAndSecurityTests.",
+  "build": [
+    {
+      "kind": "message",
+      "generation": 3,
+      "index": 7,
+      "revision": 2,
+      "url": "x-gn://app/t/3/m/7?r=2"
+    },
+    {
+      "kind": "cid",
+      "generation": 1,
+      "index": 0,
+      "contentId": "logo@x.example",
+      "url": "x-gn://app/t/1/c/0/logo%40x.example"
+    }
+  ],
+  "routes": [
+    {
+      "url": "x-gn://app/t/3/m/7?r=2",
+      "route": {
+        "kind": "message",
+        "generation": 3,
+        "index": 7
+      }
+    },
+    {
+      "url": "x-gn://app/t/1/c/0/logo%40x.example",
+      "route": {
+        "kind": "cid",
+        "generation": 1,
+        "index": 0,
+        "contentId": "logo@x.example"
+      }
+    },
+    {
+      "url": "x-gn://app/t/9",
+      "route": {
+        "kind": "thread",
+        "generation": 9
+      }
+    },
+    {
+      "url": "X-GN://APP/t/9",
+      "route": {
+        "kind": "thread",
+        "generation": 9
+      }
+    },
+    {
+      "url": "x-gn://app/r/thread.css",
+      "route": {
+        "kind": "asset",
+        "name": "thread.css"
+      }
+    },
+    {
+      "url": "x-gn://app/t/1/m/0#frag",
+      "route": {
+        "kind": "message",
+        "generation": 1,
+        "index": 0
+      }
+    }
+  ],
+  "invalid": [
+    "x-gn://other/t/1",
+    "x-gn://app",
+    "x-gn://app/",
+    "x-gn://app/t",
+    "x-gn://app/t/x",
+    "x-gn://app/t/-1",
+    "x-gn://app/t/1/m",
+    "x-gn://app/t/1/m/a",
+    "x-gn://app/t/1/c/0/",
+    "x-gn://appx/t/1",
+    "https://app/t/1",
+    "x-gn:/app/t/1",
+    "x-gn://app/t/1/m/0/extra",
+    "x-gn://app/t/99999999999",
+    "x-gn://app/r/"
+  ],
+  "cidRoundTrip": [
+    "a b/c?d#e%f<g>",
+    "logo",
+    "with space",
+    "x"
+  ]
+}

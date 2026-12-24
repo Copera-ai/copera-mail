@@ -1,0 +1,228 @@
+{
+  "description": "NavigationPolicy decisions. Mirrors Swift NavigationPolicyTests.",
+  "decisions": [
+    {
+      "url": "x-gn://app/t/1/m/0?r=2",
+      "kind": "other",
+      "action": "allow"
+    },
+    {
+      "url": "x-gn://app/t/1",
+      "kind": "other",
+      "action": "allow"
+    },
+    {
+      "url": "x-gn://app/t/1/c/0/logo",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/r/thread.css",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/x",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://evil/t/1/m/0",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/t/1/m/1",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/t/1/m/1",
+      "kind": "formSubmitted",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/t/1/m/1",
+      "kind": "backForward",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/t/1/m/1",
+      "kind": "reload",
+      "action": "cancel"
+    },
+    {
+      "url": "x-gn://app/t/1/m/1",
+      "kind": "formResubmitted",
+      "action": "cancel"
+    },
+    {
+      "url": "https://example.com/a?b=1",
+      "kind": "linkActivated",
+      "action": "openExternally",
+      "target": "https://example.com/a?b=1"
+    },
+    {
+      "url": "HTTP://example.com",
+      "kind": "linkActivated",
+      "action": "openExternally",
+      "target": "HTTP://example.com"
+    },
+    {
+      "url": "tel:+5500000000",
+      "kind": "linkActivated",
+      "action": "openExternally",
+      "target": "tel:+5500000000"
+    },
+    {
+      "url": "mailto:ana@example.com?subject=hi",
+      "kind": "linkActivated",
+      "action": "mailto",
+      "target": "mailto:ana@example.com?subject=hi"
+    },
+    {
+      "url": "https://evil.test/",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "http://evil.test/",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "mailto:a@b.example",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "tel:1",
+      "kind": "other",
+      "action": "cancel"
+    },
+    {
+      "url": "https://evil.test/",
+      "kind": "formSubmitted",
+      "action": "cancel"
+    },
+    {
+      "url": "javascript:alert(1)",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "JaVaScRiPt:alert(1)",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "data:text/html,<b>x</b>",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "file:///etc/hosts",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "ftp://x.test/",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "blob:x-gn://app/1",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "vbscript:x",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "x-apple.systempreferences:com.apple.preference.security",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "ms-settings:privacy",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "smb://x.test/share",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "facetime://x",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "no scheme",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "://",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "about:blank",
+      "kind": "other",
+      "action": "allow"
+    },
+    {
+      "url": "about:blank",
+      "kind": "linkActivated",
+      "action": "cancel"
+    },
+    {
+      "url": "about:srcdoc",
+      "kind": "other",
+      "action": "cancel"
+    }
+  ],
+  "schemes": [
+    {
+      "url": "HTTPS://x",
+      "scheme": "https"
+    },
+    {
+      "url": "  mailto:a",
+      "scheme": "mailto"
+    },
+    {
+      "url": "",
+      "scheme": null
+    },
+    {
+      "url": ":x",
+      "scheme": null
+    },
+    {
+      "url": "1http://x",
+      "scheme": null
+    },
+    {
+      "url": "ht tp://x",
+      "scheme": null
+    },
+    {
+      "url": "http//x",
+      "scheme": null
+    },
+    {
+      "url": "h\ttp://x",
+      "scheme": null
+    }
+  ]
+}

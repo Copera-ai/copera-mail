@@ -1,0 +1,69 @@
+{
+  "description": "Security headers of the x-gn scheme (exact strings, same on both engines) and the remote-content policy. Mirrors Swift SchemeAndSecurityTests and RemoteContentPolicyTests.",
+  "messageCSP": {
+    "blocked": "default-src 'none'; img-src x-gn: data:; style-src 'unsafe-inline'; font-src data:; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; connect-src 'none'; media-src 'none'; manifest-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors x-gn:",
+    "imagesAllowed": "default-src 'none'; img-src x-gn: data: https: http:; style-src 'unsafe-inline'; font-src data:; script-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; connect-src 'none'; media-src 'none'; manifest-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors x-gn:"
+  },
+  "resourceCSP": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+  "commonHeaders": {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), display-capture=()"
+  },
+  "remoteMode": [
+    {
+      "labelIds": [
+        "INBOX"
+      ],
+      "mailbox": "Inbox",
+      "prevent": false,
+      "mode": "imagesAllowed"
+    },
+    {
+      "labelIds": [
+        "SPAM"
+      ],
+      "mailbox": null,
+      "prevent": false,
+      "mode": "blocked"
+    },
+    {
+      "labelIds": [],
+      "mailbox": "Spam",
+      "prevent": false,
+      "mode": "blocked"
+    },
+    {
+      "labelIds": [
+        "CATEGORY_UPDATES",
+        "SPAM"
+      ],
+      "mailbox": "All Mail",
+      "prevent": false,
+      "mode": "blocked"
+    },
+    {
+      "labelIds": [
+        "CATEGORY_UPDATES"
+      ],
+      "mailbox": "All Mail",
+      "prevent": false,
+      "mode": "imagesAllowed"
+    },
+    {
+      "labelIds": [
+        "INBOX"
+      ],
+      "mailbox": "Inbox",
+      "prevent": true,
+      "mode": "blocked"
+    },
+    {
+      "labelIds": [],
+      "mailbox": "All Mail",
+      "prevent": true,
+      "mode": "blocked"
+    }
+  ]
+}
