@@ -6,7 +6,8 @@ namespace GNative.Desktop.Launch;
 
 /// <summary>
 /// Command line of the app: <c>--theme light|dark</c> forces the theme (screenshots; default follows the system),
-/// <c>--fixtures</c> uses the fictitious mailbox (the only data source until the data phase),
+/// <c>--fixtures</c> uses the fictitious mailbox (without it the app reads the real accounts), <c>--data-dir PATH</c> keeps all data
+/// (database, tokens, preferences) in that folder instead of <c>%LOCALAPPDATA%\gnative Data</c> (rehearsals and screenshots never touch the real data),
 /// <c>--size WIDTHxHEIGHT</c> sizes the window, <c>--update-feed http://127.0.0.1:PORT/</c> reads updates from a server on this machine
 /// for this run only (rehearsals; loopback <c>http</c> only), <c>--threads N</c> fills the fixture mailbox with N generated conversations
 /// (list stress runs; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
@@ -18,7 +19,11 @@ public sealed record LaunchOptions
 
     public GnTheme? Theme { get; init; }
 
-    public bool Fixtures { get; init; } = true;
+    /// <summary>The fictitious mailbox instead of the accounts. Off by default: the app is live.</summary>
+    public bool Fixtures { get; init; }
+
+    /// <summary>Where the data lives for this run, or null for <c>%LOCALAPPDATA%\gnative Data</c>.</summary>
+    public string? DataDirectory { get; init; }
 
     public (int Width, int Height)? WindowSize { get; init; }
 
@@ -48,6 +53,10 @@ public sealed record LaunchOptions
                 case "--fixtures":
                     options = options with { Fixtures = true };
                     break;
+                case "--data-dir" when index + 1 < args.Count && args[index + 1].Length > 0:
+                    options = options with { DataDirectory = args[index + 1] };
+                    index++;
+                    break;
                 case "--size" when index + 1 < args.Count && TrySize(args[index + 1], out var size):
                     options = options with { WindowSize = size };
                     index++;
@@ -57,7 +66,7 @@ public sealed record LaunchOptions
                     index++;
                     break;
                 case "--threads" when index + 1 < args.Count && TryCount(args[index + 1], out var count):
-                    options = options with { ThreadCount = count };
+                    options = options with { ThreadCount = count, Fixtures = true };
                     index++;
                     break;
                 default:

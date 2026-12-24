@@ -108,6 +108,27 @@ public sealed class NavigationState
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// The live source lists the accounts again (one was added, one removed or reordered): new ones join, missing ones leave the way
+    /// <see cref="RemoveAccount"/> says, and the rail order follows the source. Nothing changes when the list is the same.
+    /// </summary>
+    public void Reconcile(IEnumerable<AccountId> accounts)
+    {
+        ArgumentNullException.ThrowIfNull(accounts);
+        var fresh = accounts.ToList();
+        foreach (var gone in AccountIds.Where(id => !fresh.Contains(id)).ToList())
+        {
+            RemoveAccount(gone);
+        }
+
+        foreach (var added in fresh.Where(id => !_accounts.Contains(id)))
+        {
+            _accounts.Add(added);
+        }
+
+        AccountIds = fresh;
+    }
+
     /// <summary>The account was removed: forget its route; if it was on screen, go back to all accounts.</summary>
     public void RemoveAccount(AccountId account)
     {

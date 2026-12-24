@@ -1,4 +1,5 @@
 using GNative.Core.Mail;
+using GNative.Core.Search;
 
 namespace GNative.Desktop.Mail;
 
@@ -79,6 +80,9 @@ public sealed record ThreadRow(ThreadKey Key, string SenderName, string Subject,
     /// <summary>Automatic sender without a logo: neutral avatar icon.</summary>
     public bool IsAutomatic { get; init; }
 
+    /// <summary>The mailbox a search result lives in ("Inbox", "Sent", "All Mail"...); null outside search.</summary>
+    public string? MailboxChip { get; init; }
+
     /// <summary>Up to two initials of the sender name.</summary>
     public string Initials
     {
@@ -116,9 +120,22 @@ public sealed record ThreadQuery(
     AccountScope Scope,
     MailboxSelection Mailbox,
     ListFilter Filter = ListFilter.All,
-    ListSort Sort = ListSort.Newest);
+    ListSort Sort = ListSort.Newest)
+{
+    /// <summary>What the user typed in the search box; empty is the plain mailbox list.</summary>
+    public string Search { get; init; } = string.Empty;
 
-/// <summary>Where the main window gets its data. Fixtures for now; the store-backed source arrives with the data phase.</summary>
+    /// <summary>Where a search starts from: the current mailbox is the Inbox, or everything but Spam and Trash.</summary>
+    public SearchMailbox SearchIn { get; init; } = SearchMailbox.AllMail;
+
+    public bool IsSearch => Search.Trim().Length > 0;
+}
+
+/// <summary>
+/// Where the main window gets its data: the fictitious mailbox (<c>--fixtures</c>) or the store-backed <c>LiveMailSource</c>. Every read is
+/// synchronous and answers from memory; a live source refreshes that memory in the background and says so through
+/// <see cref="ILiveMailSource.Changed"/>.
+/// </summary>
 public interface IMailSource
 {
     DateTimeOffset Now { get; }

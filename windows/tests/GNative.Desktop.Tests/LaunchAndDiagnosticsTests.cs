@@ -10,7 +10,10 @@ public class LaunchAndDiagnosticsTests
     public void ThemeFollowsTheSystemByDefault()
     {
         Assert.Null(LaunchOptions.Parse([]).Theme);
-        Assert.True(LaunchOptions.Parse([]).Fixtures);
+        Assert.False(LaunchOptions.Parse([]).Fixtures);
+        Assert.True(LaunchOptions.Parse(["--fixtures"]).Fixtures);
+        Assert.True(LaunchOptions.Parse(["--threads", "50"]).Fixtures);
+        Assert.Equal("C:\\scratch\\data", LaunchOptions.Parse(["--data-dir", "C:\\scratch\\data"]).DataDirectory);
     }
 
     [Theory]

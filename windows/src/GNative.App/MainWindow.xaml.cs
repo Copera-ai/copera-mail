@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using GNative.App.Shell;
 using GNative.App.Theming;
 using GNative.Desktop.Design;
 using GNative.Desktop.Diagnostics;
 using GNative.Desktop.Launch;
+using GNative.Desktop.Services;
 using GNative.Desktop.Mail;
 using GNative.Desktop.Updates;
 using GNative.Desktop.Views;
@@ -33,24 +35,31 @@ public sealed partial class MainWindow : Window
     private readonly LaunchOptions _options;
     private readonly UpdateService _updates;
     private bool _syncingSelection;
+    private ShellHost? _shell;
 #if GN_BENCH
     private readonly Bench.ListBench? _bench;
 #endif
 
-    internal MainWindow(LaunchOptions options)
+    internal MainWindow(LaunchOptions options, LiveApp? live = null)
     {
         _options = options;
-        Fixture = new FixtureMailSource(options.ThreadCount);
+        _live = live;
+        var paths = options.DataDirectory is { } directory ? new AppPaths(directory) : AppPaths.ForCurrentUser();
+        Fixture = live is null ? new FixtureMailSource(options.ThreadCount) : null;
         // The service captures this thread's synchronization context (set in Program), so its events arrive on the UI thread.
         // Nothing is saved: this build holds sample data only, so there is nothing to lose when it restarts.
         _updates = new UpdateService(
             () => Task.FromResult(true),
-            () => DispatcherQueue.TryEnqueue(Close),
+            () => DispatcherQueue.TryEnqueue(() => (_shell is null ? (Action)Close : _shell.QuitNow)()),
             options.UpdateFeed ?? UpdateFeed.DefaultUrl,
-            UpdateLog.For(AppPaths.ForCurrentUser().Logs));
+            UpdateLog.For(paths.Logs));
         var version = typeof(MainWindow).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.0.0";
-        ViewModel = new MainWindowViewModel(Fixture, TimeZoneInfo.Utc, FixtureMailSource.TintOf, new UpdatesModel(_updates, version), new AccountViewStore(AppPaths.ForCurrentUser().Views));
+        Version = version;
+        ViewModel = live is null
+            ? new MainWindowViewModel(Fixture!, TimeZoneInfo.Utc, FixtureMailSource.TintOf, new UpdatesModel(_updates, version), new AccountViewStore(paths.Views))
+            : new MainWindowViewModel(live.Source, TimeZoneInfo.Local, account => live.Colors.Tint(account) ?? live.Colors.EnsureTint(account), new UpdatesModel(_updates, version), live.Views);
         InitializeComponent();
+        InitializeLive();
 #if GN_BENCH
         if (Bench.ListBench.PathFromArguments() is { } benchPath)
         {
@@ -69,8 +78,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindow();
         ClipThreadListToItsCell();
         BuildFilterBar();
-        AddAccountShortcuts();
         AddMoveShortcuts();
+        MountShell();
 
         Root.ActualThemeChanged += (_, _) => ApplyCaptionColors();
         Root.Loaded += (_, _) =>
@@ -80,6 +89,8 @@ public sealed partial class MainWindow : Window
             UpdateCaptionInset();
             SyncSelection();
             _updates.Start();
+            _shell?.Start();
+            OnLiveLoaded();
 #if GN_BENCH
             _ = _bench?.RunAsync();
 #endif
@@ -89,6 +100,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             ViewModel.PropertyChanged -= OnViewModelChanged;
+            _shell?.Dispose();
+            DisposeLive();
             // The point of no return: a downloaded update is installed by the updater once this process is gone.
             _ = _updates.ApplyOnExit();
             ViewModel.Updates.Dispose();
@@ -98,7 +111,9 @@ public sealed partial class MainWindow : Window
 
     public MainWindowViewModel ViewModel { get; }
 
-    internal FixtureMailSource Fixture { get; }
+    internal FixtureMailSource? Fixture { get; }
+
+    internal string Version { get; }
 
     internal void BringToFront()
     {
@@ -289,20 +304,57 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Ctrl+1 to Ctrl+9 jump to the account at that rail position; Ctrl+0 shows all accounts.</summary>
-    private void AddAccountShortcuts()
+    /// <summary>
+    /// The shell (tray, HUD, notifications, menus and their keys including Ctrl+1 to Ctrl+9 and Ctrl+0 for the accounts, mailto,
+    /// Go to Folder) lives in <see cref="ShellHost"/>; the window gives it its places: the menu button, the overlay, the view editor.
+    /// </summary>
+    private void MountShell()
     {
-        for (var index = 0; index <= 9; index++)
+        var folders = new GoToFolderPanel(() => Root.ActualTheme);
+        Grid.SetColumnSpan(folders, 7);
+        Root.Children.Add(folders);
+        _shell = new ShellHost(this, Root, folders, ViewModel, _options, BringToFront);
+        _shell.NewViewRequested += () => _ = ShowViewEditorAsync(ViewModel.NewViewEditor());
+        MountLiveShell(_shell);
+    }
+
+    private void AppMenu_Opening(object? sender, object e) => _shell?.FillMenu(AppMenuFlyout);
+
+    /// <summary>Right-click on a conversation: it becomes the open one, then its menu shows at the pointer.</summary>
+    private void ThreadList_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (_shell is null)
         {
-            var number = index;
-            var accelerator = new KeyboardAccelerator { Key = VirtualKey.Number0 + number, Modifiers = VirtualKeyModifiers.Control };
-            accelerator.Invoked += (_, args) =>
-            {
-                ViewModel.SelectAccountAtRailIndex(number);
-                args.Handled = true;
-            };
-            Root.KeyboardAccelerators.Add(accelerator);
+            return;
         }
+
+        var element = args.OriginalSource as DependencyObject;
+        while (element is not null and not ListViewItem)
+        {
+            element = VisualTreeHelper.GetParent(element);
+        }
+
+        if (element is ListViewItem { Content: ThreadListEntry { Thread: { } thread } })
+        {
+            ViewModel.SelectThread(thread.Key);
+        }
+        else
+        {
+            return;
+        }
+
+        var flyout = _shell.ThreadContextMenu();
+        AppendLiveItems(flyout);
+        if (args.TryGetPosition(sender, out var point))
+        {
+            flyout.ShowAt(sender, point);
+        }
+        else
+        {
+            flyout.ShowAt((FrameworkElement)sender);
+        }
+
+        args.Handled = true;
     }
 
     // Thread list
@@ -382,6 +434,7 @@ public sealed partial class MainWindow : Window
         if (args.Item is ThreadListEntry entry)
         {
             AutomationProperties.SetName(args.ItemContainer, entry.AutomationName);
+            NoteRealized(args.ItemIndex);
             args.ItemContainer.Style = (Style)Application.Current.Resources[entry.IsHeader ? "GnThreadHeaderStyle" : "GnThreadItemStyle"];
         }
     }
@@ -395,8 +448,9 @@ public sealed partial class MainWindow : Window
             var accelerator = new KeyboardAccelerator { Key = key };
             accelerator.Invoked += (_, args) =>
             {
-                if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or PasswordBox or RichEditBox)
+                if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or PasswordBox or RichEditBox || _shell?.SingleKeysOn == true)
                 {
+                    // Typing, or the Gmail set (its router owns J and K, with the other plain keys).
                     return;
                 }
 

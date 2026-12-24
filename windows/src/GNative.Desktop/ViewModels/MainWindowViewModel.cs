@@ -2,6 +2,7 @@ using GNative.Core.Mail;
 using GNative.Desktop.Design;
 using GNative.Desktop.Mail;
 using GNative.Desktop.Navigation;
+using GNative.Desktop.Shell;
 using GNative.Desktop.Updates;
 using GNative.Desktop.Views;
 
@@ -11,7 +12,7 @@ namespace GNative.Desktop.ViewModels;
 /// State of the main window: the rail, the sidebar, the thread list and the reader header. Selection is by stable id
 /// (account id plus mailbox plus thread id) and lives in <see cref="NavigationState"/>.
 /// </summary>
-public sealed class MainWindowViewModel : ObservableObject
+public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly IMailSource _source;
     private readonly TimeZoneInfo _zone;
@@ -61,6 +62,7 @@ public sealed class MainWindowViewModel : ObservableObject
         Navigation.Changed += (_, _) => OnNavigationChanged();
         Filters = [.. Enum.GetValues<ListFilter>()];
         Rebuild();
+        HookLiveSource();
     }
 
     public NavigationState Navigation { get; }
@@ -218,6 +220,43 @@ public sealed class MainWindowViewModel : ObservableObject
     {
         get => _positionText;
         private set => Set(ref _positionText, value);
+    }
+
+    // Shell (tray, menus, notifications)
+
+    /// <summary>The accounts of the rail with their unread counts, in rail order.</summary>
+    public IReadOnlyList<RailAccount> RailAccounts => _accountList;
+
+    public string TintKeyOf(AccountId account) => TintKeys.For(_tintOf(account));
+
+    /// <summary>Every folder the "Go to Folder" panel can open: the system mailboxes and the labels of every account.</summary>
+    public IReadOnlyList<FolderChoice> FolderChoices() =>
+        FolderChoice.All(_accountList, _source.Labels, TintKeyOf, Navigation.Scope);
+
+    /// <summary>Opens a folder picked in the panel: a label switches to its account; a system mailbox keeps the scope on screen.</summary>
+    public void GoToFolder(FolderChoice choice)
+    {
+        ArgumentNullException.ThrowIfNull(choice);
+        Navigation.SelectScope(choice.Scope);
+        Navigation.SelectMailbox(choice.Mailbox);
+    }
+
+    /// <summary>
+    /// A click on a notification: that account, that mailbox, that conversation. Always names the account; an account that is gone
+    /// (removed since the notification was posted) changes nothing.
+    /// </summary>
+    public bool Apply(NavigationIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        if (!_accountList.Any(account => account.Id == intent.Account))
+        {
+            return false;
+        }
+
+        Navigation.SelectScope(AccountScope.ForAccount(intent.Account));
+        Navigation.SelectMailbox(intent.Mailbox);
+        SelectThread(intent.Key);
+        return Navigation.SelectedThread == intent.Key;
     }
 
     // Navigation
@@ -432,6 +471,7 @@ public sealed class MainWindowViewModel : ObservableObject
         }
         else
         {
+            ClearSearchForNavigation();
             Rebuild();
         }
     }
@@ -450,7 +490,8 @@ public sealed class MainWindowViewModel : ObservableObject
     private void LoadRows()
     {
         _accountList = _source.Accounts();
-        _rows = [.. _source.Threads(new ThreadQuery(Navigation.Scope, Navigation.Mailbox, _filter, _sort))];
+        Navigation.Reconcile(_accountList.Select(account => account.Id));
+        _rows = [.. _source.Threads(CurrentQuery())];
     }
 
     /// <summary>
@@ -459,7 +500,7 @@ public sealed class MainWindowViewModel : ObservableObject
     /// </summary>
     private void DropMissingSelection()
     {
-        if (Navigation.SelectedThread is { } open && _rows.All(row => row.Key != open))
+        if (Navigation.SelectedThread is { } open && !IsListLoading && _rows.All(row => row.Key != open))
         {
             _rebuilding = true;
             try
@@ -717,7 +758,9 @@ public sealed class MainWindowViewModel : ObservableObject
         SearchPlaceholder = scope.Account is { } id
             ? $"Search {_accountList.FirstOrDefault(a => a.Id == id)?.Name ?? "mail"}"
             : scope.IsView ? $"Search {ViewName(scope)}" : "Search all mail";
-        FooterText = _rows.Count == 0 ? string.Empty : $"Showing {_rows.Count} threads";
+        FooterText = FooterFor(_rows.Count);
+        UpdateListState();
+        UpdateSyncFooter();
 
         var fresh = BuildEntries(incremental);
         if (incremental && _entries.Count > 0)

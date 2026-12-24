@@ -84,7 +84,8 @@
                     Style="{StaticResource GnPlainButtonStyle}"
                     AutomationProperties.Name="{x:Bind AutomationName}"
                     ToolTipService.ToolTip="{x:Bind ToolTip}"
-                    Click="Account_Click">
+                    Click="Account_Click"
+                    ContextRequested="Account_ContextRequested">
                   <controls:AccountSpoolControl
                       Kind="Account"
                       TintKey="{x:Bind TintKey}"
@@ -104,9 +105,8 @@
             <Button.Flyout>
               <MenuFlyout x:Name="AddFlyout" Opening="AddFlyout_Opening" Placement="RightEdgeAlignedTop">
                 <MenuFlyoutItem
-                    x:Name="AddAccountItem" Text="Add account…" IsEnabled="False"
-                    AutomationProperties.Name="Add account (coming soon)"
-                    ToolTipService.ToolTip="Coming soon">
+                    x:Name="AddAccountItem" Text="Add account…" Click="AddAccount_Click"
+                    AutomationProperties.Name="Add account">
                   <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE8FA;" FontFamily="{StaticResource GnIcons}" />
                   </MenuFlyoutItem.Icon>
@@ -143,9 +143,9 @@
           <FontIcon Glyph="&#xE945;" FontFamily="{StaticResource GnIcons}" FontSize="16" Foreground="{ThemeResource GN.Text2}" />
         </Button>
         <Button
-            Width="40" Height="40" Style="{StaticResource GnRowButtonStyle}" IsEnabled="False"
-            AutomationProperties.Name="Settings (available in a later version)"
-            ToolTipService.ToolTip="Settings arrive in a later version">
+            Width="40" Height="40" Style="{StaticResource GnRowButtonStyle}" Click="Settings_Click"
+            AutomationProperties.Name="Settings"
+            ToolTipService.ToolTip="Settings (Ctrl+,)">
           <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource GnIcons}" FontSize="16" Foreground="{ThemeResource GN.Text2}" />
         </Button>
       </StackPanel>
@@ -269,8 +269,8 @@
       <StackPanel Grid.Row="2">
         <Rectangle Height="1" Fill="{ThemeResource GN.Border}" />
         <StackPanel Orientation="Horizontal" Height="40" Padding="16,0" Spacing="8">
-          <Ellipse Width="7" Height="7" Fill="{ThemeResource GN.Ok}" VerticalAlignment="Center" />
-          <TextBlock Text="Synced just now" FontSize="12" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" />
+          <Ellipse x:Name="SyncDot" Width="7" Height="7" Fill="{ThemeResource GN.Ok}" VerticalAlignment="Center" />
+          <TextBlock x:Name="SyncLabel" Text="{x:Bind ViewModel.SyncText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </StackPanel>
     </Grid>
@@ -289,11 +289,10 @@
         <TextBlock Text="{x:Bind ViewModel.ListTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" VerticalAlignment="Center" />
         <TextBlock Text="{x:Bind ViewModel.ListSubtitle, Mode=OneWay}" FontSize="13" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" />
       </StackPanel>
-      <!-- Search is out of scope here; the box is a visual of the design. -->
       <Border
           Grid.Row="1" Margin="16,0" Height="34" CornerRadius="8" Padding="12,0"
           Background="{ThemeResource GN.BgInset}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1"
-          AutomationProperties.Name="Search (available in a later version)">
+          AutomationProperties.Name="Search">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -301,7 +300,10 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <FontIcon Glyph="&#xE721;" FontFamily="{StaticResource GnIcons}" FontSize="13" Foreground="{ThemeResource GN.Text2}" />
-          <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.SearchPlaceholder, Mode=OneWay}" FontSize="14" Foreground="{ThemeResource GN.Text3}" VerticalAlignment="Center" />
+          <TextBox
+              x:Name="SearchBox" Grid.Column="1" PlaceholderText="{x:Bind ViewModel.SearchPlaceholder, Mode=OneWay}"
+              BorderThickness="0" Background="Transparent" FontSize="14" VerticalAlignment="Center" Padding="0,6"
+              AutomationProperties.Name="Search" TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown" />
           <TextBlock Grid.Column="2" Text="Ctrl K" FontFamily="{StaticResource GnMono}" FontSize="11" Foreground="{ThemeResource GN.Text3}" VerticalAlignment="Center" />
         </Grid>
       </Border>
@@ -317,6 +319,7 @@
           IsItemClickEnabled="False"
           AutomationProperties.Name="Conversations"
           SelectionChanged="ThreadList_SelectionChanged"
+          ContextRequested="ThreadList_ContextRequested"
           ContainerContentChanging="ThreadList_ContainerContentChanging">
         <!-- Realize about one page above and below the viewport (the default is four): a reset or a long scroll binds fewer rows. -->
         <ListView.ItemsPanel>
@@ -360,7 +363,7 @@
         <Border x:Name="DragRegion" Background="Transparent" />
         <!-- This build shows sample data only; the tooltip gives the app version. -->
         <Border
-            Grid.Column="1" Margin="0,0,12,0" Padding="8,3" VerticalAlignment="Center" CornerRadius="7"
+            x:Name="PreviewBorder" Grid.Column="1" Margin="0,0,12,0" Padding="8,3" VerticalAlignment="Center" CornerRadius="7"
             BorderBrush="{ThemeResource GN.Border}" BorderThickness="1"
             AutomationProperties.Name="{x:Bind ViewModel.Updates.PreviewToolTip, Mode=OneWay}"
             ToolTipService.ToolTip="{x:Bind ViewModel.Updates.PreviewToolTip, Mode=OneWay}">
@@ -371,6 +374,13 @@
             Text="{x:Bind ViewModel.PositionText, Mode=OneWay}"
             FontFamily="{StaticResource GnMono}" FontSize="11" Foreground="{ThemeResource GN.Text3}" VerticalAlignment="Center" />
         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+          <!-- The app's menus (File, Edit, Format, View, Go, Message, Help): the Mac's menu bar as one menu. -->
+          <Button x:Name="AppMenuButton" Width="28" Height="28" Style="{StaticResource GnRowButtonStyle}" AutomationProperties.Name="Menu" ToolTipService.ToolTip="Menu">
+            <FontIcon Glyph="&#xE700;" FontFamily="{StaticResource GnIcons}" FontSize="13" Foreground="{ThemeResource GN.Text2}" />
+            <Button.Flyout>
+              <MenuFlyout x:Name="AppMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="AppMenu_Opening" />
+            </Button.Flyout>
+          </Button>
           <Button Width="28" Height="28" Style="{StaticResource GnRowButtonStyle}" AutomationProperties.Name="Previous conversation" ToolTipService.ToolTip="Previous conversation (K)" Click="Previous_Click">
             <FontIcon Glyph="&#xE70E;" FontFamily="{StaticResource GnIcons}" FontSize="12" Foreground="{ThemeResource GN.Text2}" />
           </Button>
@@ -380,8 +390,8 @@
         </StackPanel>
       </Grid>
 
-      <!-- Placeholder: the message itself arrives with the reading phase. -->
-      <StackPanel Grid.Row="1" Padding="28,8,28,0" Spacing="14" Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay}">
+      <!-- Fixtures only: a header of the selected conversation. The live app shows the conversation in ReaderHost. -->
+      <StackPanel x:Name="ReaderPlaceholder" Grid.Row="1" Padding="28,8,28,0" Spacing="14" Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay}">
         <TextBlock
             Text="{x:Bind ViewModel.ReaderSubject, Mode=OneWay}"
             FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource GN.Text}" />
@@ -400,7 +410,7 @@
         <TextBlock Text="{x:Bind ViewModel.ReaderSender, Mode=OneWay}" FontSize="14" FontWeight="Medium" Foreground="{ThemeResource GN.Text}" />
         <Border CornerRadius="12" Padding="20,18" Background="{ThemeResource GN.BgRaised}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1">
           <TextBlock
-              Text="The conversation view arrives with the reading phase. For now this column shows the header of the selected conversation."
+              Text="Sample data: the conversation view needs a signed-in account. This column shows the header of the selected conversation."
               FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource GN.Text2}" />
         </Border>
       </StackPanel>
@@ -408,6 +418,55 @@
         <TextBlock Text="Select a conversation" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text2}" HorizontalAlignment="Center" />
         <TextBlock Text="Pick one from the list, or press J or K." FontSize="12" Foreground="{ThemeResource GN.Text3}" HorizontalAlignment="Center" />
       </StackPanel>
+      <!-- The conversation (web view) and the composer panel, built in code (MainWindow.Reader.cs). -->
+      <Grid x:Name="ReaderHost" Grid.Row="1" Visibility="Collapsed" />
     </Grid>
+
+    <!-- List message: loading, empty, no unread, no results. -->
+    <StackPanel
+        x:Name="ListMessage" Grid.Column="4" Margin="0,150,0,0" VerticalAlignment="Top" HorizontalAlignment="Center" Spacing="6" MaxWidth="320"
+        Visibility="{x:Bind theming:Fx.Show(ViewModel.HasListMessage), Mode=OneWay}" IsHitTestVisible="True">
+      <TextBlock Text="{x:Bind ViewModel.ListStateTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text2}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+      <TextBlock Text="{x:Bind ViewModel.ListStateMessage, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource GN.Text3}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+      <Button x:Name="ListActionButton" Margin="0,6,0,0" HorizontalAlignment="Center" Click="ListAction_Click" Visibility="Collapsed" />
+    </StackPanel>
+
+    <!-- No Accounts: the first screen of an app without an account (and the setup message when there is no OAuth client). -->
+    <Grid x:Name="NoAccountsView" Grid.Column="2" Grid.ColumnSpan="5" Background="{ThemeResource GN.BgSurface}" Visibility="Collapsed">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" MaxWidth="420">
+        <FontIcon Glyph="&#xE715;" FontFamily="{StaticResource GnIcons}" FontSize="34" Foreground="{ThemeResource GN.Text3}" HorizontalAlignment="Center" />
+        <TextBlock Text="No Accounts" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" />
+        <TextBlock
+            x:Name="NoAccountsText" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{ThemeResource GN.Text2}"
+            Text="Add a Gmail account to read your mail here. You sign in with Google in your browser; nothing is stored outside this PC." />
+        <Button x:Name="NoAccountsButton" Content="Add Account" HorizontalAlignment="Center" Margin="0,8,0,0" Click="AddAccount_Click" AutomationProperties.Name="Add Account" />
+      </StackPanel>
+    </Grid>
+
+    <!-- Waiting for Google in the browser. -->
+    <Grid x:Name="SignInCard" Grid.Column="2" Grid.ColumnSpan="5" Background="{ThemeResource GN.BgSurface}" Visibility="Collapsed">
+      <Border CornerRadius="12" Padding="28,24" Background="{ThemeResource GN.BgRaised}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
+        <StackPanel Spacing="12">
+          <ProgressRing IsActive="True" Width="28" Height="28" HorizontalAlignment="Center" />
+          <TextBlock Text="Waiting for Google in your browser…" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="Finish signing in there. gnative never sees your password." FontSize="12" Foreground="{ThemeResource GN.Text2}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+            <Button Content="Open the page again" Click="OpenSignInAgain_Click" />
+            <Button Content="Cancel" Click="CancelSignIn_Click" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Toast: results of actions and sign-in, with Undo / Retry. -->
+    <Border
+        x:Name="ToastHost" Grid.Column="2" Grid.ColumnSpan="5" Margin="0,0,0,20" Padding="16,10" CornerRadius="10"
+        Background="{ThemeResource GN.BgRaised}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1"
+        VerticalAlignment="Bottom" HorizontalAlignment="Center" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite">
+      <StackPanel Orientation="Horizontal" Spacing="14">
+        <TextBlock x:Name="ToastText" FontSize="13" Foreground="{ThemeResource GN.Text}" VerticalAlignment="Center" />
+        <Button x:Name="ToastAction" Click="ToastAction_Click" Visibility="Collapsed" />
+      </StackPanel>
+    </Border>
   </Grid>
 </Window>
