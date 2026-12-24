@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- DPAPI for the token files (Windows-only code path, see Auth/DpapiTokenStore.cs). -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="GNative.Desktop.Tests" />
   </ItemGroup>
 
