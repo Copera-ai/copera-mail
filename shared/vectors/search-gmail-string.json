@@ -1,0 +1,217 @@
+{
+  "description": "Search syntax: parsing the input and writing it back must give the canonical Gmail query string. Both engines read this file.",
+  "cases": [
+    {
+      "input": "meeting",
+      "gmail": "meeting"
+    },
+    {
+      "input": "meeting notes",
+      "gmail": "meeting notes"
+    },
+    {
+      "input": "\"hello world\"",
+      "gmail": "\"hello world\""
+    },
+    {
+      "input": "from:ana@example.test",
+      "gmail": "from:ana@example.test"
+    },
+    {
+      "input": "to:bob cc:carol bcc:dave",
+      "gmail": "to:bob cc:carol bcc:dave"
+    },
+    {
+      "input": "subject:hello",
+      "gmail": "subject:hello"
+    },
+    {
+      "input": "label:work",
+      "gmail": "label:work"
+    },
+    {
+      "input": "in:inbox",
+      "gmail": "in:inbox"
+    },
+    {
+      "input": "is:unread",
+      "gmail": "is:unread"
+    },
+    {
+      "input": "has:attachment",
+      "gmail": "has:attachment"
+    },
+    {
+      "input": "filename:pdf",
+      "gmail": "filename:pdf"
+    },
+    {
+      "input": "category:social",
+      "gmail": "category:social"
+    },
+    {
+      "input": "after:2024/03/05",
+      "gmail": "after:2024/03/05"
+    },
+    {
+      "input": "before:2024/12/31",
+      "gmail": "before:2024/12/31"
+    },
+    {
+      "input": "after:1709600000",
+      "gmail": "after:1709600000"
+    },
+    {
+      "input": "older_than:1y",
+      "gmail": "older_than:1y"
+    },
+    {
+      "input": "newer_than:7d",
+      "gmail": "newer_than:7d"
+    },
+    {
+      "input": "larger:10M",
+      "gmail": "larger:10M"
+    },
+    {
+      "input": "smaller:500K",
+      "gmail": "smaller:500K"
+    },
+    {
+      "input": "larger:1000000",
+      "gmail": "larger:1000000"
+    },
+    {
+      "input": "list:news.example.test",
+      "gmail": "list:news.example.test"
+    },
+    {
+      "input": "-spam",
+      "gmail": "-spam"
+    },
+    {
+      "input": "-from:bob",
+      "gmail": "-from:bob"
+    },
+    {
+      "input": "a OR b",
+      "gmail": "a OR b"
+    },
+    {
+      "input": "a OR b OR c",
+      "gmail": "a OR b OR c"
+    },
+    {
+      "input": "from:a OR from:b",
+      "gmail": "from:a OR from:b"
+    },
+    {
+      "input": "label:\"My Label\"",
+      "gmail": "label:\"My Label\""
+    },
+    {
+      "input": "from:\"Ana Beltrão\"",
+      "gmail": "from:\"Ana Beltrão\""
+    },
+    {
+      "input": "ação reunião",
+      "gmail": "ação reunião"
+    },
+    {
+      "input": "+unicorn",
+      "gmail": "+unicorn"
+    },
+    {
+      "input": "e-mail",
+      "gmail": "e-mail"
+    },
+    {
+      "input": "http://example.test",
+      "gmail": "http://example.test"
+    },
+    {
+      "input": "{from:a from:b}",
+      "gmail": "from:a OR from:b"
+    },
+    {
+      "input": "x {a b c}",
+      "gmail": "x (a OR b OR c)"
+    },
+    {
+      "input": "subject:(dinner movie)",
+      "gmail": "subject:dinner subject:movie"
+    },
+    {
+      "input": "from:(a OR b)",
+      "gmail": "from:a OR from:b"
+    },
+    {
+      "input": "a b OR c d",
+      "gmail": "a (b OR c) d"
+    },
+    {
+      "input": "x (a OR b)",
+      "gmail": "x (a OR b)"
+    },
+    {
+      "input": "(a b) OR c",
+      "gmail": "(a b) OR c"
+    },
+    {
+      "input": "{(a b) c}",
+      "gmail": "(a b) OR c"
+    },
+    {
+      "input": "-(a b)",
+      "gmail": "-(a b)"
+    },
+    {
+      "input": "-(a OR b)",
+      "gmail": "-(a OR b)"
+    },
+    {
+      "input": "-{a b}",
+      "gmail": "-(a OR b)"
+    },
+    {
+      "input": "a OR -b",
+      "gmail": "a OR -b"
+    },
+    {
+      "input": "FROM:Ana IS:UNREAD",
+      "gmail": "from:Ana is:unread"
+    },
+    {
+      "input": "“hello world”",
+      "gmail": "\"hello world\""
+    },
+    {
+      "input": "after:2024-3-5",
+      "gmail": "after:2024/03/05"
+    },
+    {
+      "input": "after:03/05/2024",
+      "gmail": "after:2024/03/05"
+    },
+    {
+      "input": "larger:10m",
+      "gmail": "larger:10M"
+    },
+    {
+      "input": "older_than:2Y",
+      "gmail": "older_than:2y"
+    },
+    {
+      "input": "after:yesterday",
+      "gmail": "after:yesterday"
+    },
+    {
+      "input": "larger:big",
+      "gmail": "larger:big"
+    },
+    {
+      "input": "{from:a from:b} subject:x",
+      "gmail": "(from:a OR from:b) subject:x"
+    }
+  ]
+}
