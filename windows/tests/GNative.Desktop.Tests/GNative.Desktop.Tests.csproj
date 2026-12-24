@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The fake Gmail server and the sync helpers of the engine's tests: the live services are tested against the same server. -->
+    <Compile Include="..\GNative.Core.Tests\Sync\FakeGmail.cs" Link="Support\FakeGmail.cs" />
+    <Compile Include="..\GNative.Core.Tests\Sync\SyncTestSupport.cs" Link="Support\SyncTestSupport.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\GNative.Desktop\GNative.Desktop.csproj" />
     <ProjectReference Include="..\..\src\GNative.Updates\GNative.Updates.csproj" />
   </ItemGroup>
