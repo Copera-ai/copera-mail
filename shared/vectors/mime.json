@@ -1,0 +1,46 @@
+{
+  "description": "Header decoding through the full parser. Fictitious data only. headers use CRLF joins; body is plain text.",
+  "cases": [
+    {
+      "name": "rfc2047 base64 utf-8 subject",
+      "headers": [
+        "From: =?UTF-8?B?QW5hIEJlbHRyw6A=?= <ana@example.org>",
+        "Subject: =?UTF-8?B?UmV1bmnDo28gZGUgcGxhbmVqYW1lbnRv?="
+      ],
+      "subject": "Reunião de planejamento",
+      "fromName": "Ana Beltrà",
+      "fromAddress": "ana@example.org"
+    },
+    {
+      "name": "rfc2047 quoted-printable latin1",
+      "headers": [
+        "From: Jos=?ISO-8859-1?Q?=E9?= Silva <jose@example.net>",
+        "Subject: =?ISO-8859-1?Q?Caf=E9_da_manh=E3?="
+      ],
+      "subject": "Café da manhã",
+      "fromName": "José Silva",
+      "fromAddress": "jose@example.net"
+    },
+    {
+      "name": "plain ascii",
+      "headers": [
+        "From: Sam Tester <sam@example.com>",
+        "Subject: Hello there"
+      ],
+      "subject": "Hello there",
+      "fromName": "Sam Tester",
+      "fromAddress": "sam@example.com"
+    },
+    {
+      "name": "folded subject",
+      "headers": [
+        "From: <bob@example.net>",
+        "Subject: A long",
+        "  folded subject"
+      ],
+      "subject": "A long folded subject",
+      "fromName": null,
+      "fromAddress": "bob@example.net"
+    }
+  ]
+}

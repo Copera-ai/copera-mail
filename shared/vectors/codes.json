@@ -1,0 +1,79 @@
+{
+  "description": "Verification-code and magic-link detection. Fictitious data only. expect is 'nothing', 'link' or 'code:<value>'.",
+  "cases": [
+    {
+      "name": "en: verification code is",
+      "subject": "Your verification code",
+      "text": "Your verification code is 482915. It expires in 10 minutes.",
+      "links": [],
+      "expect": "code:482915"
+    },
+    {
+      "name": "en: code after subject",
+      "subject": "482915 is your Acme sign-in code",
+      "text": "Hi,\nuse the code above to sign in.",
+      "links": [],
+      "expect": "code:482915"
+    },
+    {
+      "name": "en: grouped digits with space",
+      "subject": "Security code",
+      "text": "Your Acme security code: 123 456",
+      "links": [],
+      "expect": "code:123456"
+    },
+    {
+      "name": "pt: codigo de verificacao",
+      "subject": "Seu código de verificação",
+      "text": "Seu código de verificação é 305921. Não compartilhe.",
+      "links": [],
+      "expect": "code:305921"
+    },
+    {
+      "name": "de: anmeldecode",
+      "subject": "Ihr Anmeldecode",
+      "text": "Ihr Anmeldecode lautet 640218.",
+      "links": [],
+      "expect": "code:640218"
+    },
+    {
+      "name": "neg: order number",
+      "subject": "Your order has shipped",
+      "text": "Order number 483920 is on its way. Verification of delivery required.",
+      "links": [],
+      "expect": "nothing"
+    },
+    {
+      "name": "neg: promo code",
+      "subject": "Sale ends today",
+      "text": "Use promo code 2024 at checkout for a discount.",
+      "links": [],
+      "expect": "nothing"
+    },
+    {
+      "name": "neg: code too short",
+      "subject": "Verification",
+      "text": "Your verification code is 123.",
+      "links": [],
+      "expect": "nothing"
+    },
+    {
+      "name": "link: login token query",
+      "subject": "Log in to Acme",
+      "text": "Tap to log in",
+      "links": [
+        "https://acme.example.org/login?token=Zx81Lm20Qp77Rt34Vb56Nc90"
+      ],
+      "expect": "link"
+    },
+    {
+      "name": "neg: unsubscribe link",
+      "subject": "Weekly news",
+      "text": "See you next week.",
+      "links": [
+        "https://news.example.com/unsubscribe/token/9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+      ],
+      "expect": "nothing"
+    }
+  ]
+}
