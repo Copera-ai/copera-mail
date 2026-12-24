@@ -21,7 +21,8 @@ public static class GmailThreadMapper
         ArgumentNullException.ThrowIfNull(raw);
         var payload = raw.Payload;
         string? Header(string name) => payload?.Header(name);
-        var from = Header("From") is { } fromHeader ? HeaderParsing.ParseAddresses(fromHeader).FirstOrDefault() : null;
+        var parsedFrom = Header("From") is { } fromHeader ? HeaderParsing.ParseAddresses(fromHeader) : [];
+        var from = parsedFrom.Count > 0 ? parsedFrom[0] : null;
         return new Message(
             raw.Id,
             accountId,
