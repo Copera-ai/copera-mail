@@ -7,11 +7,10 @@ import Testing
 struct MailListTests {
     @Test func threadSummaryIsDerivedFromItsMessages() async throws {
         let fixture = try await Fixture()
-        let attachment = Attachment(partID: "1", attachmentID: "att", filename: "a.pdf", mimeType: "application/pdf", size: 10)
+        let attachment = Attachment(partID: "1.2", filename: "a.pdf", mimeType: "application/pdf", size: 10)
         try await fixture.store.upsertThread(
             accountID: fixture.accountA.id,
             threadID: "t1",
-            historyID: 77,
             messages: [
                 fixture.message("m1", thread: "t1", day: 1, labels: ["INBOX"], subject: "First", snippet: "one", from: "dan@example.test"),
                 fixture.message("m2", thread: "t1", day: 3, labels: ["INBOX", "UNREAD"], subject: "Re: First", snippet: "two", attachments: [attachment]),
@@ -23,7 +22,6 @@ struct MailListTests {
         #expect(thread.messageCount == 2)
         #expect(thread.unreadCount == 1)
         #expect(thread.hasAttachments)
-        #expect(thread.historyID == 77)
         #expect(thread.firstDate == Fixture.day(1) && thread.lastDate == Fixture.day(3))
         #expect(thread.participants.map(\.email) == ["dan@example.test", "carol@example.test"])
         #expect(thread.labelIDs == ["INBOX", "UNREAD"])

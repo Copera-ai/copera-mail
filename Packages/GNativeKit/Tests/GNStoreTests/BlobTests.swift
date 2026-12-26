@@ -27,7 +27,7 @@ struct BlobTests {
 
     @Test func attachmentContentIsCachedPerPart() async throws {
         let fixture = try await Fixture()
-        let part = Attachment(partID: "2", attachmentID: "att-1", filename: "f.txt", size: 3)
+        let part = Attachment(partID: "2", filename: "f.txt", size: 3)
         try await fixture.store.upsertThread(
             accountID: fixture.accountA.id, threadID: "t1", messages: [fixture.message("m1", thread: "t1", day: 1, attachments: [part])]
         )

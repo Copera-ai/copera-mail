@@ -54,8 +54,24 @@ public final class MailStore: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var configuration = Configuration()
         configuration.foreignKeysEnabled = true
+        let blobs = blobDirectory ?? directory.appending(path: "blobs", directoryHint: .isDirectory)
+        try discardOutdatedDatabase(at: url, blobDirectory: blobs)
         let pool = try DatabasePool(path: url.path(percentEncoded: false), configuration: configuration)
-        return try MailStore(writer: pool, blobDirectory: blobDirectory ?? directory.appending(path: "blobs", directoryHint: .isDirectory))
+        return try MailStore(writer: pool, blobDirectory: blobs)
+    }
+
+    /// Big-bang reset: a database file made by an older build (its `user_version` is not `Schema.version`) is deleted with its
+    /// WAL files and blob cache; `open` then creates the current schema. There is no migration code.
+    private static func discardOutdatedDatabase(at url: URL, blobDirectory: URL) throws {
+        let manager = FileManager.default
+        let path = url.path(percentEncoded: false)
+        guard manager.fileExists(atPath: path) else { return }
+        let version: Int32 = try DatabaseQueue(path: path).read { db in try Int32.fetchOne(db, sql: "PRAGMA user_version") ?? 0 }
+        guard version != Schema.version else { return }
+        for suffix in ["", "-wal", "-shm", "-journal"] where manager.fileExists(atPath: path + suffix) {
+            try manager.removeItem(atPath: path + suffix)
+        }
+        if manager.fileExists(atPath: blobDirectory.path(percentEncoded: false)) { try manager.removeItem(at: blobDirectory) }
     }
 
     /// An in-memory database (a `DatabaseQueue`) for tests; blobs go to `blobDirectory` or a fresh temp folder.
@@ -82,7 +98,16 @@ public final class MailStore: Sendable {
         Date(timeIntervalSince1970: Double(ms) / 1000)
     }
 
+    /// Empty lists (most `cc`, `reply_to` and `references` columns) skip the encoder.
+    static func encode<Element: Encodable>(_ value: [Element]) -> String {
+        value.isEmpty ? "[]" : encodeJSON(value)
+    }
+
     static func encode<T: Encodable>(_ value: T) -> String {
+        encodeJSON(value)
+    }
+
+    private static func encodeJSON<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(value) else { return "[]" }

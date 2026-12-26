@@ -10,13 +10,12 @@ extension MailStore {
     public func upsertThread(
         accountID: AccountID,
         threadID: String,
-        historyID: UInt64? = nil,
         messages: [Message],
         replacing: Bool = true
     ) async throws {
         try await writer.write { db in
             try Self.requireAccount(db, accountID)
-            let pk = try Self.ensureThread(db, accountID: accountID, threadID: threadID, historyID: historyID)
+            let pk = try Self.ensureThread(db, accountID: accountID, threadID: threadID)
             var touched: Set<Int64> = [pk]
             for message in messages {
                 guard message.accountID == accountID, message.threadID == threadID else {
@@ -44,13 +43,10 @@ extension MailStore {
         }
     }
 
-    static func ensureThread(_ db: Database, accountID: AccountID, threadID: String, historyID: UInt64?) throws -> Int64 {
+    static func ensureThread(_ db: Database, accountID: AccountID, threadID: String) throws -> Int64 {
         try db.execute(
-            sql: """
-            INSERT INTO threads (account_id, id, history_id) VALUES (?, ?, ?)
-            ON CONFLICT(account_id, id) DO UPDATE SET history_id = COALESCE(excluded.history_id, history_id)
-            """,
-            arguments: [accountID.rawValue, threadID, historyID.map { Int64(bitPattern: $0) }]
+            sql: "INSERT INTO threads (account_id, id) VALUES (?, ?) ON CONFLICT(account_id, id) DO NOTHING",
+            arguments: [accountID.rawValue, threadID]
         )
         guard let pk = try Int64.fetchOne(db, sql: "SELECT pk FROM threads WHERE account_id = ? AND id = ?", arguments: [accountID.rawValue, threadID])
         else { throw StoreError.notFound("thread \(threadID)") }
@@ -66,18 +62,18 @@ extension MailStore {
             arguments: [message.accountID.rawValue, message.id]
         )
         let arguments: StatementArguments = [
-            message.accountID.rawValue, message.id, threadPK, ms(message.internalDate), message.historyID.map { Int64(bitPattern: $0) },
+            message.accountID.rawValue, message.id, threadPK, ms(message.internalDate),
             message.sizeEstimate, message.snippet, message.subject, message.from?.name, message.from?.email,
             encode(message.to), encode(message.cc), encode(message.bcc), encode(message.replyTo),
             message.dateHeader.map(ms), message.rfcMessageID, message.inReplyTo, encode(message.references), message.listID,
         ]
         try db.execute(
             sql: """
-            INSERT INTO messages (account_id, id, thread_pk, internal_date, history_id, size_estimate, snippet, subject, from_name, from_email,
+            INSERT INTO messages (account_id, id, thread_pk, internal_date, size_estimate, snippet, subject, from_name, from_email,
                 to_json, cc_json, bcc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_id, id) DO UPDATE SET
-                thread_pk = excluded.thread_pk, internal_date = excluded.internal_date, history_id = excluded.history_id,
+                thread_pk = excluded.thread_pk, internal_date = excluded.internal_date,
                 size_estimate = excluded.size_estimate, snippet = excluded.snippet, subject = excluded.subject,
                 from_name = excluded.from_name, from_email = excluded.from_email, to_json = excluded.to_json,
                 cc_json = excluded.cc_json, bcc_json = excluded.bcc_json, reply_to_json = excluded.reply_to_json,
@@ -104,7 +100,7 @@ extension MailStore {
         return previousThread
     }
 
-    private static func storeAttachments(_ db: Database, messagePK: Int64, attachments: [Attachment]) throws {
+    static func storeAttachments(_ db: Database, messagePK: Int64, attachments: [Attachment]) throws {
         let keep = Set(attachments.map(\.partID))
         for part in try String.fetchAll(db, sql: "SELECT part_id FROM attachments WHERE message_pk = ?", arguments: [messagePK])
         where !keep.contains(part) {
@@ -113,12 +109,12 @@ extension MailStore {
         for item in attachments {
             try db.execute(
                 sql: """
-                INSERT INTO attachments (message_pk, part_id, attachment_id, filename, mime_type, size, content_id, inline)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(message_pk, part_id) DO UPDATE SET attachment_id = excluded.attachment_id, filename = excluded.filename,
+                INSERT INTO attachments (message_pk, part_id, filename, mime_type, size, content_id, inline)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_pk, part_id) DO UPDATE SET filename = excluded.filename,
                     mime_type = excluded.mime_type, size = excluded.size, content_id = excluded.content_id, inline = excluded.inline
                 """,
-                arguments: [messagePK, item.partID, item.attachmentID, item.filename, item.mimeType, item.size, item.contentID, item.isInline]
+                arguments: [messagePK, item.partID, item.filename, item.mimeType, item.size, item.contentID, item.isInline]
             )
         }
     }
@@ -128,8 +124,9 @@ extension MailStore {
     /// Recomputes the thread summary and `thread_labels` from its messages; deletes the thread if it has none.
     static func refreshThread(_ db: Database, pk: Int64) throws {
         let rows = try Row.fetchAll(
-            db,
-            sql: "SELECT pk, subject, snippet, internal_date, from_name, from_email FROM messages WHERE thread_pk = ? ORDER BY internal_date, pk",
+            try db.cachedStatement(
+                sql: "SELECT pk, subject, snippet, internal_date, from_name, from_email FROM messages WHERE thread_pk = ? ORDER BY internal_date, pk"
+            ),
             arguments: [pk]
         )
         guard let first = rows.first, let last = rows.last else {
@@ -143,34 +140,29 @@ extension MailStore {
             participants.append(EmailAddress(name: row["from_name"], email: email))
         }
         let hasAttachments = try Bool.fetchOne(
-            db,
-            sql: """
-            SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)
-            """,
+            try db.cachedStatement(
+                sql: "SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)"
+            ),
             arguments: [pk]
         ) ?? false
         let firstDate: Int64 = first["internal_date"]
         let lastDate: Int64 = last["internal_date"]
-        try db.execute(
-            sql: """
-            UPDATE threads SET subject = ?, snippet = ?, first_date = ?, last_date = ?, message_count = ?,
-                participants_json = ?, has_attachments = ? WHERE pk = ?
-            """,
+        try db.cachedStatement(sql: """
+        UPDATE threads SET subject = ?, snippet = ?, first_date = ?, last_date = ?, message_count = ?,
+            participants_json = ?, has_attachments = ? WHERE pk = ?
+        """).execute(
             arguments: [first["subject"] as String, last["snippet"] as String, firstDate, lastDate, rows.count, encode(participants), hasAttachments, pk]
         )
-        try db.execute(sql: "DELETE FROM thread_labels WHERE thread_pk = ?", arguments: [pk])
-        try db.execute(
-            sql: """
-            INSERT INTO thread_labels (thread_pk, label_id, account_id, last_date, message_count, unread_count)
-            SELECT m.thread_pk, ml.label_id, ml.account_id, MAX(ml.internal_date), COUNT(*), SUM(u.message_pk IS NOT NULL)
-            FROM messages m
-            JOIN message_labels ml ON ml.message_pk = m.pk
-            LEFT JOIN message_labels u ON u.message_pk = m.pk AND u.label_id = 'UNREAD'
-            WHERE m.thread_pk = ?
-            GROUP BY ml.label_id
-            """,
-            arguments: [pk]
-        )
+        try db.cachedStatement(sql: "DELETE FROM thread_labels WHERE thread_pk = ?").execute(arguments: [pk])
+        try db.cachedStatement(sql: """
+        INSERT INTO thread_labels (thread_pk, label_id, account_id, last_date, message_count, unread_count)
+        SELECT m.thread_pk, ml.label_id, ml.account_id, MAX(ml.internal_date), COUNT(*), SUM(u.message_pk IS NOT NULL)
+        FROM messages m
+        JOIN message_labels ml ON ml.message_pk = m.pk
+        LEFT JOIN message_labels u ON u.message_pk = m.pk AND u.label_id = 'UNREAD'
+        WHERE m.thread_pk = ?
+        GROUP BY ml.label_id
+        """).execute(arguments: [pk])
     }
 
     // MARK: Label mutations
@@ -311,7 +303,6 @@ extension MailStore {
         let attachments = try Row.fetchAll(db, sql: "SELECT * FROM attachments WHERE message_pk = ? ORDER BY pk", arguments: [pk]).map { item in
             Attachment(
                 partID: item["part_id"],
-                attachmentID: item["attachment_id"],
                 filename: item["filename"],
                 mimeType: item["mime_type"],
                 size: item["size"],
@@ -320,14 +311,12 @@ extension MailStore {
             )
         }
         let fromEmail: String? = row["from_email"]
-        let history: Int64? = row["history_id"]
         let dateHeader: Int64? = row["date_header"]
         return Message(
             id: row["id"],
             accountID: accountID,
             threadID: threadID,
             internalDate: date(row["internal_date"]),
-            historyID: history.map { UInt64(bitPattern: $0) },
             sizeEstimate: row["size_estimate"],
             snippet: row["snippet"],
             subject: row["subject"],

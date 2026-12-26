@@ -1,12 +1,16 @@
 import GRDB
 
-/// Migrations of `mail.sqlite`. Brand-new schema (no migration from the Rust app).
+/// The schema of `mail.sqlite`: one fresh version, no migrations. `MailStore.open` deletes a database whose
+/// `user_version` is not `Schema.version` (the file of an older build) and creates a new one.
 ///
-/// Conventions: dates are Unix milliseconds; Gmail ids are TEXT, unique only within an account;
-/// big tables have an integer `pk` (FTS uses `messages.pk` as rowid); everything hangs off
-/// `accounts` with ON DELETE CASCADE. `message_labels` has no FK to `labels` (history can cite a
-/// label `labels.list` has not returned yet). `thread_labels` is derived and rebuilt by the store.
+/// Conventions: dates are Unix milliseconds; `messages.id` / `threads.id` are the lowercase hex of Gmail's X-GM-MSGID /
+/// X-GM-THRID and are unique only within an account; big tables have an integer `pk` (FTS uses `messages.pk` as rowid);
+/// everything hangs off `accounts` with ON DELETE CASCADE. `message_labels` has no FK to `labels` (a message can cite an
+/// IMAP label the LIST has not returned yet). `thread_labels` is derived and rebuilt by the store.
 enum Schema {
+    /// Stored in `PRAGMA user_version`.
+    static let version: Int32 = 2
+
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
@@ -15,6 +19,7 @@ enum Schema {
             try db.execute(sql: journalAndSearch)
             try db.execute(sql: contacts)
             try db.execute(sql: extras)
+            try db.execute(sql: "PRAGMA user_version = \(version)")
         }
         return migrator
     }
@@ -24,21 +29,29 @@ enum Schema {
         id         TEXT    PRIMARY KEY,
         email      TEXT    NOT NULL COLLATE NOCASE UNIQUE,
         name       TEXT    NOT NULL,
+        provider   TEXT    NOT NULL DEFAULT 'gmail_app_password' CHECK (provider IN ('gmail_app_password')),
         position   INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
     );
 
-    CREATE TABLE sync_state (
-        account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-        history_id INTEGER,
-        updated_at INTEGER NOT NULL
-    );
+    -- IMAP cursor of each synced mailbox (INBOX, [Gmail]/All Mail, Trash, Spam...).
+    CREATE TABLE mailbox_sync_state (
+        account_id        TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        mailbox           TEXT    NOT NULL,
+        uidvalidity       INTEGER,
+        uidnext           INTEGER,
+        highestmodseq     INTEGER,
+        backfill_low_uid  INTEGER,
+        updated_at        INTEGER NOT NULL,
+        PRIMARY KEY (account_id, mailbox)
+    ) WITHOUT ROWID;
 
     CREATE TABLE labels (
         account_id              TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         id                      TEXT NOT NULL,
         name                    TEXT NOT NULL,
         kind                    TEXT NOT NULL CHECK (kind IN ('system', 'user')),
+        system_role             TEXT CHECK (system_role IN ('inbox', 'sent', 'drafts', 'trash', 'spam', 'starred', 'important', 'all')),
         color_background        TEXT,
         color_text              TEXT,
         list_visibility         TEXT NOT NULL DEFAULT 'show'
@@ -48,27 +61,10 @@ enum Schema {
         PRIMARY KEY (account_id, id)
     ) WITHOUT ROWID;
 
-    CREATE TABLE filters (
-        account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        id            TEXT NOT NULL,
-        criteria_json TEXT NOT NULL,
-        action_json   TEXT NOT NULL,
-        PRIMARY KEY (account_id, id)
-    ) WITHOUT ROWID;
-
-    CREATE TABLE mailbox_pages (
-        account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        label_id        TEXT NOT NULL,
-        next_page_token TEXT,
-        updated_at      INTEGER NOT NULL,
-        PRIMARY KEY (account_id, label_id)
-    ) WITHOUT ROWID;
-
     CREATE TABLE threads (
         pk                INTEGER PRIMARY KEY,
         account_id        TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         id                TEXT    NOT NULL,
-        history_id        INTEGER,
         subject           TEXT    NOT NULL DEFAULT '',
         snippet           TEXT    NOT NULL DEFAULT '',
         first_date        INTEGER NOT NULL DEFAULT 0,
@@ -86,7 +82,7 @@ enum Schema {
         id              TEXT    NOT NULL,
         thread_pk       INTEGER NOT NULL REFERENCES threads(pk) ON DELETE CASCADE,
         internal_date   INTEGER NOT NULL,
-        history_id      INTEGER,
+        allmail_uid     INTEGER,
         size_estimate   INTEGER NOT NULL DEFAULT 0,
         snippet         TEXT    NOT NULL DEFAULT '',
         subject         TEXT    NOT NULL DEFAULT '',
@@ -105,6 +101,7 @@ enum Schema {
     );
     CREATE INDEX messages_by_thread ON messages (thread_pk, internal_date, pk);
     CREATE INDEX messages_by_date ON messages (account_id, internal_date DESC, pk DESC);
+    CREATE UNIQUE INDEX messages_by_allmail_uid ON messages (account_id, allmail_uid) WHERE allmail_uid IS NOT NULL;
     CREATE INDEX messages_by_rfc_id ON messages (account_id, rfc_message_id) WHERE rfc_message_id IS NOT NULL;
 
     CREATE TABLE message_labels (
@@ -166,8 +163,7 @@ enum Schema {
     CREATE TABLE attachments (
         pk            INTEGER PRIMARY KEY,
         message_pk    INTEGER NOT NULL REFERENCES messages(pk) ON DELETE CASCADE,
-        part_id       TEXT    NOT NULL,
-        attachment_id TEXT,
+        part_id       TEXT    NOT NULL, -- MIME part path inside the message, as IMAP addresses it (for example "1.2")
         filename      TEXT    NOT NULL DEFAULT '',
         mime_type     TEXT    NOT NULL DEFAULT 'application/octet-stream',
         size          INTEGER NOT NULL DEFAULT 0,
@@ -257,39 +253,16 @@ enum Schema {
     """
 
     private static let contacts = """
+    -- Addresses harvested from headers (people who wrote or were written to), with how often and when last.
     CREATE TABLE contacts (
-        pk            INTEGER PRIMARY KEY,
-        account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        source        TEXT NOT NULL CHECK (source IN ('contacts', 'other_contacts', 'directory')),
-        resource_name TEXT NOT NULL,
-        display_name  TEXT,
-        given_name    TEXT,
-        family_name   TEXT,
-        photo_url     TEXT,
-        UNIQUE (account_id, source, resource_name)
-    );
-    CREATE TABLE contact_emails (
-        contact_pk INTEGER NOT NULL REFERENCES contacts(pk) ON DELETE CASCADE,
-        account_id TEXT    NOT NULL,
-        email      TEXT    NOT NULL COLLATE NOCASE,
-        PRIMARY KEY (contact_pk, email)
-    ) WITHOUT ROWID;
-    CREATE INDEX contact_emails_by_email ON contact_emails (account_id, email);
-    CREATE TABLE contact_sync (
-        account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        source     TEXT    NOT NULL,
-        sync_token TEXT,
-        synced_at  INTEGER NOT NULL,
-        PRIMARY KEY (account_id, source)
-    ) WITHOUT ROWID;
-    CREATE TABLE sent_recipients (
         account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         email      TEXT    NOT NULL COLLATE NOCASE,
         name       TEXT,
-        count      INTEGER NOT NULL,
-        last_sent  INTEGER NOT NULL,
+        last_seen  INTEGER NOT NULL,
+        count      INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (account_id, email)
     ) WITHOUT ROWID;
+    CREATE INDEX contacts_by_rank ON contacts (account_id, count DESC, last_seen DESC);
     CREATE TABLE contact_blocklist (
         account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         email      TEXT NOT NULL COLLATE NOCASE,

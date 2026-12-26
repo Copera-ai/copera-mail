@@ -42,7 +42,7 @@ extension MailStore {
     }
 
     private static let threadColumns = """
-    t.pk AS pk, t.id AS id, t.account_id AS account_id, t.history_id AS history_id, t.subject AS subject, t.snippet AS snippet,
+    t.pk AS pk, t.id AS id, t.account_id AS account_id, t.subject AS subject, t.snippet AS snippet,
     t.first_date AS first_date, t.last_date AS last_date, t.message_count AS message_count,
     t.participants_json AS participants_json, t.has_attachments AS has_attachments,
     (SELECT message_count FROM thread_labels u WHERE u.thread_pk = t.pk AND u.label_id = 'UNREAD') AS unread,
@@ -120,13 +120,11 @@ extension MailStore {
     }
 
     private static func thread(from row: Row) -> MailThread {
-        let history: Int64? = row["history_id"]
         let labels: String? = row["labels"]
         let unread: Int? = row["unread"]
         return MailThread(
             id: row["id"],
             accountID: AccountID(row["account_id"] as String),
-            historyID: history.map { UInt64(bitPattern: $0) },
             subject: row["subject"],
             snippet: row["snippet"],
             firstDate: date(row["first_date"]),

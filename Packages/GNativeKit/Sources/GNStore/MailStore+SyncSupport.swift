@@ -4,20 +4,6 @@ import GRDB
 
 /// Small queries the sync engine needs on top of the base store API.
 extension MailStore {
-    /// Every mailbox page row of the account (the mailboxes the user has opened).
-    public func mailboxPages(accountID: AccountID) async throws -> [MailboxSyncPage] {
-        try await writer.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM mailbox_pages WHERE account_id = ? ORDER BY label_id", arguments: [accountID.rawValue]).map { row in
-                MailboxSyncPage(
-                    accountID: accountID,
-                    labelID: row["label_id"],
-                    nextPageToken: row["next_page_token"],
-                    updatedAt: Date(timeIntervalSince1970: Double(row["updated_at"] as Int64) / 1000)
-                )
-            }
-        }
-    }
-
     /// Puts a send back in the queue after an attempt that did not complete. `refundAttempt` gives back the attempt
     /// `beginAttempt` counted (used when the request provably never left the Mac: offline).
     public func requeueSend(id: Int64, sendAt: Date, error: String?, uncertain: Bool, refundAttempt: Bool, now: Date = Date()) async throws {

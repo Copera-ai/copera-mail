@@ -1,38 +1,25 @@
 import Foundation
 import GNCore
 @testable import GNStore
+import GRDB
 import Testing
 
 @Suite("GNStore: contacts")
 struct ContactsTests {
-    @Test func sentFrequencyAndRecencyRankFirstThenSource() async throws {
+    @Test func frequencyAndRecencyRankFirst() async throws {
         let fixture = try await Fixture()
         let store = fixture.store
         let id = fixture.accountA.id
-        try await store.replaceContacts(
-            accountID: id, source: .contacts,
-            contacts: [
-                Contact(resourceName: "people/1", displayName: "Maria Souza", emails: ["maria@example.test"]),
-                Contact(resourceName: "people/2", displayName: "Marco Polo", emails: ["marco@example.test"]),
-            ],
-            syncToken: "s1"
-        )
-        try await store.replaceContacts(
-            accountID: id, source: .directory,
-            contacts: [Contact(resourceName: "dir/1", source: .directory, displayName: "Marta Dir", emails: ["marta@example.test"])],
-            syncToken: nil
-        )
         let marco = EmailAddress(name: "Marco Polo", email: "Marco@Example.test")
-        for _ in 0..<3 { try await store.recordSentRecipients(accountID: id, recipients: [marco], at: Fixture.day(10)) }
-        try await store.recordSentRecipients(accountID: id, recipients: [EmailAddress(email: "maria@example.test")], at: Fixture.day(20))
+        for _ in 0..<3 { try await store.harvestContacts(accountID: id, addresses: [marco], seenAt: Fixture.day(10)) }
+        try await store.harvestContacts(accountID: id, addresses: [EmailAddress(name: "Maria Souza", email: "maria@example.test")], seenAt: Fixture.day(20))
+        try await store.recordSentRecipients(accountID: id, recipients: [EmailAddress(email: "marta@example.test")], at: Fixture.day(30))
         let ranked = try await store.suggestions(accountID: id, prefix: "mar")
-        #expect(ranked.map(\.email) == ["marco@example.test", "maria@example.test", "marta@example.test"])
+        #expect(ranked.map(\.email) == ["marco@example.test", "marta@example.test", "maria@example.test"])
         #expect(zip(ranked, ranked.dropFirst()).allSatisfy { $0.score > $1.score })
-        #expect(try await store.contactSyncToken(accountID: id, source: .contacts) == "s1")
         #expect(try await store.suggestions(accountID: id, prefix: "marco poL").map(\.email) == ["marco@example.test"])
         #expect(try await store.suggestions(accountID: id, prefix: "ma", limit: 2).count == 2)
         #expect(try await store.suggestions(accountID: id, prefix: "zzz").isEmpty)
-        // A prefix of the domain suggests too.
         #expect(try await store.suggestions(accountID: id, prefix: "example.te", limit: 2).count == 2)
         #expect(try await store.suggestions(accountID: id, prefix: "marco@exa").map(\.email) == ["marco@example.test"])
     }
@@ -40,10 +27,7 @@ struct ContactsTests {
     @Test func blocklistAndAccountScope() async throws {
         let fixture = try await Fixture()
         let store = fixture.store
-        try await store.replaceContacts(
-            accountID: fixture.accountA.id, source: .otherContacts,
-            contacts: [Contact(resourceName: "oc/1", source: .otherContacts, displayName: "Spam Bot", emails: ["bot@example.test"])], syncToken: nil
-        )
+        try await store.harvestContacts(accountID: fixture.accountA.id, addresses: [EmailAddress(name: "Spam Bot", email: "bot@example.test")])
         #expect(try await store.suggestions(accountID: fixture.accountA.id, prefix: "bot").count == 1)
         #expect(try await store.suggestions(accountID: fixture.accountB.id, prefix: "bot").isEmpty)
         try await store.block(email: "BOT@example.test", accountID: fixture.accountA.id)
@@ -52,14 +36,17 @@ struct ContactsTests {
         #expect(try await store.suggestions(accountID: fixture.accountA.id, prefix: "bot").count == 1)
     }
 
-    @Test func fullListSyncReplacesTheSource() async throws {
+    @Test func newestNameWinsAndCountsAdd() async throws {
         let fixture = try await Fixture()
         let id = fixture.accountA.id
-        let old = Contact(resourceName: "p/1", displayName: "Old One", emails: ["old@example.test"])
-        let fresh = Contact(resourceName: "p/2", displayName: "New One", emails: ["new@example.test"])
-        try await fixture.store.replaceContacts(accountID: id, source: .contacts, contacts: [old], syncToken: "a")
-        try await fixture.store.replaceContacts(accountID: id, source: .contacts, contacts: [fresh], syncToken: "b")
-        #expect(try await fixture.store.suggestions(accountID: id, prefix: "one").map(\.email) == ["new@example.test"])
+        try await fixture.store.harvestContacts(accountID: id, addresses: [EmailAddress(name: "Old Name", email: "x@example.test")], seenAt: Fixture.day(1))
+        try await fixture.store.harvestContacts(accountID: id, addresses: [EmailAddress(email: "x@example.test")], seenAt: Fixture.day(2))
+        try await fixture.store.harvestContacts(accountID: id, addresses: [EmailAddress(name: "New Name", email: "X@example.test")], seenAt: Fixture.day(3))
+        let (name, count, lastSeen) = try await fixture.store.writer.read { db -> (String?, Int, Int64) in
+            let row = try #require(try Row.fetchOne(db, sql: "SELECT name, count, last_seen FROM contacts WHERE account_id = ?", arguments: [id.rawValue]))
+            return (row["name"], row["count"], row["last_seen"])
+        }
+        #expect(name == "New Name" && count == 3 && lastSeen == 3 * 86_400_000)
     }
 }
 
@@ -124,7 +111,7 @@ struct ExtrasTests {
         for owner in [fixture.accountA.id, fixture.accountB.id] {
             try await fixture.put("m-\(owner.rawValue)", account: owner, day: 1, labels: ["INBOX", "UNREAD"])
             try await store.replaceLabels(accountID: owner, labels: [Label(id: "INBOX", accountID: owner, name: "INBOX", kind: .system)])
-            try await store.setSyncState(SyncState(accountID: owner, historyID: 5))
+            try await store.setMailboxSyncState(MailboxSyncState(accountID: owner, mailbox: "INBOX", uidNext: 5))
             try await store.save(draft: Draft(accountID: owner))
             try await store.pin(accountID: owner, threadID: "t", at: Fixture.day(1))
             try await store.save(snooze: Snooze(accountID: owner, threadID: "t", until: Fixture.day(2)))
@@ -134,8 +121,8 @@ struct ExtrasTests {
         }
         try await store.removeAccount(id: fixture.accountA.id)
         let tables = [
-            "threads", "messages", "message_labels", "thread_labels", "labels", "sync_state",
-            "drafts", "pins", "snoozes", "sent_recipients", "sends", "operations",
+            "threads", "messages", "message_labels", "thread_labels", "labels", "mailbox_sync_state",
+            "drafts", "pins", "snoozes", "contacts", "sends", "operations",
         ]
         let counts = try await store.writer.read { db in
             try tables.map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0) WHERE account_id = ?", arguments: [fixture.accountA.id.rawValue]) ?? -1 }
@@ -144,6 +131,6 @@ struct ExtrasTests {
         #expect(try await store.accounts().map(\.id) == [fixture.accountB.id])
         #expect(try await store.thread(accountID: fixture.accountB.id, id: "t-m-account-b") != nil)
         #expect(try await store.unreadCounts(accountID: fixture.accountB.id)["INBOX"] == nil)
-        #expect(try await store.syncState(accountID: fixture.accountB.id)?.historyID == 5)
+        #expect(try await store.mailboxSyncState(accountID: fixture.accountB.id, mailbox: "INBOX")?.uidNext == 5)
     }
 }
