@@ -8,6 +8,7 @@ struct GeneralPane: View {
     @State private var reader = DefaultMailReader.current()
     @State private var preview = CodeHUDPreview()
 
+    private var display: LoginCodeDisplay { model.preferences.app.general.loginCodeDisplay }
     private var hudPosition: CodeHUDPosition { model.preferences.app.general.codeHUDPosition }
     private var hudOffset: Double { model.preferences.app.general.codeHUDOffset }
 
@@ -22,26 +23,37 @@ struct GeneralPane: View {
             }
             SettingsGroup(title: "Sign-in Codes") {
                 GNSettingsCard {
-                    SwitchRow(title: "Show a pop-up when a code arrives in the background", isOn: model.binding(\.general.showLoginCodeHUD))
+                    PopupRow(
+                        title: "Login codes", hint: "How a code that arrives while gnative is in the background is shown.",
+                        selection: model.binding(\.general.loginCodeDisplay), label: \.settingsTitle
+                    )
                     SwitchRow(title: "Copy the code automatically", isOn: model.binding(\.general.copyLoginCodeAutomatically))
                     SwitchRow(title: "Clear the clipboard 90 seconds after copying a code", isOn: model.binding(\.general.clearClipboardAfterCode))
-                    GNSettingsRow("Pop-up Position") {
-                        HStack(spacing: 8) {
-                            GNPopup(
-                                selection: model.binding(\.general.codeHUDPosition),
-                                options: CodeHUDPosition.allCases.map { .init($0.settingsTitle, value: $0) }
-                            )
-                            Button("Preview") { preview.show(position: hudPosition, offset: hudOffset) }
+                    if display == .notch {
+                        GNSettingsRow("Notch Preview", hint: "Macs without a notch show a pill under the menu bar.") {
+                            Button("Preview") { preview.showIsland() }
                                 .buttonStyle(GNSecondaryButtonStyle())
                         }
                     }
-                    GNSettingsRow("Distance from Edge", hint: "How far the pop-up sits from the top or bottom of the screen.") {
-                        HStack(spacing: 10) {
-                            Slider(value: model.binding(\.general.codeHUDOffset), in: CodeHUDPlacement.offsetRange, step: 10)
-                                .frame(width: 140)
-                                .accessibilityLabel("Distance from edge")
-                            Text("\(Int(model.preferences.app.general.codeHUDOffset)) pt").font(GNFont.mono).foregroundStyle(GNToken.text2.color)
-                                .frame(width: 48, alignment: .trailing)
+                    if display == .hud {
+                        GNSettingsRow("Pop-up Position") {
+                            HStack(spacing: 8) {
+                                GNPopup(
+                                    selection: model.binding(\.general.codeHUDPosition),
+                                    options: CodeHUDPosition.allCases.map { .init($0.settingsTitle, value: $0) }
+                                )
+                                Button("Preview") { preview.show(position: hudPosition, offset: hudOffset) }
+                                    .buttonStyle(GNSecondaryButtonStyle())
+                            }
+                        }
+                        GNSettingsRow("Distance from Edge", hint: "How far the pop-up sits from the top or bottom of the screen.") {
+                            HStack(spacing: 10) {
+                                Slider(value: model.binding(\.general.codeHUDOffset), in: CodeHUDPlacement.offsetRange, step: 10)
+                                    .frame(width: 140)
+                                    .accessibilityLabel("Distance from edge")
+                                Text("\(Int(model.preferences.app.general.codeHUDOffset)) pt").font(GNFont.mono).foregroundStyle(GNToken.text2.color)
+                                    .frame(width: 48, alignment: .trailing)
+                            }
                         }
                     }
                 }
@@ -63,13 +75,16 @@ struct GeneralPane: View {
                     }
                 }
             }
-            SettingsGroup(title: "What the pop-up looks like") {
-                PreviewPanel { LoginCodePreview() }
+            if display == .hud {
+                SettingsGroup(title: "What the pop-up looks like") {
+                    PreviewPanel { LoginCodePreview() }
+                }
             }
         }
         // While the preview is up, the controls move it live.
         .onChange(of: hudPosition) { preview.update(position: hudPosition, offset: hudOffset) }
         .onChange(of: hudOffset) { preview.update(position: hudPosition, offset: hudOffset) }
+        .onChange(of: display) { preview.dismiss() }
         .onDisappear { preview.dismiss() }
     }
 }

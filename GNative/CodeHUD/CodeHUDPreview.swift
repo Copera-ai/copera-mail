@@ -8,6 +8,7 @@ import Observation
 @Observable
 final class CodeHUDPreview {
     @ObservationIgnored private let controller = CodeHUDController()
+    @ObservationIgnored private let island = CodeIslandController()
     private static let duration: Duration = .seconds(4)
 
     static let content = HUDContent(
@@ -25,5 +26,15 @@ final class CodeHUDPreview {
         controller.reposition(position: position, offset: offset, keepFor: Self.duration)
     }
 
-    func dismiss() { controller.dismiss() }
+    /// The notch island with the made-up code. Its button copies nothing.
+    func showIsland() {
+        controller.dismiss()
+        island.dismissAll()
+        island.present(Self.content)
+    }
+
+    func dismiss() {
+        controller.dismiss()
+        island.dismissAll()
+    }
 }

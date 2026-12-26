@@ -48,6 +48,24 @@ public struct FavoriteMailbox: Codable, Hashable, Sendable {
     }
 }
 
+/// How a login code that arrives in the background is shown (Settings › General › Login codes).
+public enum LoginCodeDisplay: String, Codable, CaseIterable, Sendable {
+    /// The island that grows out of the notch (a pill under the menu bar on a Mac without one).
+    case notch
+    /// The card at the configured screen position.
+    case hud
+    /// Only the system notification of the message.
+    case notification
+
+    public var settingsTitle: String {
+        switch self {
+        case .notch: "Notch"
+        case .hud: "Pop-up card"
+        case .notification: "Notification only"
+        }
+    }
+}
+
 /// General: the default reader, Dock and menu bar, login codes and sound.
 public struct GeneralPreferences: Codable, Equatable, Sendable {
     /// Bundle id of the app that handles `mailto:`; `nil` leaves the system as it is.
@@ -56,8 +74,13 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     public var showDockBadge = true
     public var showMenuBarItem = false
     public var showUnreadCountInMenuBar = false
-    /// The pop-up that shows a sign-in code from a new message.
-    public var showLoginCodeHUD = true
+    /// How a sign-in code from a new message is shown. Saved by older versions as `showLoginCodeHUD`: `false` migrates to `.notification`.
+    public var loginCodeDisplay = LoginCodeDisplay.notch
+    /// The old on/off switch, kept so code written for it still compiles: it reads and writes `loginCodeDisplay`.
+    public var showLoginCodeHUD: Bool {
+        get { loginCodeDisplay != .notification }
+        set { loginCodeDisplay = newValue ? (loginCodeDisplay == .notification ? .notch : loginCodeDisplay) : .notification }
+    }
     public var copyLoginCodeAutomatically = false
     public var composeFrom = ComposeFrom.automatic
     /// The address used when `composeFrom` is `.fixed`.
@@ -83,7 +106,13 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
         showDockBadge = try values.decodeIfPresent(Bool.self, forKey: .showDockBadge) ?? showDockBadge
         showMenuBarItem = try values.decodeIfPresent(Bool.self, forKey: .showMenuBarItem) ?? showMenuBarItem
         showUnreadCountInMenuBar = try values.decodeIfPresent(Bool.self, forKey: .showUnreadCountInMenuBar) ?? showUnreadCountInMenuBar
-        showLoginCodeHUD = try values.decodeIfPresent(Bool.self, forKey: .showLoginCodeHUD) ?? showLoginCodeHUD
+        if values.contains(.loginCodeDisplay) {
+            // The new key wins; a value this version does not know falls back to the default alone.
+            loginCodeDisplay = (try? values.decode(LoginCodeDisplay.self, forKey: .loginCodeDisplay)) ?? .notch
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyGeneralKeys.self)
+            loginCodeDisplay = (try? legacy.decodeIfPresent(Bool.self, forKey: .showLoginCodeHUD)) == false ? .notification : .notch
+        }
         copyLoginCodeAutomatically = try values.decodeIfPresent(Bool.self, forKey: .copyLoginCodeAutomatically) ?? copyLoginCodeAutomatically
         composeFrom = try values.decodeIfPresent(ComposeFrom.self, forKey: .composeFrom) ?? composeFrom
         fixedComposeAddress = try values.decodeIfPresent(String.self, forKey: .fixedComposeAddress)
@@ -96,6 +125,9 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
         codeHUDOffset = try values.decodeIfPresent(Double.self, forKey: .codeHUDOffset) ?? codeHUDOffset
     }
 }
+
+/// The key the login code setting had before `loginCodeDisplay`.
+private enum LegacyGeneralKeys: String, CodingKey { case showLoginCodeHUD }
 
 public struct AppearancePreferences: Codable, Equatable, Sendable {
     public var theme = AppTheme.system

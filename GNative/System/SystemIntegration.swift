@@ -21,6 +21,9 @@ final class SystemIntegration {
     private(set) var focus = FocusFilterState()
     @ObservationIgnored let preferences = LivePreferences()
     @ObservationIgnored private let hud = CodeHUDController()
+    @ObservationIgnored private let island = CodeIslandController(
+        forcePill: SystemIntegration.debugFlag("-GNDebugCodeIslandPill"), capturable: SystemIntegration.debugFlag("-GNDebugCodeIslandCapturable")
+    )
     @ObservationIgnored private let folders = GoToFolderController()
     @ObservationIgnored private let onboarding = OnboardingController()
     @ObservationIgnored private lazy var keys = SingleKeyMonitor(
@@ -63,6 +66,9 @@ final class SystemIntegration {
             self?.main.setFocusVisible(visible)
         }
         watch()
+        #if DEBUG
+        if Self.debugFlag("-GNDebugCodeIsland") { showDebugCodeIsland() }
+        #endif
     }
 
     /// The Dock icon follows "Hide Dock icon".
@@ -128,8 +134,43 @@ final class SystemIntegration {
         recentCodes.record(arrival)
         let general = preferences.app.general
         if general.copyLoginCodeAutomatically, case let .code(code) = arrival.kind { copy(code) }
-        guard general.showLoginCodeHUD, !NSApp.isActive else { return }
-        hud.show(content(for: arrival), position: general.codeHUDPosition, offset: general.codeHUDOffset) { [weak self] in self?.activate(arrival) }
+        guard !NSApp.isActive else { return }
+        let shown = content(for: arrival)
+        switch general.loginCodeDisplay {
+        case .notch:
+            // Over a full-screen app the notch is hidden: the message's own notification carries the code instead.
+            guard !FullScreenProbe.frontmostAppIsFullScreen() else { return }
+            island.present(shown) { [weak self] in self?.activate(arrival) }
+        case .hud:
+            hud.show(shown, position: general.codeHUDPosition, offset: general.codeHUDOffset) { [weak self] in self?.activate(arrival) }
+        case .notification:
+            break
+        }
+    }
+
+    #if DEBUG
+    /// `-GNDebugCodeIsland` shows a made-up code a moment after launch (`-GNDebugCodeIslandPill` as the no-notch pill,
+    /// `-GNDebugCodeIslandCapturable` readable by screen capture and held until dismissed, `-GNDebugCodeIslandCopied` in its Copied state).
+    private func showDebugCodeIsland() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self else { return }
+            let content = HUDContent(kind: .code("482 913"), source: "Forge, to Nodo", tint: AccountPalette.entries[8].tint, symbol: "number")
+            island.present(content)
+            if Self.debugFlag("-GNDebugCodeIslandCopied") {
+                try? await Task.sleep(for: .milliseconds(600))
+                island.model.copied = true
+            }
+        }
+    }
+    #endif
+
+    static func debugFlag(_ name: String) -> Bool {
+        #if DEBUG
+        CommandLine.arguments.contains(name)
+        #else
+        false
+        #endif
     }
 
     func content(for arrival: LoginCodeArrival) -> HUDContent {

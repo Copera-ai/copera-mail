@@ -35,6 +35,24 @@ struct PreferencesStorageTests {
         #expect(advanced.downloadInBackground)
     }
 
+    @Test func loginCodesDefaultToTheNotchAndMigrateFromTheOldSwitch() throws {
+        #expect(GeneralPreferences().loginCodeDisplay == .notch)
+        let decode = { (json: String) throws -> GeneralPreferences in try JSONDecoder().decode(GeneralPreferences.self, from: Data(json.utf8)) }
+        #expect(try decode(#"{"showLoginCodeHUD":false}"#).loginCodeDisplay == .notification)
+        #expect(try decode(#"{"showLoginCodeHUD":true}"#).loginCodeDisplay == .notch)
+        #expect(try decode("{}").loginCodeDisplay == .notch)
+        // The new key wins over the old one, and an unknown value falls back alone.
+        #expect(try decode(#"{"showLoginCodeHUD":false,"loginCodeDisplay":"hud"}"#).loginCodeDisplay == .hud)
+        #expect(try decode(#"{"loginCodeDisplay":"island","hideDockIcon":true}"#).hideDockIcon)
+        #expect(try decode(#"{"loginCodeDisplay":"island"}"#).loginCodeDisplay == .notch)
+        // Saved again, only the new key is written.
+        var migrated = try decode(#"{"showLoginCodeHUD":false}"#)
+        migrated.codeHUDOffset = 60
+        let text = try String(bytes: JSONEncoder().encode(migrated), encoding: .utf8) ?? ""
+        #expect(text.contains("loginCodeDisplay") && !text.contains("showLoginCodeHUD"))
+        #expect(try decode(text) == migrated)
+    }
+
     @Test func everyPanelRoundTrips() {
         let storage = PreferencesStorage(defaults: freshDefaults())
         var prefs = AppPreferences()
