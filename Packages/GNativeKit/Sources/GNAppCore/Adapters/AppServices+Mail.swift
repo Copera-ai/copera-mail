@@ -1,6 +1,5 @@
 import Foundation
 import GNCore
-import GNGmail
 import GNMime
 import GNStore
 
@@ -9,10 +8,10 @@ extension AppServices {
     /// The parsed message (body, inline images, attachments) from the copy the sync stored. `nil` when it was never downloaded.
     public func messageContent(account: AccountID, messageID: String) async -> MessageContent? {
         guard let data = try? await store.body(accountID: account, messageID: messageID, format: .full) else { return nil }
-        return try? MessageReader.parseFull(json: [UInt8](data))
+        return try? MessageReader.parseRaw([UInt8](data))
     }
 
-    /// Downloads the bodies of a conversation that the lists showed by headers and snippet only. A failure (offline) leaves the snippets.
+    /// Downloads the bodies of a conversation that the lists showed by headers only. A failure (offline) leaves the snippets.
     public func ensureFullThread(account: AccountID, threadID: String) async {
         try? await sync(for: account)?.loadFullThread(id: threadID)
     }
@@ -22,44 +21,28 @@ extension AppServices {
         for id in await coordinator.accountIDs { await coordinator.sync(for: id)?.noteUserActivity() }
     }
 
-    /// An attachment's bytes: the cached copy, or `attachments.get` (then cached).
-    public func attachmentData(account: AccountID, messageID: String, partID: String, attachmentID: String) async throws -> Data {
+    /// An attachment's bytes (`partID` is the MIME part path): the cached copy, or cut out of the message (downloaded first if needed).
+    public func attachmentData(account: AccountID, messageID: String, partID: String) async throws -> Data {
         if let cached = try? await store.attachmentData(accountID: account, messageID: messageID, partID: partID) { return cached }
-        guard let client = clients[account] else { throw AppServicesError.unknownAccount }
-        let body = try await client.getAttachment(messageId: messageID, attachmentId: attachmentID)
-        let bytes = body.decodedData ?? Data()
-        try? await store.storeAttachmentData(accountID: account, messageID: messageID, partID: partID, data: bytes)
-        return bytes
+        guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        return try await sync.attachmentBytes(messageID: messageID, partID: partID)
     }
 
     /// Bytes of an image the HTML references with `cid:`.
     public func inlineImageData(account: AccountID, messageID: String, image: InlineImage) async -> Data? {
-        switch image.data {
-        case let .embedded(bytes): return Data(bytes)
-        case let .remote(attachmentID):
-            return try? await attachmentData(account: account, messageID: messageID, partID: image.partID, attachmentID: attachmentID)
-        }
+        Data(image.data)
     }
 
-    /// The message as Gmail sent it (RFC 822 source, `format=raw`): for "Raw Source" and "Forward as Attachment".
+    /// The message as Gmail sent it (RFC 822 source): for "Raw Source" and "Forward as Attachment".
     public func rawMessage(account: AccountID, messageID: String) async throws -> Data {
-        guard let client = clients[account] else { throw AppServicesError.unknownAccount }
-        let message = try await client.getMessage(id: messageID, format: .raw)
-        guard let raw = message.raw, let data = MessagePartBody(data: raw).decodedData else { throw AppServicesError.unknownAccount }
-        return data
+        guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        return try await sync.rawMessage(messageID: messageID)
     }
 
-    /// The addresses the account can send from: its own address first, then Gmail's `sendAs` aliases. A failure (offline) leaves
-    /// just the account address, so composing never waits for the network.
+    /// The addresses the account can send from: its own address. (Gmail's aliases are not available over IMAP and SMTP.)
     public func senderAddresses(for id: AccountID) async -> [SenderAddress] {
         guard let account = account(id) else { return [] }
-        var result = [SenderAddress(email: account.email, name: nil, isAlias: false)]
-        if let client = clients[id], let aliases = try? await client.listSendAs() {
-            for alias in aliases where alias.sendAsEmail.lowercased() != account.email.lowercased() && alias.verificationStatus != "pending" {
-                result.append(SenderAddress(email: alias.sendAsEmail, name: alias.displayName, isAlias: true))
-            }
-        }
-        return result
+        return [SenderAddress(email: account.email, name: nil, isAlias: false)]
     }
 }
 

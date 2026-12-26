@@ -1,7 +1,6 @@
 import Foundation
-import GNAuth
 import GNCore
-import GNGmail
+import GNMime
 import GNSearch
 import GNStore
 import GNSync
@@ -9,9 +8,9 @@ import Synchronization
 
 public enum AppServicesError: Error, Equatable {
     case unknownAccount
-    /// The sign-in came back for a different address than the account being reconnected.
-    case wrongAccount
     case invalidOrder
+    /// The feature needs an IMAP command the client does not offer yet (label management).
+    case unsupported
 }
 
 /// Fans data source updates out to every subscriber. An update names the accounts whose data moved, nothing else.
@@ -94,8 +93,8 @@ public actor AppServices {
     let preferences: DomainPreferences
 
     private(set) var accounts: [Account] = []
-    var authenticators: [AccountID: AccountAuthenticator] = [:]
-    var clients: [AccountID: GmailClient] = [:]
+    /// Accounts whose sync was started (they have an app password).
+    var launched: Set<AccountID> = []
     var needsLogin: Set<AccountID> = []
     var statuses: [AccountID: AccountSyncStatus] = [:]
     var progress: [AccountID: (done: Int, total: Int)] = [:]
@@ -103,27 +102,20 @@ public actor AppServices {
     /// When each account last showed it is working (a "syncing" status or a count); the footer ignores work older than `syncStaleAfter`.
     var syncActivity: [AccountID: Date] = [:]
     var syncWatchdogs: [AccountID: Task<Void, Never>] = [:]
-    /// What the quota is doing to each account's calls (Gmail's rate limit, a long wait), and since when.
-    var quotaWaits: [AccountID: (wait: SyncEvent.Waiting, since: Date)] = [:]
     var delivered: [String: DeliveredNotification] = [:]
     var pump: Task<Void, Never>?
-    /// The Google sign-in in progress, if any (`addAccount` or `reauthenticate`). At most one at a time.
-    var signInAttempt: (id: UUID, task: Task<SignInResult, any Error>)?
 
     public init(configuration: AppServicesConfiguration) {
         self.configuration = configuration
         store = configuration.store
         preferences = configuration.preferences
-        coordinator = SyncCoordinator(
-            store: configuration.store, pushConfig: configuration.pushConfig, transport: configuration.pushTransport,
-            deviceID: configuration.deviceID, clock: configuration.clock
-        )
+        coordinator = SyncCoordinator(store: configuration.store, clock: configuration.clock)
     }
 
     // MARK: Lifecycle
 
-    /// Loads the accounts, finds their credentials in the Keychain and starts syncing each. An account without a credential
-    /// is shown as "sign-in expired" and does not sync until `reauthenticate`.
+    /// Loads the accounts, finds their app passwords in the Keychain and starts syncing each. An account without a password
+    /// is shown as "sign-in expired" and does not sync until `updateAppPassword`.
     public func start() async throws {
         startPump()
         if configuration.monitorsSystem { await coordinator.startMonitoringSystem() }
@@ -165,33 +157,28 @@ public actor AppServices {
         LiveMainWindowDataSource(services: self, store: store, hub: hub, preferences: preferences)
     }
 
-    public func searchService() -> SearchService {
-        SearchService(store: store, clients: clients)
+    public func searchService() async -> SearchService {
+        var remotes: [AccountID: any RemoteMessageSearching] = [:]
+        for account in accounts {
+            if let sync = await coordinator.sync(for: account.id) { remotes[account.id] = sync }
+        }
+        return SearchService(store: store, remotes: remotes)
     }
 
     func launch(_ account: Account) async {
-        let key = normalizedAccountKey(account.email)
-        guard (try? configuration.tokenStore.load(account: key)) != nil else {
+        guard let password = try? configuration.credentials.load(forEmail: account.email) else {
             needsLogin.insert(account.id)
             return
         }
-        let authenticator = AccountAuthenticator(
-            account: account.email, client: configuration.oauthClient, store: configuration.tokenStore, session: configuration.authSession
-        )
-        await begin(account, authenticator)
+        await begin(account, password: password)
     }
 
-    func begin(_ account: Account, _ authenticator: AccountAuthenticator) async {
+    func begin(_ account: Account, password: String) async {
         startPump()
         needsLogin.remove(account.id)
-        authenticators[account.id] = authenticator
-        let client = configuration.makeClient(account, authenticator)
-        clients[account.id] = client
-        let idToken: @Sendable (Bool) async throws -> String = { force in
-            if force { await authenticator.invalidateAccessToken() }
-            return try await authenticator.idToken()
-        }
-        await coordinator.add(account, services: AccountServices(client: client, idToken: idToken, config: configuration.syncConfig))
+        launched.insert(account.id)
+        let services = configuration.makeServices(account, password, configuration.syncConfig)
+        await coordinator.add(account, services: services)
     }
 
     // MARK: Accounts
@@ -201,19 +188,24 @@ public actor AppServices {
 
     public func account(_ id: AccountID) -> Account? { accounts.first { $0.id == id } }
 
-    /// Runs the Google sign-in and starts syncing the new account, with a colour from the palette. Signing in with an address that is
-    /// already here reconnects that account instead of adding a second one. Throws `CancellationError` when the user cancels
-    /// (`cancelSignIn()`) or the calling task is cancelled, and `AuthError.timedOut` when the browser never came back.
-    @discardableResult
-    public func addAccount() async throws -> Account {
-        let result = try await runSignIn(loginHint: nil)
-        let key = normalizedAccountKey(result.email)
-        let authenticator = try await AccountAuthenticator.enroll(
-            result, client: configuration.oauthClient, store: configuration.tokenStore, session: configuration.authSession
-        )
-        if let existing = accounts.first(where: { normalizedAccountKey($0.email) == key }) {
+    /// The connector the onboarding and Settings use: it verifies an app password against Gmail and, on success, adds the account
+    /// (saves the password in the Keychain, stores the account with a colour and starts its sync).
+    public nonisolated func accountConnector() -> any AccountConnector {
+        configuration.makeConnector { [weak self] email, password in
+            guard let self else { throw AppServicesError.unknownAccount }
+            return try await self.persist(email: email, password: password)
+        }
+    }
+
+    /// Stores a verified account. An address that is already here reconnects that account instead of adding a second one.
+    func persist(email: String, password: String) async throws -> Account {
+        let key = AppPasswordInput.normalizedEmail(email)
+        try configuration.credentials.save(password: password, forEmail: key)
+        if let existing = accounts.first(where: { AppPasswordInput.normalizedEmail($0.email) == key }) {
             progress[existing.id] = nil
-            await begin(existing, authenticator)
+            statuses[existing.id] = nil
+            await coordinator.remove(existing.id)
+            await begin(existing, password: password)
             hub.publish([existing.id])
             return existing
         }
@@ -222,47 +214,40 @@ public actor AppServices {
         accounts.append(account)
         preferences.accountOrder = accounts.map(\.id)
         await configuration.colors.assignColor(to: account.id)
-        await begin(account, authenticator)
+        await begin(account, password: password)
         hub.publish([account.id])
         return account
     }
 
-    /// Signs in again for an account whose login expired. The address must match.
-    public func reauthenticate(_ id: AccountID) async throws {
+    /// "Update app password": verifies the new password, stores it and restarts that account's sync. Throws `AccountConnectorError`.
+    public func updateAppPassword(_ id: AccountID, password: String) async throws {
         guard let account = account(id) else { throw AppServicesError.unknownAccount }
-        let result = try await runSignIn(loginHint: account.email)
-        guard normalizedAccountKey(result.email) == normalizedAccountKey(account.email) else { throw AppServicesError.wrongAccount }
-        let authenticator = try await AccountAuthenticator.enroll(
-            result, client: configuration.oauthClient, store: configuration.tokenStore, session: configuration.authSession
-        )
+        let connector = configuration.makeConnector { _, _ in account }
+        try await connector.verify(email: account.email, password: AppPasswordInput.normalized(password))
+        try configuration.credentials.save(password: password, forEmail: account.email)
         statuses[id] = nil
-        await begin(account, authenticator)
+        progress[id] = nil
+        await coordinator.remove(id)
+        await begin(account, password: AppPasswordInput.normalized(password))
         hub.publish([id])
     }
 
-    /// Stops the account, deletes its rows, its colour and its Keychain entry. With `revokeAccess` it first calls `users.stop` and then
-    /// revokes the refresh token at Google; both can end push or the sign-in on the user's other devices, so they are off by default.
-    public func removeAccount(_ id: AccountID, revokeAccess: Bool = false) async throws {
+    /// Stops the account and deletes its rows, its colour and its Keychain entry.
+    public func removeAccount(_ id: AccountID) async throws {
         guard let account = account(id) else { throw AppServicesError.unknownAccount }
-        await coordinator.remove(id, purge: true, stopWatch: revokeAccess)
-        let authenticator = authenticators[id] ?? AccountAuthenticator(
-            account: account.email, client: configuration.oauthClient, store: configuration.tokenStore, session: configuration.authSession
-        )
-        try await authenticator.signOut(revoke: revokeAccess)
+        await coordinator.remove(id, purge: true)
+        try? configuration.credentials.delete(forEmail: account.email)
         await configuration.colors.removeColor(of: id)
         preferences.forgetNotificationSetting(for: id)
         accounts.removeAll { $0.id == id }
         preferences.accountOrder = accounts.map(\.id)
         // The account leaves every view; a view left with fewer than two accounts is deleted (the window falls back, see `MailSelectionModel.setViews`).
         preferences.views.prune(keeping: accounts.map(\.id))
-        for key in [id] {
-            authenticators[key] = nil
-            clients[key] = nil
-            statuses[key] = nil
-            progress[key] = nil
-            lastSync[key] = nil
-            needsLogin.remove(key)
-        }
+        launched.remove(id)
+        statuses[id] = nil
+        progress[id] = nil
+        lastSync[id] = nil
+        needsLogin.remove(id)
         let gone = delivered.filter { $0.value.accountID == id }.map(\.key)
         for key in gone { delivered[key] = nil }
         await configuration.notificationCenter.remove(ids: gone)

@@ -1,6 +1,5 @@
 import Foundation
 import GNCore
-import GNGmail
 @testable import GNSearch
 import GNStore
 import Testing

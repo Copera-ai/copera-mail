@@ -1,371 +1,344 @@
 import Foundation
+@testable import GNImap
+@testable import GNSync
 import Synchronization
 
-/// An in-memory Gmail: threads, history, labels, sends and drafts, behind the stub URL protocol.
-final class FakeGmail: Sendable {
-    struct Msg: Sendable {
-        var id: String
-        var threadID: String
+/// An in-memory Gmail IMAP server: All Mail holds every message except Trash and Spam, labels and flags live on the message, UIDs and
+/// modseqs only grow. Every fixture is fictitious.
+final class FakeGmail: GmailServer, MailSubmitting {
+    struct Message {
+        var gmID: UInt64
+        var thread: UInt64
+        var raw: Data
+        var flags: Set<String>
         var labels: Set<String>
-        var subject: String
-        var from: String
-        var to: String
-        var date: Int64
-        var body: String
-        var rfcID: String
-        var sendToken: String?
+        var date: Date
+        var box: String
+        var uid: UInt32
+        var modSeq: UInt64
     }
 
-    enum SendMode: Sendable { case normal, createButFail500 }
-
-    struct HistoryEntry: Sendable {
-        var id: Int
-        var json: String
+    struct State {
+        var messages: [Message] = []
+        var nextUID: [String: UInt32] = [:]
+        var uidValidity: [String: UInt32] = [:]
+        var modSeq: UInt64 = 1
+        var nextID: UInt64 = 0x1000
+        var calls: [String] = []
+        var sent: [(sender: String, recipients: [String], data: Data)] = []
+        var failure: (any Error)?
+        var idleContinuations: [AsyncThrowingStream<IMAPEvent, any Error>.Continuation] = []
+        var emptyUIDs = false
     }
 
-    private final class Late: Sendable {
-        let target = Mutex<FakeGmail?>(nil)
-    }
+    static let inbox = "INBOX"
+    static let allMail = "[Gmail]/All Mail"
+    static let trash = "[Gmail]/Trash"
+    static let spam = "[Gmail]/Spam"
+    static let drafts = "[Gmail]/Drafts"
+    static let sent = "[Gmail]/Sent Mail"
 
-    struct State: Sendable {
-        var messages: [String: Msg] = [:]
-        var historyID = 1_000
-        var history: [HistoryEntry] = []
-        var historyExpired = false
-        var offline = false
-        var sendMode = SendMode.normal
-        var sentRaw: [String] = []
-        var batchModifies: [String] = []
-        var drafts: [String: String] = [:]
-        var draftRaw: [String: String] = [:]
-        var counter = 0
-        var watches: [String] = []
-        var stops = 0
-        var peopleStatus = 200
-        var injected: [String: [Int]] = [:]
-        /// Routes (`"METHOD /path-suffix"`) whose calls never get an answer.
-        var hung: Set<String> = []
-        var threadListCalls = 0
-        var threadGetCalls = 0
-        var historyCalls = 0
-    }
-
-    let state = Mutex(State())
     let email: String
-    let server: StubServer
+    let state = Mutex(State())
 
-    init(email: String) {
-        self.email = email
-        let late = Late()
-        // The handler needs `self`, which exists only after `server`: the box is filled at the end of init. The resulting reference
-        // cycle lives as long as the test process; it is harmless for a throwaway fake.
-        server = StubServer { request in
-            guard let gmail = late.target.withLock({ $0 }) else { return StubResponse(status: 503) }
-            return try gmail.handle(request)
-        }
-        late.target.withLock { $0 = self }
-    }
+    init(email: String = "alice@example.test") { self.email = email }
 
-    // MARK: Test-side mutations
+    // MARK: Seeding
 
-    func with<T>(_ body: (inout State) -> T) -> T { state.withLock { body(&$0) } }
-
+    /// Adds a message and returns its hex Gmail id (the store's message id).
     @discardableResult
     func addMessage(
-        thread: String, id: String? = nil, labels: Set<String> = ["INBOX", "UNREAD"], subject: String = "Hello", from: String = "carol@example.test",
-        ageSeconds: Int64 = 0, body: String = "plain body text"
+        thread: String, id: String? = nil, ageSeconds: Int64 = 0, labels: Set<String> = ["\\Inbox"], flags: Set<String> = [],
+        subject: String = "Hello", from: String = "bob@example.test", body: String = "Plain text body.", box: String = allMail,
+        rawOverride: Data? = nil
     ) -> String {
-        with { state in
-            state.counter += 1
-            let messageID = id ?? "m-\(thread)-\(state.counter)"
-            state.messages[messageID] = Msg(
-                id: messageID, threadID: thread, labels: labels, subject: subject, from: from, to: email,
-                date: 1_700_000_000_000 - ageSeconds * 1_000 + Int64(state.counter), body: body, rfcID: "\(messageID)@example.test", sendToken: nil
-            )
-            Self.log(&state, ["messagesAdded": [["message": ["id": messageID, "threadId": thread]]]])
-            return messageID
+        state.withLock { state in
+            state.nextID += 1
+            let gmID = state.nextID
+            let threadID = UInt64(thread, radix: 16) ?? 0x9000
+            let raw = rawOverride ?? Self.raw(id: id ?? "m\(gmID)", from: from, to: email, subject: subject, body: body)
+            let date = Date(timeIntervalSince1970: 1_700_000_000 - Double(ageSeconds))
+            Self.insert(&state, Message(gmID: gmID, thread: threadID, raw: raw, flags: flags, labels: labels, date: date, box: box, uid: 0, modSeq: 0))
+            return String(gmID, radix: 16)
         }
     }
 
-    func changeLabels(_ id: String, add: [String] = [], remove: [String] = []) {
-        with { state in
-            state.messages[id]?.labels.formUnion(add)
-            state.messages[id]?.labels.subtract(remove)
-            var record: [String: Any] = [:]
-            if !add.isEmpty { record["labelsAdded"] = [["message": ["id": id, "threadId": state.messages[id]?.threadID ?? id], "labelIds": add]] }
-            if !remove.isEmpty { record["labelsRemoved"] = [["message": ["id": id, "threadId": state.messages[id]?.threadID ?? id], "labelIds": remove]] }
-            Self.log(&state, record)
+    static func raw(id: String, from: String, to: String, subject: String, body: String) -> Data {
+        let text = "From: Bob <\(from)>\r\nTo: \(to)\r\nSubject: \(subject)\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\n"
+            + "Message-ID: <\(id)@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\(body)\r\n"
+        return Data(text.utf8)
+    }
+
+    private static func insert(_ state: inout State, _ message: Message) {
+        var message = message
+        let uid = state.nextUID[message.box, default: 1]
+        state.nextUID[message.box] = uid + 1
+        state.modSeq += 1
+        message.uid = uid
+        message.modSeq = state.modSeq
+        state.messages.append(message)
+    }
+
+    func mutate(hex: String, _ change: (inout Message) -> Void) {
+        state.withLock { state in
+            guard let index = state.messages.firstIndex(where: { String($0.gmID, radix: 16) == hex }) else { return }
+            change(&state.messages[index])
+            state.modSeq += 1
+            state.messages[index].modSeq = state.modSeq
         }
     }
 
-    func deleteMessage(_ id: String) {
-        with { state in
-            let thread = state.messages[id]?.threadID ?? id
-            state.messages[id] = nil
-            Self.log(&state, ["messagesDeleted": [["message": ["id": id, "threadId": thread]]]])
+    /// Removes a message from the server (expunged elsewhere).
+    func expunge(hex: String) {
+        state.withLock { state in state.messages.removeAll { String($0.gmID, radix: 16) == hex } }
+    }
+
+    func bumpUIDValidity(_ mailbox: String = FakeGmail.allMail) {
+        state.withLock { $0.uidValidity[mailbox, default: 1] += 1 }
+    }
+
+    func setFailure(_ error: (any Error)?) { state.withLock { $0.failure = error } }
+    var calls: [String] { state.withLock { $0.calls } }
+    var sentMessages: [(sender: String, recipients: [String], data: Data)] { state.withLock { $0.sent } }
+    func message(_ hex: String) -> Message? { state.withLock { $0.messages.first { String($0.gmID, radix: 16) == hex } } }
+    func count(in mailbox: String) -> Int { state.withLock { Self.members($0, mailbox).count } }
+
+    /// Wakes every open IDLE the way a server does when mail arrives.
+    func pushIdle(_ event: IMAPEvent = .exists(1)) {
+        state.withLock { $0.idleContinuations.forEach { $0.yield(event) } }
+    }
+
+    private static func members(_ state: State, _ mailbox: String) -> [Message] {
+        let all = state.messages
+        switch mailbox {
+        case inbox: return all.filter { $0.box == allMail && $0.labels.contains("\\Inbox") }
+        case allMail: return all.filter { $0.box == allMail }
+        default: return all.filter { $0.box == mailbox }
         }
     }
 
-    /// Changes the mailbox without leaving a history record (what an expired history id looks like from outside).
-    func silentlyChangeLabels(_ id: String, add: [String] = [], remove: [String] = []) {
-        with { state in
-            state.messages[id]?.labels.formUnion(add)
-            state.messages[id]?.labels.subtract(remove)
-            state.historyID += 1
+    /// The UID a message has in the mailbox (Inbox UIDs are All Mail UIDs here: the engine only uses All Mail for the Inbox).
+    private func record(_ message: Message, items: Set<String>) -> IMAPFetchData {
+        var data = IMAPFetchData(sequence: 0)
+        data.uid = message.uid
+        data.flags = Array(message.flags).sorted()
+        data.modSeq = message.modSeq
+        data.gmMsgID = message.gmID
+        data.gmThreadID = message.thread
+        data.labels = Array(message.labels).sorted()
+        data.internalDate = message.date
+        data.size = message.raw.count
+        if items.contains("headers") {
+            let split = message.raw.range(of: Data("\r\n\r\n".utf8)).map { message.raw[..<$0.upperBound] } ?? message.raw[...]
+            data.sections["HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID)"] = Data(split)
+        }
+        return data
+    }
+
+    private func record(_ calls: String) throws {
+        try state.withLock { state in
+            state.calls.append(calls)
+            if let failure = state.failure { throw failure }
         }
     }
 
-    /// Every call to `"METHOD /path-suffix"` hangs: the request is accepted and never answered.
-    func hang(_ route: String) {
-        _ = with { $0.hung.insert(route) }
+    // MARK: GmailServer
+
+    func listMailboxes() async throws -> [IMAPListEntry] {
+        try record("list")
+        return [
+            IMAPListEntry(attributes: [], delimiter: "/", name: "INBOX"),
+            IMAPListEntry(attributes: ["\\All"], delimiter: "/", name: Self.allMail),
+            IMAPListEntry(attributes: ["\\Trash"], delimiter: "/", name: Self.trash),
+            IMAPListEntry(attributes: ["\\Junk"], delimiter: "/", name: Self.spam),
+            IMAPListEntry(attributes: ["\\Drafts"], delimiter: "/", name: Self.drafts),
+            IMAPListEntry(attributes: ["\\Sent"], delimiter: "/", name: Self.sent),
+            IMAPListEntry(attributes: [], delimiter: "/", name: "Receipts"),
+            IMAPListEntry(attributes: ["\\Noselect"], delimiter: "/", name: "[Gmail]")
+        ]
     }
 
-    /// The next `count` calls to `"METHOD /path-suffix"` answer with `status`.
-    func failNext(_ route: String, status: Int, count: Int = 1) {
-        with { $0.injected[route, default: []] += Array(repeating: status, count: count) }
-    }
-
-    private static func log(_ state: inout State, _ record: [String: Any]) {
-        state.historyID += 1
-        var entry = record
-        entry["id"] = String(state.historyID)
-        state.history.append(HistoryEntry(id: state.historyID, json: Self.jsonText(entry)))
-    }
-
-    private static func text(_ data: Data) -> String { String(bytes: data, encoding: .utf8) ?? "" }
-
-    private static func jsonText(_ object: Any) -> String {
-        text((try? JSONSerialization.data(withJSONObject: object)) ?? Data())
-    }
-
-    private static func decodeBase64URL(_ raw: String) -> Data? {
-        let standard = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        return Data(base64Encoded: standard + String(repeating: "=", count: (4 - raw.count % 4) % 4))
-    }
-
-    private static func header(_ name: String, in text: String) -> String? {
-        let line = text.split(separator: "\r\n").first { $0.lowercased().hasPrefix(name.lowercased() + ":") }
-        return line.map { String($0.dropFirst(name.count + 1)).trimmingCharacters(in: .whitespaces) }
-    }
-
-    // MARK: Server side
-
-    private func handle(_ request: RecordedRequest) throws -> StubResponse {
-        if with({ $0.offline }) { throw URLError(.notConnectedToInternet) }
-        let route = "\(request.method) \(request.path)"
-        if with({ state in state.hung.contains { route.hasSuffix($0) } }) { return .hung }
-        if let status = nextInjectedFailure(for: route) {
-            return StubResponse(status: status, json: "{\"error\":{\"code\":\(status),\"message\":\"injected\"}}")
-        }
-        let query = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
-        let path = request.path.replacingOccurrences(of: "/gmail/v1/users/me", with: "")
-        switch (request.method, path) {
-        case ("GET", "/profile"):
-            return json(["emailAddress": email, "historyId": String(with { $0.historyID })])
-        case ("GET", "/labels"):
-            return json(["labels": ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "UNREAD", "STARRED"].map { ["id": $0, "name": $0, "type": "system"] }
-                + [["id": "Label_1", "name": "Projects", "type": "user"]]])
-        case ("GET", "/threads"):
-            return listThreads(label: query.first { $0.name == "labelIds" }?.value, max: Int(param("maxResults") ?? "") ?? 100, token: param("pageToken"))
-        case ("GET", "/history"):
-            return history(start: Int(param("startHistoryId") ?? "") ?? 0)
-        case ("POST", "/messages/batchModify"):
-            return batchModify(request.body)
-        case ("POST", "/messages/send"):
-            return send(request.body)
-        case ("GET", "/messages"):
-            return listMessages(query: param("q") ?? "")
-        case ("GET", "/drafts"):
-            return json(["drafts": with { $0.drafts.keys.sorted().map { ["id": $0, "message": ["id": "dm-\($0)", "threadId": "dt-\($0)"]] } }])
-        case ("POST", "/drafts"):
-            return saveDraft(path: path, body: request.body)
-        case ("PUT", _) where path.hasPrefix("/drafts/"):
-            return saveDraft(path: path, body: request.body)
-        case ("DELETE", _) where path.hasPrefix("/drafts/"):
-            with { $0.drafts[String(path.dropFirst("/drafts/".count))] = nil }
-            return StubResponse(status: 204)
-        default:
-            return other(request, path: path, query: query)
-        }
-    }
-
-    private func push(_ request: RecordedRequest, path: String) -> StubResponse? {
-        switch (request.method, path) {
-        case ("POST", "/watch"):
-            with { $0.watches.append(Self.text(request.body)) }
-            return json(["historyId": "1", "expiration": "4102444800000"])
-        case ("POST", "/stop"):
-            with { $0.stops += 1 }
-            return StubResponse(status: 204)
-        default:
-            return nil
-        }
-    }
-
-    private func nextInjectedFailure(for route: String) -> Int? {
-        with { state -> Int? in
-            guard let key = state.injected.keys.first(where: { route.hasSuffix($0) }), var list = state.injected[key], !list.isEmpty else { return nil }
-            let status = list.removeFirst()
-            state.injected[key] = list
+    func select(_ mailbox: String) async throws -> IMAPMailboxStatus {
+        try record("select \(mailbox)")
+        return state.withLock { state in
+            var status = IMAPMailboxStatus(readOnly: false)
+            status.exists = Self.members(state, mailbox).count
+            status.uidNext = state.nextUID[mailbox, default: 1]
+            status.uidValidity = state.uidValidity[mailbox, default: 1]
+            status.highestModSeq = state.modSeq
             return status
         }
     }
 
-    private func other(_ request: RecordedRequest, path: String, query: [URLQueryItem]) -> StubResponse {
-        if let answer = push(request, path: path) { return answer }
-        if request.path.hasPrefix("/v1/people") {
-            let status = with { $0.peopleStatus }
-            guard status == 200 else { return StubResponse(status: status, json: "{\"error\":{\"code\":\(status),\"message\":\"scope\"}}") }
-            let key = request.path.contains("otherContacts") ? "otherContacts" : "connections"
-            let person: [String: Any] = [
-                "resourceName": "people/\(key)", "names": [["displayName": "Dana Example"]], "emailAddresses": [["value": "dana@example.test"]],
-            ]
-            return json([key: [person], "nextSyncToken": "sync-1"])
-        }
-        if path.hasPrefix("/threads/") {
-            return getThread(String(path.dropFirst("/threads/".count)))
-        }
-        if path.hasPrefix("/messages/") {
-            return getMessage(String(path.dropFirst("/messages/".count)))
-        }
-        if path.hasPrefix("/drafts/") {
-            let id = String(path.dropFirst("/drafts/".count))
-            guard with({ $0.drafts[id] }) != nil else { return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"nope\"}}") }
-            return json(["id": id, "message": ["id": "dm-\(id)", "threadId": "dt-\(id)"]])
-        }
-        return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"unrouted \(request.method) \(path)\"}}")
-    }
-
-    private func json(_ object: Any) -> StubResponse {
-        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
-        return StubResponse(status: 200, headers: ["Content-Type": "application/json"], body: data)
-    }
-
-    private func listThreads(label: String?, max: Int, token: String?) -> StubResponse {
-        with { state in
-            state.threadListCalls += 1
-            let inLabel = state.messages.values.filter { label == nil || $0.labels.contains(label ?? "") }
-            var newest: [String: Int64] = [:]
-            for message in inLabel { newest[message.threadID] = Swift.max(newest[message.threadID] ?? 0, message.date) }
-            let ordered = newest.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.map(\.key)
-            let offset = token.flatMap { Int($0.dropFirst("off:".count)) } ?? 0
-            let page = Array(ordered.dropFirst(offset).prefix(max))
-            var body: [String: Any] = ["threads": page.map { ["id": $0, "snippet": "s", "historyId": "1"] }]
-            if offset + max < ordered.count { body["nextPageToken"] = "off:\(offset + max)" }
-            return json(body)
+    func fetchHeaders(mailbox: String, uidSets: [String]) async throws -> [IMAPFetchData] {
+        try record("headers \(mailbox) \(uidSets.joined(separator: " "))")
+        return state.withLock { state in
+            Self.members(state, mailbox).filter { message in uidSets.contains { Self.contains($0, message.uid, state.nextUID[mailbox, default: 1]) } }
+                .map { record($0, items: ["headers"]) }
         }
     }
 
-    private func history(start: Int) -> StubResponse {
-        with { state in
-            state.historyCalls += 1
-            if state.historyExpired || start < 0 { return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"expired\"}}") }
-            let records = state.history.filter { $0.id > start }.compactMap { entry in
-                try? JSONSerialization.jsonObject(with: Data(entry.json.utf8))
+    func fetchHeaders(mailbox: String, sequenceSets: [String]) async throws -> [IMAPFetchData] { [] }
+
+    func fetchChanges(mailbox: String, since modSeq: UInt64) async throws -> [IMAPFetchData] {
+        try record("changes \(mailbox)")
+        return state.withLock { state in Self.members(state, mailbox).filter { $0.modSeq > modSeq }.map { record($0, items: []) } }
+    }
+
+    func fetchIdentities(mailbox: String) async throws -> [IMAPFetchData] {
+        try record("identities \(mailbox)")
+        return state.withLock { state in Self.members(state, mailbox).map { record($0, items: []) } }
+    }
+
+    func uids(mailbox: String) async throws -> [UInt32] {
+        try record("uids \(mailbox)")
+        return state.withLock { state in state.emptyUIDs ? [] : Self.members(state, mailbox).map(\.uid).sorted() }
+    }
+
+    func fetchMessages(mailbox: String, uids: [UInt32], prefix: Int?) async throws -> [UInt32: Data] {
+        try record("bodies \(mailbox) \(uids.count)")
+        return state.withLock { state in
+            var out: [UInt32: Data] = [:]
+            for message in Self.members(state, mailbox) where uids.contains(message.uid) {
+                out[message.uid] = prefix.map { Data(message.raw.prefix($0)) } ?? message.raw
             }
-            return json(["history": records, "historyId": String(state.historyID)])
+            return out
         }
     }
 
-    private func batchModify(_ body: Data) -> StubResponse {
-        with { state in
-            guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], let ids = object["ids"] as? [String] else {
-                return StubResponse(status: 400, json: "{}")
+    func updateFlags(mailbox: String, uids: [UInt32], mode: IMAPStoreMode, flags: [String]) async throws {
+        try record("flags \(mailbox) \(mode) \(flags.joined(separator: ","))")
+        change(mailbox, uids) { message in
+            switch mode {
+            case .add: message.flags.formUnion(flags)
+            case .remove: message.flags.subtract(flags)
+            case .replace: message.flags = Set(flags)
             }
-            state.batchModifies.append(Self.text(body))
-            let add = object["addLabelIds"] as? [String] ?? []
-            let remove = object["removeLabelIds"] as? [String] ?? []
-            for id in ids {
-                state.messages[id]?.labels.formUnion(add)
-                state.messages[id]?.labels.subtract(remove)
-                var record: [String: Any] = [:]
-                if !add.isEmpty { record["labelsAdded"] = [["message": ["id": id, "threadId": state.messages[id]?.threadID ?? id], "labelIds": add]] }
-                if !remove.isEmpty { record["labelsRemoved"] = [["message": ["id": id, "threadId": state.messages[id]?.threadID ?? id], "labelIds": remove]] }
-                Self.log(&state, record)
+        }
+    }
+
+    func updateLabels(mailbox: String, uids: [UInt32], mode: IMAPStoreMode, labels: [String]) async throws {
+        try record("labels \(mailbox) \(mode) \(labels.joined(separator: ","))")
+        change(mailbox, uids) { message in
+            switch mode {
+            case .add: message.labels.formUnion(labels)
+            case .remove: message.labels.subtract(labels)
+            case .replace: message.labels = Set(labels)
             }
-            return StubResponse(status: 204)
         }
     }
 
-    private func send(_ body: Data) -> StubResponse {
-        with { state in
-            guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], let raw = object["raw"] as? String,
-                  let data = Self.decodeBase64URL(raw) else {
-                return StubResponse(status: 400, json: "{}")
+    private func change(_ mailbox: String, _ uids: [UInt32], _ body: (inout Message) -> Void) {
+        state.withLock { state in
+            for index in state.messages.indices {
+                let message = state.messages[index]
+                guard Self.members(state, mailbox).contains(where: { $0.gmID == message.gmID }), uids.contains(message.uid) else { continue }
+                body(&state.messages[index])
+                state.modSeq += 1
+                state.messages[index].modSeq = state.modSeq
             }
-            let text = Self.text(data)
-            state.sentRaw.append(text)
-            state.counter += 1
-            let id = "sent-\(state.counter)"
-            let thread = object["threadId"] as? String ?? "t-\(id)"
-            let header = { (name: String) in Self.header(name, in: text) }
-            state.messages[id] = Msg(
-                id: id, threadID: thread, labels: ["SENT"], subject: header("Subject") ?? "", from: email, to: header("To") ?? "",
-                date: 1_700_000_000_000 + Int64(state.counter), body: "sent",
-                rfcID: (header("Message-ID") ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
-                sendToken: header("X-Gnative-Send-Id")
-            )
-            Self.log(&state, ["messagesAdded": [["message": ["id": id, "threadId": thread]]]])
-            if state.sendMode == .createButFail500 { return StubResponse(status: 500, json: "{\"error\":{\"code\":500,\"message\":\"boom\"}}") }
-            return json(["id": id, "threadId": thread])
         }
     }
 
-    private func listMessages(query: String) -> StubResponse {
-        with { state in
-            var found = Array(state.messages.values.filter { $0.labels.contains("SENT") })
-            if let range = query.range(of: "rfc822msgid:") {
-                let wanted = String(query[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                found = found.filter { $0.rfcID == wanted }
+    func move(mailbox: String, uids: [UInt32], to destination: String) async throws -> IMAPMoveResult {
+        try record("move \(mailbox) -> \(destination)")
+        return state.withLock { state in
+            var destinationUIDs: [UInt32] = []
+            for index in state.messages.indices {
+                let message = state.messages[index]
+                guard Self.members(state, mailbox).contains(where: { $0.gmID == message.gmID }), uids.contains(message.uid) else { continue }
+                let target = destination == Self.inbox ? Self.allMail : destination
+                let uid = state.nextUID[target, default: 1]
+                state.nextUID[target] = uid + 1
+                state.modSeq += 1
+                state.messages[index].box = target
+                state.messages[index].uid = uid
+                state.messages[index].modSeq = state.modSeq
+                if destination == Self.inbox { state.messages[index].labels.insert("\\Inbox") }
+                if target == Self.trash || target == Self.spam { state.messages[index].labels.remove("\\Inbox") }
+                destinationUIDs.append(uid)
             }
-            return json(["messages": found.sorted { $0.id < $1.id }.map { ["id": $0.id, "threadId": $0.threadID] }])
+            return IMAPMoveResult(uidValidity: 1, sourceUIDs: uids, destinationUIDs: destinationUIDs)
         }
     }
 
-    private func getMessage(_ id: String) -> StubResponse {
-        with { state in
-            guard let message = state.messages[id] else { return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"nope\"}}") }
-            return json(Self.object(message))
+    func append(to mailbox: String, message: Data, flags: [String], date: Date?) async throws -> IMAPAppendResult {
+        try record("append \(mailbox)")
+        return state.withLock { state in
+            state.nextID += 1
+            let uid = state.nextUID[mailbox, default: 1]
+            Self.insert(&state, Message(
+                gmID: state.nextID, thread: state.nextID, raw: message, flags: Set(flags), labels: [], date: date ?? Date(), box: mailbox, uid: 0, modSeq: 0
+            ))
+            return IMAPAppendResult(uidValidity: 1, uid: uid)
         }
     }
 
-    private func getThread(_ id: String) -> StubResponse {
-        with { state in
-            state.threadGetCalls += 1
-            let messages = state.messages.values.filter { $0.threadID == id }.sorted { $0.date < $1.date }
-            guard !messages.isEmpty else { return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"nope\"}}") }
-            return json(["id": id, "historyId": String(state.historyID), "messages": messages.map(Self.object)])
+    func deleteMessages(mailbox: String, uids: [UInt32]) async throws {
+        try record("delete \(mailbox) \(uids.count)")
+        state.withLock { state in
+            let doomed = Set(Self.members(state, mailbox).filter { uids.contains($0.uid) }.map(\.gmID))
+            state.messages.removeAll { doomed.contains($0.gmID) }
         }
     }
 
-    private static func object(_ message: Msg) -> [String: Any] {
-        let data = Data(message.body.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-        var headers = [
-            ["name": "Subject", "value": message.subject], ["name": "From", "value": message.from], ["name": "To", "value": message.to],
-            ["name": "Message-ID", "value": "<\(message.rfcID)>"],
-        ]
-        if let token = message.sendToken { headers.append(["name": "X-Gnative-Send-Id", "value": token]) }
-        return [
-            "id": message.id, "threadId": message.threadID, "labelIds": Array(message.labels).sorted(), "snippet": "snippet",
-            "historyId": "1", "internalDate": String(message.date), "sizeEstimate": 500,
-            "payload": ["mimeType": "text/plain", "headers": headers, "body": ["size": message.body.count, "data": data]],
-        ]
+    func search(mailbox: String, gmRaw query: String) async throws -> [UInt32] {
+        try record("search \(mailbox) \(query)")
+        return state.withLock { state in
+            Self.members(state, mailbox).filter { message in
+                let text = String(bytes: message.raw, encoding: .utf8) ?? ""
+                if query.isEmpty { return true }
+                if query == "in:inbox" { return message.labels.contains("\\Inbox") }
+                if query == "is:unread" { return !message.flags.contains("\\Seen") }
+                if query.hasPrefix("label:") { return message.labels.contains(String(query.dropFirst(6)).replacingOccurrences(of: "\"", with: "")) }
+                if query.hasPrefix("rfc822msgid:") { return text.contains("Message-ID: <\(query.dropFirst(12))>") }
+                return text.localizedCaseInsensitiveContains(query)
+            }.map(\.uid).sorted()
+        }
     }
 
-    private func saveDraft(path: String, body: Data) -> StubResponse {
-        with { state in
-            let raw = ((try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["message"] as? [String: Any])?["raw"] as? String ?? ""
-            let id: String
-            if path.hasPrefix("/drafts/") {
-                id = String(path.dropFirst("/drafts/".count))
-            } else {
-                state.counter += 1
-                id = "d-\(state.counter)"
-            }
-            state.drafts[id] = raw
-            state.draftRaw[id] = raw
-            return json(["id": id, "message": ["id": "dm-\(id)", "threadId": "dt-\(id)"]])
+    func search(mailbox: String, criteria: String) async throws -> [UInt32] {
+        try record("search-criteria \(mailbox)")
+        guard criteria.hasPrefix("X-GM-MSGID "), let id = UInt64(criteria.dropFirst(11)) else { return [] }
+        return state.withLock { state in Self.members(state, mailbox).filter { $0.gmID == id }.map(\.uid) }
+    }
+
+    func idle(mailbox: String) async throws -> AsyncThrowingStream<IMAPEvent, any Error> {
+        try record("idle \(mailbox)")
+        let (stream, continuation) = AsyncThrowingStream<IMAPEvent, any Error>.makeStream()
+        state.withLock { $0.idleContinuations.append(continuation) }
+        return stream
+    }
+
+    func close() async {
+        state.withLock { state in
+            state.idleContinuations.forEach { $0.finish() }
+            state.idleContinuations = []
+        }
+    }
+
+    // MARK: MailSubmitting
+
+    func send(sender: String, recipients: [String], data: Data) async throws {
+        try record("smtp")
+        state.withLock { state in
+            state.sent.append((sender, recipients, data))
+            // Gmail files the copy in Sent and All Mail by itself.
+            state.nextID += 1
+            Self.insert(&state, Message(
+                gmID: state.nextID, thread: state.nextID, raw: data, flags: ["\\Seen"], labels: ["\\Sent"], date: Date(), box: Self.allMail, uid: 0, modSeq: 0
+            ))
+        }
+    }
+
+    private static func contains(_ set: String, _ uid: UInt32, _ next: UInt32) -> Bool {
+        set.split(separator: ",").contains { part in
+            let bounds = part.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            func value(_ text: String) -> UInt32 { text == "*" ? next : UInt32(text) ?? 0 }
+            if bounds.count == 1 { return value(bounds[0]) == uid }
+            let low = min(value(bounds[0]), value(bounds[1]))
+            let high = max(value(bounds[0]), value(bounds[1]))
+            return uid >= low && uid <= high
         }
     }
 }

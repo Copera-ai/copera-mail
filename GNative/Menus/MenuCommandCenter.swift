@@ -8,7 +8,7 @@ enum AppCommand: Hashable {
     case shortcut(ShortcutCommand)
     case addAccount, synchronize, markAllRead, reportSpam, markImportant
     case newLabel, newView, attachFiles, exportPDF, insertTemplate, includeOriginalAttachments
-    case forwardAsAttachment, openInGmail, copyLink, copyGmailLink, filterLikeThese, sendAgain, sendAndArchive
+    case forwardAsAttachment, openInGmail, copyLink, copyGmailLink, sendAgain, sendAndArchive
     case printConversation, addLink, clearFormatting
     case rawSource, expandMessages, lightBackground, showFormatBar, ccField, bccField, toggleSidebar, toggleViewingPane
     case filter(ListFilter)

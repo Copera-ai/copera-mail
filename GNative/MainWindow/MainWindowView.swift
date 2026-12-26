@@ -14,7 +14,7 @@ struct MainWindowView: View {
         HStack(spacing: 0) {
             AccountRailView(
                 model: model, onAddAccount: { model.addAccount() }, onAddView: { model.showNewViewSheet() }, onDraftWithAI: { composer?.openAIHome() },
-                onOpenSettings: { openWindow(id: SettingsScene.windowID) }, onSignIn: { model.reauthenticate($0) }
+                onOpenSettings: { openWindow(id: SettingsScene.windowID) }, onUpdatePassword: { model.updateAppPassword($0) }
             )
             divider
             if model.needsAccount {
@@ -37,15 +37,6 @@ struct MainWindowView: View {
         .frame(minWidth: 1100, minHeight: 640)
         .background(GNToken.bgSurface.color)
         .ignoresSafeArea()
-        .overlay(alignment: .bottomLeading) {
-            if model.isSigningIn && !model.needsAccount {
-                SignInWaitingCard(cancel: { model.cancelSignIn() }, openAgain: { model.openSignInPageAgain() })
-                    .padding(.leading, 96)
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.easeOut(duration: 0.18), value: model.isSigningIn)
         .sheet(item: $model.labelSheet) { LabelSheetView(model: model, sheet: $0) }
         .sheet(item: $model.viewSheet) { ViewSheetView(model: model, sheet: $0) }
         .onAppear {

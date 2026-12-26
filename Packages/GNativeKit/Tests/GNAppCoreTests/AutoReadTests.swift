@@ -97,7 +97,7 @@ import Testing
         let controller = AutoReadController(selection: selection) { marked.keys += $0 }
         selection.onFocusChange = { controller.focusChanged() }
 
-        harness.gmail("bob@example.test").addMessage(thread: "b-new", id: "m-b-new", subject: "Fictitious hello", from: "dana@example.test")
+        harness.gmail("bob@example.test").addMessage(thread: "b01", subject: "Fictitious hello", from: "dana@example.test")
         try await Task.sleep(for: .milliseconds(250))
         let syncB = try #require(await harness.services.sync(for: accountB.id))
         await syncB.syncNow()
@@ -105,6 +105,6 @@ import Testing
         let note = try #require(await harness.notifications.posted.first)
         let intent = try #require(await harness.services.handleNotificationResponse(action: "default", userInfo: note.payload.userInfo))
         await coordinator.apply(intent)
-        #expect(marked.keys == [ThreadKey(accountID: accountB.id, threadID: "b-new")])
+        #expect(marked.keys == [ThreadKey(accountID: accountB.id, threadID: "b01")])
     }
 }

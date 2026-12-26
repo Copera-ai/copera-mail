@@ -1,6 +1,6 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
 import GNStore
 
 extension AccountSync {
@@ -96,7 +96,7 @@ extension AccountSync {
 
     // MARK: Upload
 
-    /// Replays queued actions to Gmail in order, one `batchModify` per distinct label change. Entries younger than `flushDelay` wait
+    /// Replays queued actions to Gmail in order, one set of IMAP commands per distinct label change. Entries younger than `flushDelay` wait
     /// (unless `force`). A transient failure keeps the entry and stops the pass (order matters); a definitive one reverts it
     /// locally and emits `actionFailed`.
     func flushOperations(force: Bool) async {
@@ -120,18 +120,63 @@ extension AccountSync {
     }
 
     private func upload(_ operation: MailOperation) async throws {
-        var groups: [[String]: (change: ModifyLabels, ids: [String])] = [:]
+        var groups: [String: (add: [String], remove: [String], ids: [String])] = [:]
         for change in operation.changes where !change.isEmpty {
-            let key = change.add.sorted() + ["|"] + change.remove.sorted()
-            var group = groups[key] ?? (ModifyLabels(add: change.add, remove: change.remove), [])
+            let key = change.add.sorted().joined(separator: ",") + "|" + change.remove.sorted().joined(separator: ",")
+            var group = groups[key] ?? (change.add, change.remove, [])
             group.ids.append(change.messageID)
             groups[key] = group
         }
         for group in groups.values {
-            for start in stride(from: 0, to: group.ids.count, by: 1_000) {
-                try await client.batchModifyMessages(ids: Array(group.ids[start..<min(start + 1_000, group.ids.count)]), group.change)
-            }
+            try await apply(add: group.add, remove: group.remove, messageIDs: group.ids)
         }
+    }
+
+    /// One label change on the server: read/unread and star are flags, the Inbox and user labels are X-GM-LABELS, Trash and Spam are
+    /// moves. A message that is gone from the server is skipped (the next sweep removes it here).
+    func apply(add: [String], remove: [String], messageIDs: [String]) async throws {
+        let locations = try await locate(messageIDs)
+        for (mailbox, group) in Dictionary(grouping: locations, by: \.mailbox) {
+            var add = add
+            var remove = remove
+            var target = mailbox
+            var uids = group.map(\.uid)
+            let source = [SystemLabel.trash, SystemLabel.spam].first { names.bin(for: $0) == mailbox }
+            if let source, remove.contains(source) {
+                // Out of Trash or Spam: back to the Inbox when asked to be there, to All Mail otherwise.
+                let destination = add.contains(SystemLabel.inbox) ? names.inbox : names.allMail
+                let moved = try await server.move(mailbox: mailbox, uids: uids, to: destination)
+                target = destination
+                uids = moved.destinationUIDs
+                add.removeAll { $0 == SystemLabel.inbox }
+                remove.removeAll { $0 == source }
+            } else if let bin = [SystemLabel.trash, SystemLabel.spam].first(where: add.contains),
+                      let destination = names.bin(for: bin), destination != mailbox {
+                try await updateFlagsAndLabels(mailbox: mailbox, uids: uids, add: add, remove: remove)
+                _ = try await server.move(mailbox: mailbox, uids: uids, to: destination)
+                if mailbox == names.allMail {
+                    try await store.clearAllMailUIDs(accountID: accountID, messageIDs: group.map(\.messageID))
+                }
+                continue
+            }
+            if !uids.isEmpty { try await updateFlagsAndLabels(mailbox: target, uids: uids, add: add, remove: remove) }
+        }
+    }
+
+    private func updateFlagsAndLabels(mailbox: String, uids: [UInt32], add: [String], remove: [String]) async throws {
+        var flagsOn: [String] = []
+        var flagsOff: [String] = []
+        // UNREAD is the absence of \\Seen.
+        if remove.contains(SystemLabel.unread) { flagsOn.append("\\Seen") }
+        if add.contains(SystemLabel.unread) { flagsOff.append("\\Seen") }
+        if add.contains(SystemLabel.starred) { flagsOn.append("\\Flagged") }
+        if remove.contains(SystemLabel.starred) { flagsOff.append("\\Flagged") }
+        if !flagsOn.isEmpty { try await server.updateFlags(mailbox: mailbox, uids: uids, mode: .add, flags: flagsOn) }
+        if !flagsOff.isEmpty { try await server.updateFlags(mailbox: mailbox, uids: uids, mode: .remove, flags: flagsOff) }
+        let labelsOn = add.compactMap(LabelMapping.gmailLabel(forLabelID:))
+        let labelsOff = remove.compactMap(LabelMapping.gmailLabel(forLabelID:))
+        if !labelsOn.isEmpty { try await server.updateLabels(mailbox: mailbox, uids: uids, mode: .add, labels: labelsOn) }
+        if !labelsOff.isEmpty { try await server.updateLabels(mailbox: mailbox, uids: uids, mode: .remove, labels: labelsOff) }
     }
 
     /// Returns true when the pass must stop.

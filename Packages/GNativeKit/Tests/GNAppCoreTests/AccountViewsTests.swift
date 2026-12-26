@@ -1,6 +1,5 @@
 import Foundation
 @testable import GNAppCore
-import GNAuth
 import GNCore
 import GNStore
 import Testing
@@ -112,7 +111,7 @@ struct AccountViewStoreTests {
         let defaults = try #require(UserDefaults(suiteName: restarted.suite))
         defaults.set(AccountViewRules.encode([ghost, pair]), forKey: AccountViewStore.defaultsKey)
         for email in ["alice@example.test", "bob@example.test"] {
-            try restarted.tokens.save(account: email, credential: StoredCredential(refreshToken: "r", scopes: []))
+            try restarted.credentials.save(password: Harness.password, forEmail: email)
         }
         try await restarted.services.start()
         #expect(await restarted.services.views().map(\.id) == [pair.id])
@@ -134,7 +133,7 @@ struct AccountViewStoreTests {
             configure: { $0.preferences = DomainPreferences(defaults: defaults) }
         )
         for email in ["alice@example.test", "bob@example.test", "carol@example.test"] {
-            try restarted.tokens.save(account: email, credential: StoredCredential(refreshToken: "r", scopes: []))
+            try restarted.credentials.save(password: Harness.password, forEmail: email)
         }
         try await restarted.services.start()
         #expect(await restarted.services.orderedAccounts().map(\.id) == [carol.id, alice.id, bob.id])

@@ -4,7 +4,6 @@ import Foundation
 public struct MailThread: Hashable, Sendable, Codable, Identifiable {
     public var id: String
     public var accountID: AccountID
-    public var historyID: UInt64?
     public var subject: String
     public var snippet: String
     public var firstDate: Date
@@ -22,7 +21,6 @@ public struct MailThread: Hashable, Sendable, Codable, Identifiable {
     public init(
         id: String,
         accountID: AccountID,
-        historyID: UInt64? = nil,
         subject: String = "",
         snippet: String = "",
         firstDate: Date = Date(timeIntervalSince1970: 0),
@@ -35,7 +33,6 @@ public struct MailThread: Hashable, Sendable, Codable, Identifiable {
     ) {
         self.id = id
         self.accountID = accountID
-        self.historyID = historyID
         self.subject = subject
         self.snippet = snippet
         self.firstDate = firstDate

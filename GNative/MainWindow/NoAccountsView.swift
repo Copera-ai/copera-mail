@@ -1,8 +1,8 @@
 import GNDesign
 import SwiftUI
 
-/// Shown when the real data has no account yet. The full onboarding is SW-53; this only offers "Add Account" (Google sign-in in
-/// the browser) or tells why the services could not start.
+/// Shown when the real data has no account yet: "Add Account" opens the inbox step of the onboarding (address and app password),
+/// or the screen tells why the services could not start.
 struct NoAccountsView: View {
     let model: MainWindowModel
 
@@ -16,14 +16,10 @@ struct NoAccountsView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
                 .fixedSize(horizontal: false, vertical: true)
-            if model.isSigningIn {
-                SignInWaitingCard(cancel: { model.cancelSignIn() }, openAgain: { model.openSignInPageAgain() })
-            } else {
-                Button("Add Account") { model.addAccount() }
-                    .buttonStyle(GNPrimaryButtonStyle())
-                    .disabled(model.startupProblem != nil)
-                    .keyboardShortcut(.defaultAction)
-            }
+            Button("Add Account") { model.addAccount() }
+                .buttonStyle(GNPrimaryButtonStyle())
+                .disabled(model.startupProblem != nil)
+                .keyboardShortcut(.defaultAction)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -32,7 +28,7 @@ struct NoAccountsView: View {
     }
 
     private var message: String {
-        model.startupProblem ?? "Add a Gmail account to read your mail here. You sign in with Google in your browser; nothing is stored outside this Mac."
+        model.startupProblem ?? "Add a Gmail account to read your mail here. You connect with an app password from your Google account."
     }
 }
 

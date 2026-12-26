@@ -1,13 +1,43 @@
 import Foundation
 import GNCore
-import GNGmail
 import GNSearch
 import GNStore
 import Synchronization
 
-actor FakeTokens: AccessTokenProvider {
-    func accessToken() async throws -> String { "token" }
-    func invalidateAccessToken() async {}
+/// A fake server search: answers the records `answer` returns (after `delay`) and remembers every query it was asked.
+final class StubRemote: RemoteMessageSearching {
+    typealias Answer = @Sendable (_ query: String) throws -> [MessageHeaderRecord]
+
+    private let answer: Answer
+    private let delay: Duration
+    private let asked = Mutex<[(query: String, limit: Int)]>([])
+
+    init(delay: Duration = .zero, answer: @escaping Answer = { _ in [] }) {
+        self.answer = answer
+        self.delay = delay
+    }
+
+    var queries: [String] { asked.withLock { $0.map(\.query) } }
+    var limits: [Int] { asked.withLock { $0.map(\.limit) } }
+
+    func searchRemote(query: String, limit: Int) async throws -> [MessageHeaderRecord] {
+        asked.withLock { $0.append((query, limit)) }
+        if delay > .zero { try await Task.sleep(for: delay) }
+        return try answer(query)
+    }
+}
+
+struct RemoteRefused: Error {}
+
+/// A header record as the server search returns it.
+func remoteRecord(
+    _ id: String, subject: String, from: String = "sender@example.test", daysAgo: Double = 0.5, labels: [String] = ["INBOX"]
+) -> MessageHeaderRecord {
+    MessageHeaderRecord(
+        allmailUID: nil, messageID: "m-\(id)", threadID: id, internalDate: Date(timeIntervalSince1970: 1_700_000_000 - daysAgo * 86_400),
+        sizeEstimate: 500, subject: subject, from: EmailAddress(name: "Remote Sender", email: from), to: [EmailAddress(email: "alice@example.test")],
+        labelIDs: labels
+    )
 }
 
 /// Two fictitious accounts, a throwaway store and one stub server per account.
@@ -15,27 +45,23 @@ struct Harness {
     let store: MailStore
     let accountA = Account(id: AccountID("acc-a"), email: "alice@example.test", name: "Alice Test", position: 0)
     let accountB = Account(id: AccountID("acc-b"), email: "bob@example.test", name: "Bob Test", position: 1)
-    let serverA: StubServer
-    let serverB: StubServer
+    let remoteA: StubRemote?
+    let remoteB: StubRemote?
     let service: SearchService
     let now = Date(timeIntervalSince1970: 1_700_000_000)
 
-    /// `handlerA`/`handlerB`: the fake Gmail of each account. `nil` means no client (local only).
-    init(handlerA: StubServer.Handler? = nil, handlerB: StubServer.Handler? = nil) async throws {
+    /// `remoteA`/`remoteB`: the server search of each account. `nil` means no server (local only).
+    init(remoteA: StubRemote? = nil, remoteB: StubRemote? = nil) async throws {
         store = try MailStore.inMemory()
         try await store.save(account: accountA)
         try await store.save(account: accountB)
-        serverA = StubServer(handler: handlerA ?? { _ in StubResponse(status: 404) })
-        serverB = StubServer(handler: handlerB ?? { _ in StubResponse(status: 404) })
-        var clients: [AccountID: GmailClient] = [:]
-        if handlerA != nil { clients[accountA.id] = Self.client(serverA) }
-        if handlerB != nil { clients[accountB.id] = Self.client(serverB) }
+        self.remoteA = remoteA
+        self.remoteB = remoteB
+        var remotes: [AccountID: any RemoteMessageSearching] = [:]
+        if let remoteA { remotes[accountA.id] = remoteA }
+        if let remoteB { remotes[accountB.id] = remoteB }
         let reference = now
-        service = SearchService(store: store, clients: clients, now: { reference })
-    }
-
-    static func client(_ server: StubServer) -> GmailClient {
-        GmailClient(tokens: FakeTokens(), session: server.session(), governor: QuotaGovernor(unlimitedWith: .system), retry: .none)
+        service = SearchService(store: store, remotes: remotes, now: { reference })
     }
 
     /// `daysAgo` counts back from `now`.
@@ -72,31 +98,4 @@ struct Harness {
 
 extension SearchOutcome {
     var threadIDs: [String] { results.map(\.thread.id) }
-}
-
-/// A `threads.get` body for the fake server.
-func threadJSON(id: String, subject: String, from: String, daysAgo: Double = 0.5, labels: [String] = ["INBOX"], body: String = "plain body text") -> String {
-    let millis = Int64((Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSince1970 - daysAgo * 86_400) * 1000)
-    let data = Data(body.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-    let labelList = labels.map { "\"\($0)\"" }.joined(separator: ",")
-    return """
-    {"id":"\(id)","historyId":"9","messages":[{"id":"m-\(id)","threadId":"\(id)","labelIds":[\(labelList)],"snippet":"s","historyId":"9",
-     "internalDate":"\(millis)","sizeEstimate":500,"payload":{"mimeType":"multipart/mixed","headers":[
-     {"name":"Subject","value":"\(subject)"},{"name":"From","value":"Remote Sender <\(from)>"},{"name":"To","value":"alice@example.test"}],
-     "parts":[{"partId":"0","mimeType":"text/plain","body":{"size":10,"data":"\(data)"}},
-     {"partId":"1","mimeType":"application/pdf","filename":"report.pdf","body":{"attachmentId":"att-1","size":10}}]}}]}
-    """
-}
-
-/// Routes the Gmail calls the search makes: `threads.list` answers `listIDs`, `threads.get` answers `threads[id]`.
-func gmailHandler(listIDs: [String], threads: [String: String] = [:], delay: TimeInterval = 0) -> StubServer.Handler {
-    { request in
-        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-        if request.path.hasSuffix("/threads") {
-            let items = listIDs.map { "{\"id\":\"\($0)\"}" }.joined(separator: ",")
-            return StubResponse(json: "{\"threads\":[\(items)]}")
-        }
-        if let id = request.path.split(separator: "/").last.map(String.init), let json = threads[id] { return StubResponse(json: json) }
-        return StubResponse(status: 404, json: "{\"error\":{\"code\":404,\"message\":\"nope\"}}")
-    }
 }

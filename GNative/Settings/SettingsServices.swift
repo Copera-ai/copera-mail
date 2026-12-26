@@ -1,18 +1,6 @@
 import Foundation
 import GNCore
 
-/// A label an account can apply from a filter.
-struct LabelItem: Hashable, Identifiable {
-    var id: String
-    var name: String
-}
-
-/// A Gmail filter of an account: its id and what the editor shows.
-struct FilterItem: Hashable, Identifiable {
-    var id: String
-    var draft: FilterDraft
-}
-
 /// What one account takes on this Mac.
 struct CacheUsageItem: Hashable {
     var accountID: AccountID
@@ -30,22 +18,17 @@ protocol SettingsLibrary: AnyObject {
     func deleteTemplate(id: String) async
 }
 
-/// What Settings asks of the accounts: Gmail filters and labels, the cache, maintenance, sign-in.
+/// What Settings asks of the accounts: labels, the cache and maintenance.
 /// The live implementation is `LiveAccountAdmin` over GNAppCore's `AppServices`; the fixture (`FixtureAccountAdmin`) answers the captures
 /// and `GN_FIXTURES=1`.
 @MainActor
 protocol AccountAdmin: AnyObject {
-    func filters(for account: AccountID) async throws -> [FilterItem]
-    func labels(for account: AccountID) async throws -> [LabelItem]
-    func saveFilter(_ draft: FilterDraft, replacing id: String?, for account: AccountID) async throws -> FilterItem
-    func deleteFilter(id: String, for account: AccountID) async throws
     func cacheUsage() async -> [CacheUsageItem]
     func resetCache() async
     func resetFavorites() async
     func retryFailedActions() async
-    func testPush() async
-    func removeAccount(_ id: AccountID, revokeAccess: Bool) async throws
-    func reauthenticate(_ id: AccountID) async throws
+    func testNotification() async
+    func removeAccount(_ id: AccountID) async throws
 }
 
 enum CLITool: Hashable, CaseIterable {

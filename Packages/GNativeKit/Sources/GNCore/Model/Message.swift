@@ -1,10 +1,8 @@
 import Foundation
 
 public struct Attachment: Hashable, Sendable, Codable {
-    /// MIME part id inside the message (unique per message).
+    /// MIME part path inside the message, as GNMime addresses it (`""` root, `"0"`, `"1.0"`); unique per message.
     public var partID: String
-    /// Gmail attachment id used to download; `nil` for tiny inline parts.
-    public var attachmentID: String?
     public var filename: String
     public var mimeType: String
     public var size: Int
@@ -13,7 +11,6 @@ public struct Attachment: Hashable, Sendable, Codable {
 
     public init(
         partID: String,
-        attachmentID: String? = nil,
         filename: String = "",
         mimeType: String = "application/octet-stream",
         size: Int = 0,
@@ -21,7 +18,6 @@ public struct Attachment: Hashable, Sendable, Codable {
         isInline: Bool = false
     ) {
         self.partID = partID
-        self.attachmentID = attachmentID
         self.filename = filename
         self.mimeType = mimeType
         self.size = size
@@ -35,7 +31,6 @@ public struct Message: Hashable, Sendable, Codable, Identifiable {
     public var accountID: AccountID
     public var threadID: String
     public var internalDate: Date
-    public var historyID: UInt64?
     public var sizeEstimate: Int
     public var snippet: String
     public var subject: String
@@ -59,7 +54,6 @@ public struct Message: Hashable, Sendable, Codable, Identifiable {
         accountID: AccountID,
         threadID: String,
         internalDate: Date,
-        historyID: UInt64? = nil,
         sizeEstimate: Int = 0,
         snippet: String = "",
         subject: String = "",
@@ -80,7 +74,6 @@ public struct Message: Hashable, Sendable, Codable, Identifiable {
         self.accountID = accountID
         self.threadID = threadID
         self.internalDate = internalDate
-        self.historyID = historyID
         self.sizeEstimate = sizeEstimate
         self.snippet = snippet
         self.subject = subject

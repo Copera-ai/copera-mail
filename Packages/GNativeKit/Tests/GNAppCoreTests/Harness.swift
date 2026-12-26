@@ -1,16 +1,9 @@
 import Foundation
-import GNAppCore
-@testable import GNAuth
+@testable import GNAppCore
 import GNCore
-import GNGmail
 import GNStore
 @testable import GNSync
 import Synchronization
-
-actor FakeTokens: AccessTokenProvider {
-    func accessToken() async throws -> String { "token" }
-    func invalidateAccessToken() async {}
-}
 
 actor FakeNotifications: NotificationCenterClient {
     private(set) var posted: [MailNotification] = []
@@ -60,16 +53,6 @@ actor UpdateLog {
     }
 }
 
-final class SignInQueue: Sendable {
-    private let items: Mutex<[String]>
-
-    init(_ emails: [String]) { items = Mutex(emails) }
-
-    func next() -> String? { items.withLock { $0.isEmpty ? nil : $0.removeFirst() } }
-    func append(_ email: String) { items.withLock { $0.append(email) } }
-    func replace(_ emails: [String]) { items.withLock { $0 = emails } }
-}
-
 func eventually(timeout: Duration = .seconds(8), _ condition: @Sendable () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
@@ -79,10 +62,23 @@ func eventually(timeout: Duration = .seconds(8), _ condition: @Sendable () async
     return await condition()
 }
 
-/// AppServices over an in-memory store, in-memory Keychain, one fake Gmail per address and fake system pieces. Fictitious data only.
+/// An account connector that accepts any password (the real one talks to Gmail) and adds the account the way the app does.
+struct AcceptingConnector: AccountConnector {
+    let persist: LiveAccountConnector.Persist
+
+    func verify(email: String, password: String) async throws(AccountConnectorError) {}
+
+    func connect(email: String, password: String) async throws -> Account {
+        try await persist(email, AppPasswordInput.normalized(password))
+    }
+}
+
+/// AppServices over an in-memory store, in-memory credentials, one fake Gmail per address and fake system pieces. Fictitious data only.
 final class Harness: Sendable {
+    static let password = "abcdabcdabcdabcd"
+
     let store: MailStore
-    let tokens = InMemoryTokenStore()
+    let credentials = InMemoryAppPasswordCredentialStore()
     let notifications = FakeNotifications()
     let badge = FakeBadge()
     let colors = FakeColors()
@@ -91,13 +87,9 @@ final class Harness: Sendable {
     let suite: String
     let gmails: [String: FakeGmail]
     let services: AppServices
-    /// Stands in for Google's revoke endpoint: records each revoke call (no network), with the `users.stop` count seen at that moment.
-    let revokes: RevokeRecorder
-    private let queue: SignInQueue
 
     init(
         emails: [String] = ["alice@example.test", "bob@example.test"], store existing: MailStore? = nil,
-        signIn override: (@Sendable (String?) async throws -> SignInResult)? = nil, governorClock: GmailClock? = nil,
         backgroundDownloads: Bool = false, configure: (inout AppServicesConfiguration) -> Void = { _ in }
     ) throws {
         store = try existing ?? MailStore.inMemory()
@@ -108,44 +100,25 @@ final class Harness: Sendable {
         preferences = DomainPreferences(defaults: defaults)
         let gmails = Dictionary(uniqueKeysWithValues: emails.map { ($0, FakeGmail(email: $0)) })
         self.gmails = gmails
-        let queue = SignInQueue(emails)
-        self.queue = queue
-        let revokes = RevokeRecorder(gmails: gmails)
-        self.revokes = revokes
-        let oauth = OAuthClient(clientID: "test-client")
         var configuration = AppServicesConfiguration(
-            store: store, tokenStore: tokens, oauthClient: oauth,
-            signIn: override ?? { _ in
-                let next = queue.next()
-                guard let email = next else { throw AppServicesError.unknownAccount }
-                return SignInResult(
-                    email: email, refreshToken: "refresh-\(email)", scopes: [], accessToken: "access", accessTokenExpiry: Date().addingTimeInterval(3_600),
-                    idToken: nil
-                )
-            },
-            colors: colors,
-            makeClient: { account, _ in
+            store: store, credentials: credentials, colors: colors,
+            makeConnector: { AcceptingConnector(persist: $0) },
+            makeServices: { account, _, config in
                 // swiftlint:disable:next force_unwrapping
-                GmailClient(
-                    tokens: FakeTokens(), session: gmails[account.email]!.server.session(),
-                    governor: governorClock.map { QuotaGovernor(config: .production, clock: $0) } ?? QuotaGovernor(unlimitedWith: .system),
-                    retry: .none
-                )
+                let fake = gmails[account.email]!
+                return AccountServices(server: fake, submitter: fake, config: config)
             }
         )
         configuration.preferences = preferences
         configuration.notificationCenter = notifications
         configuration.badge = badge
         configuration.pasteboard = pasteboard
-        configuration.authSession = revokes.server.session()
-        // The background prefetch is its own subject (SW-74); the other suites count requests and waits, so it is off unless asked for.
+        // The background prefetch is its own subject; the other suites look at lists and counts, so it is off unless asked for.
         configuration.syncConfig.prefetch.isEnabled = { backgroundDownloads }
+        configuration.syncConfig.idleEnabled = false
         configure(&configuration)
         services = AppServices(configuration: configuration)
     }
-
-    /// Queues the address the next `addAccount()` signs in with.
-    func queueSignIn(_ email: String) { queue.replace([email]) }
 
     func gmail(_ email: String) -> FakeGmail {
         // swiftlint:disable:next force_unwrapping
@@ -156,11 +129,14 @@ final class Harness: Sendable {
     @discardableResult
     func add(_ email: String, inbox count: Int = 0) async throws -> Account {
         let gmail = gmail(email)
-        for index in 0..<count { gmail.addMessage(thread: "\(email.prefix(1))\(index)", id: "m-\(email.prefix(1))\(index)", ageSeconds: Int64(index * 10)) }
-        queue.replace([email])
-        let account = try await services.addAccount()
+        let prefix = String(email.unicodeScalars.first.map { Character($0) } ?? "x")
+        // Oldest first, as Gmail assigns UIDs.
+        for index in stride(from: count - 1, through: 0, by: -1) {
+            gmail.addMessage(thread: String(0x500 + index, radix: 16), id: "\(prefix)\(index)", ageSeconds: Int64(index * 10))
+        }
+        let account = try await services.accountConnector().connect(email: email, password: Self.password)
         _ = await eventually { await self.services.sync(for: account.id) != nil }
-        _ = await eventually { ((try? await self.store.syncState(accountID: account.id))?.historyID) != nil }
+        _ = await eventually { (try? await self.store.mailboxSyncState(accountID: account.id, mailbox: FakeGmail.allMail)) != nil }
         return account
     }
 }

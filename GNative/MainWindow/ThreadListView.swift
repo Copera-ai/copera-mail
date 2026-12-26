@@ -234,7 +234,6 @@ struct ThreadListView: NSViewRepresentable {
             add("Move to…")
             add("Label…")
             menu.addItem(.separator())
-            add("Filter Messages Like These…")
             add("Copy Gmail Link")
             add("Open in Gmail")
             return menu

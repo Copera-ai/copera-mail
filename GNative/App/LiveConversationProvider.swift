@@ -92,8 +92,8 @@ struct LiveConversationProvider: ConversationProviding {
         var list: [ConversationAttachment] = []
         for attachment in message.attachments where !attachment.isInline && !attachment.filename.isEmpty {
             var preview: Data?
-            if attachment.mimeType.hasPrefix("image/"), attachment.size <= Self.maxPreviewBytes, let id = attachment.attachmentID {
-                preview = try? await services.attachmentData(account: account, messageID: message.id, partID: attachment.partID, attachmentID: id)
+            if attachment.mimeType.hasPrefix("image/"), attachment.size <= Self.maxPreviewBytes {
+                preview = try? await services.attachmentData(account: account, messageID: message.id, partID: attachment.partID)
             }
             list.append(ConversationAttachment(
                 id: attachment.partID, filename: attachment.filename, byteCount: attachment.size, mimeType: attachment.mimeType, previewData: preview

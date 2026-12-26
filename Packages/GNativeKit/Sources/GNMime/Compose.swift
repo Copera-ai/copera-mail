@@ -121,8 +121,8 @@ public enum Compose {
     private static func quotedImages(_ original: MessageContent, quoted: String) -> [OutgoingInlineImage] {
         let referenced = Set(HTMLText.cidReferences(quoted))
         return original.inlineImages.compactMap { image in
-            guard referenced.contains(image.contentID.lowercased()), case let .embedded(bytes) = image.data, !bytes.isEmpty else { return nil }
-            return OutgoingInlineImage(contentID: image.contentID, contentType: image.contentType, filename: image.filename, data: bytes)
+            guard referenced.contains(image.contentID.lowercased()), !image.data.isEmpty else { return nil }
+            return OutgoingInlineImage(contentID: image.contentID, contentType: image.contentType, filename: image.filename, data: image.data)
         }
     }
 

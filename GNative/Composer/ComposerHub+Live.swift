@@ -45,10 +45,7 @@ extension ComposerHub {
             let folder = Self.scratchFolder()
             var urls: [URL] = []
             for attachment in message.attachments where !attachment.isInline && !attachment.filename.isEmpty && !have.contains(attachment.filename) {
-                guard let id = attachment.attachmentID,
-                      let data = try? await services.attachmentData(
-                          account: account, messageID: message.id, partID: attachment.partID, attachmentID: id
-                      ) else { continue }
+                guard let data = try? await services.attachmentData(account: account, messageID: message.id, partID: attachment.partID) else { continue }
                 let url = folder.appendingPathComponent(ReaderActions.safeName(attachment.filename))
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -107,8 +107,6 @@ struct AppMenuCommands: Commands {
             item("Copy Link", .copyLink)
             item("Copy Gmail Link", .copyGmailLink)
             Divider()
-            item("Filter Messages Like These…", .filterLikeThese)
-            Divider()
             item("Send Again", .sendAgain, key: KeyStroke("↩", .command))
             item("Send and Archive", .sendAndArchive, key: KeyStroke("↩", [.command, .shift]))
         }

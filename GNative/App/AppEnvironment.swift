@@ -81,8 +81,7 @@ final class AppEnvironment {
 
     /// What to tell the user when the services could not start; never a secret or a path to one.
     private static func explain(_: any Error) -> String {
-        "gnative can’t sign in to Google yet: the OAuth client is not configured. "
-            + "Set GNATIVE_OAUTH_CLIENT_ID and GNATIVE_OAUTH_CLIENT_SECRET or place the client file where the README says, then reopen the app."
+        "gnative couldn’t open its mail database or the Keychain. Quit and reopen the app; if it happens again, check the disk space and the Keychain access."
     }
 
     /// ⌘Z takes back the last archive, trash or spam, unless a text field or a web view is editing (then ⌘Z is its own undo).

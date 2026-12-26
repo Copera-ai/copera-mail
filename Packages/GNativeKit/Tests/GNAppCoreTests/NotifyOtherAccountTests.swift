@@ -20,7 +20,7 @@ import Testing
         #expect(before.allSatisfy { $0.key.accountID == accountA.id })
         await log.clear()
 
-        harness.gmail("bob@example.test").addMessage(thread: "b-new", id: "m-b-new", subject: "Fictitious hello", from: "dana@example.test")
+        harness.gmail("bob@example.test").addMessage(thread: "b01", subject: "Fictitious hello", from: "dana@example.test")
         let syncB = try #require(await harness.services.sync(for: accountB.id))
         await syncB.syncNow()
         #expect(await eventually { await harness.notifications.posted.count == 1 })
@@ -34,19 +34,19 @@ import Testing
         // 2. The notification names B.
         let note = try #require(await harness.notifications.posted.first)
         #expect(note.payload.accountID == accountB.id)
-        #expect(note.payload.threadID == "b-new")
+        #expect(note.payload.threadID == "b01")
         #expect(note.payload.userInfo["accountId"] == accountB.id.rawValue)
 
         // 3. The click gives B's Inbox thread.
         let intent = try #require(await harness.services.handleNotificationResponse(action: "default", userInfo: note.payload.userInfo))
-        #expect(intent == NavigationIntent(account: accountB.id, mailbox: .system(.inbox), thread: "b-new"))
+        #expect(intent == NavigationIntent(account: accountB.id, mailbox: .system(.inbox), thread: "b01"))
 
         // 4. Applied to the selection: the scope switches to B and the thread is selected.
         let selection = MailSelectionModel(accountIDs: [accountA.id, accountB.id], scope: .account(accountA.id), mailbox: .system(.inbox))
         await selection.apply(intent) { await source.threads(for: $0) }
         #expect(selection.scope == .account(accountB.id))
         #expect(selection.mailbox == .system(.inbox))
-        #expect(selection.selected == [ThreadKey(accountID: accountB.id, threadID: "b-new")])
+        #expect(selection.selected == [ThreadKey(accountID: accountB.id, threadID: "b01")])
         #expect(selection.rows.allSatisfy { $0.key.accountID == accountB.id })
     }
 

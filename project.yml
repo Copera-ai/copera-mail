@@ -56,17 +56,11 @@ targets:
       - package: GNativeKit
         product: GNStore
       - package: GNativeKit
-        product: GNGmail
-      - package: GNativeKit
-        product: GNAuth
-      - package: GNativeKit
         product: GNMime
       - package: GNativeKit
         product: GNSync
       - package: GNativeKit
         product: GNSearch
-      - package: GNativeKit
-        product: GNPush
       - package: GNativeKit
         product: GNAI
       - package: GNativeKit
@@ -104,8 +98,6 @@ targets:
           - CFBundleURLName: dev.christiancuri.gnative.mailto
             CFBundleURLSchemes:
               - mailto
-        # The Pub/Sub topic of `users.watch` (push through the relay). Not a secret; empty turns push off.
-        GNPushTopic: projects/gnative/topics/gmail-push
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: © Christian Curi

@@ -1,20 +1,17 @@
 import Foundation
 import GNCore
-import GNGmail
 @testable import GNSearch
 import GNStore
 import Testing
 
-private func queryItems(_ request: RecordedRequest) -> [String: String] {
-    let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-    return Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { first, _ in first })
-}
-
 @Suite("GNSearch: local + server merge")
 struct RemoteSearchTests {
-    @Test func serverOnlyThreadsAreHydratedStoredAndMergedNewestFirst() async throws {
-        let remote = threadJSON(id: "t-remote", subject: "zeppelin proposal", from: "sender@example.test", daysAgo: 0.5, body: "zeppelin details")
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: ["t-remote", "t-local", "t-cached"], threads: ["t-remote": remote]))
+    @Test func serverOnlyMessagesAreStoredAndMergedNewestFirst() async throws {
+        let remote = StubRemote { _ in
+            [remoteRecord("t-remote", subject: "zeppelin proposal", from: "sender@example.test", daysAgo: 0.5),
+             remoteRecord("t-local", subject: "zeppelin local", daysAgo: 5), remoteRecord("t-cached", subject: "unrelated words", daysAgo: 2)]
+        }
+        let harness = try await Harness(remoteA: remote)
         try await harness.put("t-local", daysAgo: 5, subject: "zeppelin local")
         try await harness.put("t-cached", daysAgo: 2, subject: "unrelated words") // cached, but the local index cannot find it
 
@@ -22,80 +19,67 @@ struct RemoteSearchTests {
         #expect(outcome.threadIDs == ["t-remote", "t-cached", "t-local"])
         #expect(outcome.results.map(\.source) == [.remote, .remote, .local])
         #expect(outcome.remoteFailures.isEmpty)
-
-        // Only the thread the cache lacked was fetched; and it is in the store now.
-        let paths = harness.serverA.requests.map(\.path)
-        #expect(paths.filter { $0.hasSuffix("/threads/t-remote") }.count == 1)
-        #expect(!paths.contains { $0.hasSuffix("/threads/t-local") || $0.hasSuffix("/threads/t-cached") })
+        // It is in the store now.
         let stored = try #require(await harness.store.thread(accountID: harness.accountA.id, id: "t-remote"))
-        #expect(stored.subject == "zeppelin proposal" && stored.hasAttachments)
+        #expect(stored.subject == "zeppelin proposal")
         #expect(stored.participants.first?.email == "sender@example.test")
-        // Hydrated by headers only (40 quota units, not 120): the bodies are fetched and indexed when the thread is opened.
-        let fetch = try #require(harness.serverA.requests.first { $0.path.hasSuffix("/threads/t-remote") })
-        #expect(queryItems(fetch)["format"] == "metadata")
-        let hits = try await harness.store.search(SearchQuery(terms: [SearchTerm("details")]))
-        #expect(hits.isEmpty)
     }
 
     @Test func sameThreadFromBothSourcesAppearsOnce() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: ["t1", "t1", "t2"]))
+        let remote = StubRemote { _ in [remoteRecord("t1", subject: "dup word", daysAgo: 1), remoteRecord("t2", subject: "dup word", daysAgo: 2)] }
+        let harness = try await Harness(remoteA: remote)
         try await harness.put("t1", daysAgo: 1, subject: "dup word")
         try await harness.put("t2", daysAgo: 2, subject: "dup word")
         let outcome = try await harness.search("dup")
         #expect(outcome.threadIDs == ["t1", "t2"])
         #expect(outcome.results.allSatisfy { $0.source == .local })
-        #expect(!harness.serverA.requests.contains { $0.path.contains("/threads/") })
     }
 
     @Test func remoteQueryCarriesTheScope() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: []))
+        let remote = StubRemote()
+        let harness = try await Harness(remoteA: remote)
         _ = try await harness.search("from:ana {a b}", mailbox: .inbox)
         _ = try await harness.search("in:sent invoice", mailbox: .inbox)
         _ = try await harness.search("invoice", mailbox: .allMail)
-        let queries = harness.serverA.requests.compactMap { queryItems($0)["q"] }
-        #expect(queries == ["from:ana (a OR b) in:inbox", "in:sent invoice", "invoice"])
-        #expect(queryItems(try #require(harness.serverA.requests.first))["maxResults"] == "25")
+        #expect(remote.queries == ["from:ana (a OR b) in:inbox", "in:sent invoice", "invoice"])
+        #expect(remote.limits.first == 25)
     }
 
     @Test func serverFailureKeepsTheLocalAnswer() async throws {
-        let harness = try await Harness(handlerA: { _ in StubResponse(status: 403, json: "{\"error\":{\"code\":403,\"message\":\"denied\"}}") })
+        let harness = try await Harness(remoteA: StubRemote { _ in throw RemoteRefused() })
         try await harness.put("t1", daysAgo: 1, subject: "survivor")
         let outcome = try await harness.search("survivor")
         #expect(outcome.threadIDs == ["t1"])
         #expect(outcome.remoteFailures.keys.contains(harness.accountA.id))
     }
 
-    @Test func unifiedSearchAsksEachAccountAndSkipsAccountsWithoutClient() async throws {
-        let remoteB = threadJSON(id: "b-remote", subject: "shared topic", from: "x@example.test", daysAgo: 0.2)
-        let harness = try await Harness(
-            handlerA: gmailHandler(listIDs: ["a-remote"]),
-            handlerB: gmailHandler(listIDs: ["b-remote"], threads: ["b-remote": remoteB])
-        )
-        _ = harness.serverA
-        // a-remote cannot be fetched (404): it is dropped, the rest stands.
+    @Test func unifiedSearchAsksEachAccountAndSkipsAccountsWithoutServer() async throws {
+        let remoteB = StubRemote { _ in [remoteRecord("b-remote", subject: "shared topic", from: "x@example.test", daysAgo: 0.2)] }
+        let harness = try await Harness(remoteA: StubRemote(), remoteB: remoteB)
         try await harness.put("a1", daysAgo: 3, subject: "shared topic")
         let outcome = try await harness.search("shared", accounts: .all)
         #expect(outcome.threadIDs == ["b-remote", "a1"])
         #expect(outcome.results.map(\.thread.accountID) == [harness.accountB.id, harness.accountA.id])
-        #expect(harness.serverA.requests.contains { $0.path.hasSuffix("/threads") })
-        #expect(harness.serverB.requests.contains { $0.path.hasSuffix("/threads") })
+        #expect(harness.remoteA?.queries.count == 1)
+        #expect(harness.remoteB?.queries.count == 1)
     }
 
     @Test func accountScopeNeverAsksTheOtherAccount() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: []), handlerB: gmailHandler(listIDs: []))
+        let harness = try await Harness(remoteA: StubRemote(), remoteB: StubRemote())
         _ = try await harness.search("anything", accounts: .account(harness.accountA.id))
-        #expect(!harness.serverA.requests.isEmpty)
-        #expect(harness.serverB.requests.isEmpty)
+        #expect(harness.remoteA?.queries.count == 1)
+        #expect(harness.remoteB?.queries.isEmpty == true)
     }
 
     @Test func emptyQueryAsksNobody() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: ["x"]))
+        let remote = StubRemote { _ in [remoteRecord("x", subject: "x")] }
+        let harness = try await Harness(remoteA: remote)
         let outcome = try await harness.search("   ")
-        #expect(outcome.results.isEmpty && harness.serverA.requests.isEmpty)
+        #expect(outcome.results.isEmpty && remote.queries.isEmpty)
     }
 
     @Test func localAnswerIsDeliveredBeforeTheServerAnswers() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: [], delay: 0.1))
+        let harness = try await Harness(remoteA: StubRemote(delay: .milliseconds(100)))
         try await harness.put("t1", daysAgo: 1, subject: "early bird")
         let partial = Box<[String]>()
         let outcome = try await harness.service.search("early", scope: SearchScope(accounts: .account(harness.accountA.id))) { local in
@@ -119,7 +103,7 @@ struct NarrowTests {
             accountID: harness.accountA.id,
             labels: [
                 Label(id: "L1", accountID: harness.accountA.id, name: "Work Stuff"),
-                Label(id: "INBOX", accountID: harness.accountA.id, name: "INBOX", kind: .system),
+                Label(id: "INBOX", accountID: harness.accountA.id, name: "INBOX", kind: .system)
             ]
         )
         let pdf = [Attachment(partID: "1", filename: "a.pdf", size: 1)]
@@ -161,35 +145,5 @@ struct NarrowTests {
         let ranges = SearchHighlighter.ranges(of: ["reuniao", "ORCAMENTO", "uni"], in: text)
         #expect(ranges.map { String(text[$0]) } == ["Reunião", "Orçamento", "reuniao"])
         #expect(SearchHighlighter.ranges(of: ["zzz", ""], in: text).isEmpty)
-    }
-}
-
-@Suite("GNSearch: Gmail thread mapping")
-struct MapperTests {
-    @Test func parsesAddressLists() {
-        let list = GmailThreadMapper.parseAddresses("\"Doe, Jane\" <jane@example.test>, bob@example.test, Ana <ana@example.test>, junk")
-        #expect(list == [
-            EmailAddress(name: "Doe, Jane", email: "jane@example.test"),
-            EmailAddress(email: "bob@example.test"),
-            EmailAddress(name: "Ana", email: "ana@example.test"),
-        ])
-        #expect(GmailThreadMapper.parseAddresses("").isEmpty)
-    }
-
-    @Test func parsesRFC2822Dates() throws {
-        let date = try #require(GmailThreadMapper.parseDate("Tue, 14 Nov 2023 22:13:20 +0000 (UTC)"))
-        #expect(date == Date(timeIntervalSince1970: 1_700_000_000))
-        #expect(GmailThreadMapper.parseDate("not a date") == nil)
-    }
-
-    @Test func mapsHeadersLabelsAndAttachments() throws {
-        let json = threadJSON(id: "t1", subject: "Hi", from: "who@example.test", labels: ["INBOX", "UNREAD"])
-        let thread = try JSONDecoder().decode(GmailThread.self, from: Data(json.utf8))
-        let messages = GmailThreadMapper.messages(from: thread, accountID: AccountID("a"))
-        let message = try #require(messages.first)
-        #expect(message.subject == "Hi" && message.isUnread && message.threadID == "t1")
-        #expect(message.from == EmailAddress(name: "Remote Sender", email: "who@example.test"))
-        #expect(message.attachments == [Attachment(partID: "1", attachmentID: "att-1", filename: "report.pdf", mimeType: "application/pdf", size: 10)])
-        #expect(GmailThreadMapper.plainText(in: thread.messages?.first?.payload) == "plain body text")
     }
 }

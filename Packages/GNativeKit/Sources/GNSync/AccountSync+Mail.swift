@@ -1,232 +1,447 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
+import GNMime
 import GNSearch
 import GNStore
 import os
 
-/// Mailboxes that are not one Gmail label. Their page state is stored under these keys in `mailbox_pages`.
-public enum SyntheticMailbox {
-    /// All Mail: `threads.list` with no label.
-    public static let allMail = "ALL"
-}
-
-/// The page a mailbox load fetched.
-public struct MailboxPageResult: Sendable, Equatable {
-    public var threadIDs: [String]
-    /// More pages exist past this one.
-    public var hasMore: Bool
-}
-
 extension AccountSync {
-    // MARK: Entry points
+    // MARK: Entry point
 
     func syncMail() async throws {
         guard try await store.account(id: accountID) != nil else { throw SyncError.accountNotFound }
-        if let historyID = try await store.syncState(accountID: accountID)?.historyID {
-            try await incrementalSync(from: historyID)
+        try await refreshLabels()
+        if let state = try await store.mailboxSyncState(accountID: accountID, mailbox: names.allMail) {
+            try await incrementalSync(state)
         } else {
             try await initialSync()
         }
-    }
-
-    /// Loads the next page (50 threads by default) of a mailbox, or its first page if it was never opened.
-    /// `hasMore` is false once the mailbox is exhausted.
-    @discardableResult
-    public func loadMore(mailbox labelID: String) async throws -> MailboxPageResult {
-        // The busy count is kept outside the deadline: a load that hangs and is abandoned must still release the prefetch.
-        foregroundBusy += 1
-        defer { foregroundBusy -= 1 }
-        noteUserActivity()
-        return try await timedPageLoad(labelID: labelID, restart: false, what: "load more")
-    }
-
-    /// A page load under the operation deadline. A failure, a timeout included, shows in the account's status; success leaves it alone.
-    private func timedPageLoad(labelID: String, restart: Bool, what: StaticString) async throws -> MailboxPageResult {
-        let started = clock.now()
-        let tag = GNLog.tag(labelID)
-        GNLog.pages.info("\(what, privacy: .public) start label=\(tag, privacy: .public)")
-        do {
-            let page = try await clock.withDeadline(config.operationDeadline) { try await self.loadPage(labelID: labelID, restart: restart) }
-            let seconds = clock.now().timeIntervalSince(started)
-            let count = page.threadIDs.count
-            GNLog.pages.info(
-                "\(what, privacy: .public) done label=\(tag, privacy: .public) threads=\(count, privacy: .public) s=\(seconds, privacy: .public)"
-            )
-            return page
-        } catch {
-            GNLog.pages.error("\(what, privacy: .public) failed label=\(tag, privacy: .public): \(logText(error), privacy: .public)")
-            if !(error is CancellationError) { fail(with: error) }
-            throw error
-        }
-    }
-
-    /// The user opened a mailbox or label: reads its first page now (bulk lane, apart from any cycle) if it was never read. Returns the page,
-    /// or `nil` when there was nothing to do (already read, or being read).
-    @discardableResult
-    public func openMailbox(_ labelID: String) async throws -> MailboxPageResult? {
-        guard !openingMailboxes.contains(labelID), try await store.mailboxPage(accountID: accountID, labelID: labelID) == nil else { return nil }
-        openingMailboxes.insert(labelID)
-        foregroundBusy += 1
-        defer {
-            openingMailboxes.remove(labelID)
-            foregroundBusy -= 1
-        }
-        noteUserActivity()
-        return try await timedPageLoad(labelID: labelID, restart: true, what: "open mailbox")
-    }
-
-    // MARK: Initial sync
-
-    private func initialSync() async throws {
-        let profile = try await client.getProfile()
-        guard let startID = profile.historyId.flatMap(UInt64.init) else { throw SyncError.missingHistoryID }
-        _ = try await syncLabels()
-        for labelID in config.initialMailboxes { try await loadPage(labelID: labelID, restart: true) }
-        // The id is taken before the listing, so the history pass that follows covers anything that changed meanwhile.
-        try await store.setSyncState(SyncState(accountID: accountID, historyID: startID, updatedAt: clock.now()))
-        try await incrementalSync(from: startID, announce: false)
-    }
-
-    // MARK: Pages
-
-    /// `restart`: read the first page again (the first sync, a resync) instead of continuing from the stored token.
-    @discardableResult
-    func loadPage(labelID: String, restart: Bool, force: Bool = false) async throws -> MailboxPageResult {
-        var token: String?
-        if !restart, let page = try await store.mailboxPage(accountID: accountID, labelID: labelID) {
-            guard let next = page.nextPageToken else { return MailboxPageResult(threadIDs: [], hasMore: false) }
-            token = next
-        }
-        let isBin = labelID == SystemLabel.trash || labelID == SystemLabel.spam
-        let size = restart ? (config.firstPageSize ?? config.pageSize) : config.pageSize
-        // All Mail is the listing with no label: Gmail leaves Spam and Trash out of it unless asked.
-        let labels = labelID == SyntheticMailbox.allMail ? [] : [labelID]
-        let params = ListParams(labelIds: labels, maxResults: size, pageToken: token, includeSpamTrash: isBin)
-        let list = try await client.listThreads(params)
-        let ids = list.threads.map(\.id)
-        var missing: [String] = []
-        for id in ids {
-            if force { missing.append(id) } else if try await store.thread(accountID: accountID, id: id) == nil { missing.append(id) }
-        }
-        try await download(threadIDs: missing)
-        try await store.setMailboxPage(MailboxSyncPage(accountID: accountID, labelID: labelID, nextPageToken: list.nextPageToken, updatedAt: clock.now()))
-        heartbeat.beat()
-        emit(.threadsChanged(ids))
-        return MailboxPageResult(threadIDs: ids, hasMore: list.nextPageToken != nil)
+        startBackfill()
     }
 
     // MARK: Labels
 
-    /// `labels.list`, written only when it differs from the store. Returns whether it changed.
-    @discardableResult
-    func syncLabels() async throws -> Bool {
-        let remote = try await client.listLabels().compactMap { label -> Label? in
-            guard let id = label.id else { return nil }
-            return Label(
-                id: id, accountID: accountID, name: label.name, kind: label.type == "system" ? .system : .user,
-                colorBackground: label.color?.backgroundColor, colorText: label.color?.textColor,
-                listVisibility: Self.listVisibility(label.labelListVisibility),
-                messageListVisibility: label.messageListVisibility == "hide" ? .hide : .show
-            )
+    /// LIST (SPECIAL-USE): the special mailboxes' names and the account's labels. Written only when it differs from the store.
+    func refreshLabels() async throws {
+        let entries = try await server.listMailboxes()
+        names = MailboxNames(entries)
+        let special: Set<String> = ["\\All", "\\Drafts", "\\Sent", "\\Trash", "\\Junk", "\\Flagged", "\\Important"]
+        var labels = LabelMapping.systemLabels.map { entry in
+            Label(id: entry.id, accountID: accountID, name: entry.name, kind: .system)
         }
+        for entry in entries
+        where !entry.has("\\Noselect") && !entry.has("\\NonExistent") && entry.name != "INBOX" && !entry.name.hasPrefix("[Gmail]")
+            && !special.contains(where: entry.has) {
+            labels.append(Label(id: entry.name, accountID: accountID, name: entry.name, kind: .user))
+        }
+        lastLabelSync = clock.now()
         let local = try await store.labels(accountID: accountID)
-        guard Set(remote) != Set(local) else { return false }
-        try await store.replaceLabels(accountID: accountID, labels: remote)
+        guard Set(labels) != Set(local) else { return }
+        try await store.replaceLabels(accountID: accountID, labels: labels)
         emit(.labelsChanged)
-        return true
     }
 
-    private static func listVisibility(_ value: String?) -> Label.ListVisibility {
-        switch value {
-        case "labelHide": .hide
-        case "labelShowIfUnread": .showIfUnread
-        default: .show
+    // MARK: First sync
+
+    /// Connects the account to its mailbox: the newest 100 Inbox headers first (what the user sees), then Trash and Spam; the All Mail
+    /// backfill continues in the background (`startBackfill`).
+    private func initialSync() async throws {
+        let status = try await server.select(names.allMail)
+        allMailCount = status.exists
+        var state = MailboxSyncState(
+            accountID: accountID, mailbox: names.allMail, uidValidity: status.uidValidity, uidNext: status.uidNext,
+            highestModSeq: status.highestModSeq, backfillLowUID: nil, updatedAt: clock.now()
+        )
+        let started = clock.now()
+        let inbox = try await server.search(mailbox: names.allMail, gmRaw: "in:inbox")
+        let newest = Array(inbox.suffix(config.firstPaintCount))
+        if !newest.isEmpty {
+            let records = try await server.fetchHeaders(mailbox: names.allMail, uidSets: IMAPUIDSet.chunks(of: newest, size: config.backfillBatch))
+            let summary = try await ingest(records, inAllMail: true)
+            emit(.threadsChanged(Array(summary.threadIDs)))
+        }
+        try await store.setMailboxSyncState(state)
+        let seconds = clock.now().timeIntervalSince(started)
+        GNLog.sync.info("first paint messages=\(newest.count, privacy: .public) seconds=\(seconds, privacy: .public)")
+        heartbeat.beat()
+        try await syncBins(force: true)
+        state.updatedAt = clock.now()
+        lastSweep = clock.now()
+    }
+
+    // MARK: Incremental
+
+    private func incrementalSync(_ stored: MailboxSyncState) async throws {
+        var state = stored
+        let status = try await server.select(names.allMail)
+        allMailCount = status.exists
+        if let validity = status.uidValidity, let old = state.uidValidity, validity != old {
+            // Every stored UID is stale. Messages are keyed by their Gmail id, so a fresh sync re-links them; the sweep removes the rest.
+            GNLog.sync.notice("uidvalidity changed: resync")
+            try await store.removeMailboxSyncState(accountID: accountID, mailbox: names.allMail)
+            for bin in [names.trash, names.spam] { try await store.removeMailboxSyncState(accountID: accountID, mailbox: bin) }
+            sweepRequested = true
+            try await initialSync()
+            return
+        }
+        var changed = Set<String>()
+        var arrived: [(record: MessageHeaderRecord, uid: UInt32)] = []
+        var inserted: [String] = []
+
+        if let next = status.uidNext, next > (state.uidNext ?? 0) {
+            revealCycle()
+            let from = state.uidNext ?? 1
+            let fetched = try await server.fetchHeaders(mailbox: names.allMail, uidSets: ["\(from):*"]).filter { ($0.uid ?? 0) >= from }
+            let summary = try await ingest(fetched, inAllMail: true)
+            changed.formUnion(summary.threadIDs)
+            inserted = summary.insertedMessageIDs
+            let fresh = Set(summary.insertedMessageIDs)
+            for data in fetched {
+                guard let record = HeaderMapping.record(from: data, inAllMail: true), fresh.contains(record.messageID), let uid = data.uid else { continue }
+                arrived.append((record, uid))
+            }
+            state.uidNext = next
+        }
+
+        if let modSeq = status.highestModSeq {
+            if let old = state.highestModSeq, modSeq > old {
+                revealCycle()
+                changed.formUnion(try await applyChanges(since: old))
+            }
+            state.highestModSeq = modSeq
+        }
+
+        let now = clock.now()
+        let sweepDue = sweepRequested || lastSweep.map { now.timeIntervalSince($0) >= config.sweepInterval } ?? true
+        try await syncBins(force: sweepDue)
+        if sweepDue {
+            if try await sweepExpunged(existing: status.exists) { revealCycle(); emit(.threadsChanged([])) }
+            lastSweep = clock.now()
+            sweepRequested = false
+        }
+
+        state.updatedAt = clock.now()
+        try await store.setMailboxSyncState(state)
+        if !changed.isEmpty {
+            revealCycle()
+            emit(.threadsChanged(changed.sorted()))
+        }
+        if !inserted.isEmpty {
+            try await wakeSnoozesForNewMail(Set(inserted))
+            await announceNewMail(arrived)
         }
     }
 
-    // MARK: Downloading threads
+    /// Flags and labels that changed since `modSeq`: the store takes the server's word, then the user's queued actions go back on top.
+    private func applyChanges(since modSeq: UInt64) async throws -> Set<String> {
+        let records = try await server.fetchChanges(mailbox: names.allMail, since: modSeq)
+        var labelsByUID: [UInt32: [String]] = [:]
+        for record in records {
+            guard let uid = record.uid, record.flags != nil || record.labels != nil else { continue }
+            labelsByUID[uid] = LabelMapping.labelIDs(labels: record.labels ?? [], flags: record.flags ?? [])
+        }
+        guard !labelsByUID.isEmpty else { return [] }
+        let changes = try await store.setLabels(accountID: accountID, labelsByUID: labelsByUID)
+        let ids = Set(changes.map(\.messageID))
+        try await reapplyPendingOperations(touching: ids)
+        var threads = Set<String>()
+        for id in ids {
+            if let message = try await store.message(accountID: accountID, id: id) { threads.insert(message.threadID) }
+        }
+        return threads
+    }
 
-    /// The headers a list row and the store need; `metadata` answers carry nothing else.
-    static let listHeaders = [
-        "From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "List-Id", "Content-Type",
-    ]
+    /// Messages the server no longer has in All Mail leave the store.
+    private func sweepExpunged(existing: Int) async throws -> Bool {
+        let remote = Set(try await server.uids(mailbox: names.allMail))
+        // An empty answer for a mailbox that has messages is a glitch, not a mass delete.
+        guard !(remote.isEmpty && existing > 0) else { return false }
+        let local = try await store.allMailUIDs(accountID: accountID)
+        let gone = Set(local).subtracting(remote)
+        guard !gone.isEmpty else { return false }
+        let deleted = try await store.deleteMessages(accountID: accountID, allmailUIDs: gone)
+        GNLog.sync.info("sweep deleted=\(deleted, privacy: .public)")
+        return deleted > 0
+    }
 
-    /// `threads.get` for each id, a few at a time, written to the store. A thread that vanished (404) is skipped.
-    /// Pages download as `metadata` (headers, snippet and labels: 40 quota units instead of 120) and in the bulk quota lane; a thread whose
-    /// bodies are already stored is refetched in full, so a change to it does not drop them. `forceFull` (a conversation being opened)
-    /// downloads the bodies in the interactive lane and reports no count. Reports "done of total" as threads land.
+    // MARK: Trash and Spam
+
+    /// Trash and Spam are not in All Mail: each is diffed by Gmail message id (they are small) whenever its UIDNEXT moved, or on `force`.
+    func syncBins(force: Bool) async throws {
+        var changed = Set<String>()
+        for (label, mailbox) in [(SystemLabel.trash, names.trash), (SystemLabel.spam, names.spam)] {
+            let status = try await server.select(mailbox)
+            let state = try await store.mailboxSyncState(accountID: accountID, mailbox: mailbox)
+            let moved = state == nil || state?.uidNext != status.uidNext || state?.uidValidity != status.uidValidity
+            guard moved || force else { continue }
+            let identities = try await server.fetchIdentities(mailbox: mailbox)
+            var serverIDs: [String: UInt32] = [:]
+            for item in identities { if let id = item.gmMsgIDHex, let uid = item.uid { serverIDs[id] = uid } }
+            let known = Set(try await store.messageIDs(accountID: accountID, labelID: label))
+            let removed = known.subtracting(serverIDs.keys)
+            if !removed.isEmpty {
+                let withUID = try await store.allMailUIDs(accountID: accountID, messageIDs: Array(removed))
+                for id in removed {
+                    if let message = try await store.message(accountID: accountID, id: id) { changed.insert(message.threadID) }
+                }
+                if !withUID.isEmpty { _ = try await store.modifyLabels(accountID: accountID, messageIDs: Array(withUID.keys), add: [], remove: [label]) }
+                let orphans = removed.subtracting(withUID.keys)
+                if !orphans.isEmpty { try await store.deleteMessages(accountID: accountID, messageIDs: Array(orphans)) }
+            }
+            let added = serverIDs.filter { !known.contains($0.key) }.map(\.value).sorted()
+            if !added.isEmpty {
+                let records = try await server.fetchHeaders(mailbox: mailbox, uidSets: IMAPUIDSet.chunks(of: added, size: config.backfillBatch))
+                let summary = try await ingest(records, inAllMail: false, binLabel: label)
+                changed.formUnion(summary.threadIDs)
+            }
+            try await store.setMailboxSyncState(MailboxSyncState(
+                accountID: accountID, mailbox: mailbox, uidValidity: status.uidValidity, uidNext: status.uidNext,
+                highestModSeq: status.highestModSeq, updatedAt: clock.now()
+            ))
+            heartbeat.beat()
+        }
+        if !changed.isEmpty {
+            revealCycle()
+            emit(.threadsChanged(changed.sorted()))
+        }
+    }
+
+    // MARK: Ingest
+
+    /// Maps fetched headers to records and stores them; the user's queued actions go back on top of the server's labels.
     @discardableResult
-    func download(threadIDs: [String], forceFull: Bool = false) async throws -> [String] {
-        guard !threadIDs.isEmpty else { return [] }
-        // A conversation being opened is the user's own work, not a sync: it never turns a quiet poll cycle into a visible "Syncing…".
-        if !forceFull { revealCycle() }
-        var formats: [String: MessageFormat] = [:]
-        for id in threadIDs { formats[id] = forceFull ? .full : (await hasStoredBodies(thread: id) ? .full : .metadata) }
-        let lane: QuotaLane = forceFull ? .interactive : .bulk
-        let reports = !forceFull
-        var stored: [String] = []
-        var done = 0
-        var next = 0
-        // An error or a cancellation leaves the count short: tell the UI the download is over so it never shows a stale "N of M".
-        defer { if reports, done < threadIDs.count { emit(.progress(done: threadIDs.count, total: threadIDs.count)) } }
-        let client = self.client
-        try await withThrowingTaskGroup(of: (GmailThread, MessageFormat)?.self) { group in
-            func launch() {
-                guard next < threadIDs.count else { return }
-                let id = threadIDs[next]
-                let format = formats[id] ?? .metadata
-                next += 1
-                group.addTask { try await QuotaLane.$current.withValue(lane) { try await Self.fetchThread(client, id: id, format: format) } }
-            }
-            for _ in 0..<min(config.downloadConcurrency, threadIDs.count) { launch() }
-            while let result = try await group.next() {
-                if let (thread, format) = result, try await store(thread: thread, full: format == .full) { stored.append(thread.id) }
-                done += 1
-                heartbeat.beat()
-                if reports { emit(.progress(done: done, total: threadIDs.count)) }
-                launch()
+    func ingest(_ data: [IMAPFetchData], inAllMail: Bool, binLabel: String? = nil) async throws -> HeaderUpsertSummary {
+        let records = data.compactMap { HeaderMapping.record(from: $0, inAllMail: inAllMail, binLabel: binLabel) }
+        guard !records.isEmpty else { return HeaderUpsertSummary(insertedMessageIDs: [], updatedCount: 0, threadIDs: []) }
+        let summary = try await store.upsertHeaders(accountID: accountID, records: records)
+        try await reapplyPendingOperations(touching: Set(records.map(\.messageID)))
+        heartbeat.beat()
+        return summary
+    }
+
+    /// A refetched message carries the server's labels, which do not include the user's queued actions yet: put them back.
+    func reapplyPendingOperations(touching messageIDs: Set<String>? = nil) async throws {
+        for operation in try await store.pendingOperations(accountID: accountID) {
+            for change in operation.changes where messageIDs?.contains(change.messageID) ?? true {
+                _ = try await store.modifyLabels(accountID: accountID, messageIDs: [change.messageID], add: change.add, remove: change.remove)
             }
         }
-        try await reapplyPendingOperations()
+    }
+
+    // MARK: New mail
+
+    /// A notification (and login-code detection) for each new unread Inbox message: the start of each is read, so the text is there.
+    private func announceNewMail(_ arrived: [(record: MessageHeaderRecord, uid: UInt32)]) async {
+        let fresh = arrived.filter { $0.record.labelIDs.contains(SystemLabel.inbox) && $0.record.labelIDs.contains(SystemLabel.unread) }
+            .prefix(config.prefetch.newMailFullLimit)
+        guard !fresh.isEmpty else { return }
+        var texts: [UInt32: Data] = [:]
+        do {
+            texts = try await server.fetchMessages(mailbox: names.allMail, uids: fresh.map(\.uid), prefix: config.codePrefixBytes)
+        } catch {
+            GNLog.sync.error("new mail text failed: \(logText(error), privacy: .public)")
+        }
+        var messages: [NewMessage] = []
+        var snippets: [String: String] = [:]
+        for item in fresh {
+            let record = item.record
+            var snippet = ""
+            var text = ""
+            if let data = texts[item.uid], let content = try? MessageReader.parseRaw([UInt8](data)) {
+                text = String(content.plainText.prefix(4_000))
+                snippet = Self.snippet(from: text)
+                if !snippet.isEmpty { snippets[record.messageID] = snippet }
+                if data.count < config.codePrefixBytes { try? await storeBody(messageID: record.messageID, raw: data) }
+            }
+            messages.append(NewMessage(
+                messageID: record.messageID, threadID: record.threadID, senderName: record.from?.name, senderEmail: record.from?.email,
+                subject: record.subject, snippet: snippet, bodyText: text, receivedAt: record.internalDate
+            ))
+        }
+        try? await store.updateSnippets(accountID: accountID, snippets: snippets)
+        emit(.threadsChanged(Set(messages.map(\.threadID)).sorted()))
+        emit(.newMessages(messages))
+    }
+
+    /// The first 200 characters of a message's text, on one line.
+    static func snippet(from text: String) -> String {
+        let collapsed = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        return String(collapsed.prefix(200))
+    }
+
+    // MARK: Backfill
+
+    func startBackfill() {
+        guard config.backfillEnabled, backfillTask == nil, !Task.isCancelled else { return }
+        backfillTask = Task { [weak self] in
+            await self?.runBackfill()
+            await self?.backfillEnded()
+        }
+    }
+
+    private func backfillEnded() {
+        backfillTask = nil
+    }
+
+    /// All Mail headers newest to oldest, in UID ranges, several FETCH commands pipelined per step. `backfill_low_uid` makes it resumable.
+    private func runBackfill() async {
+        guard var state = try? await store.mailboxSyncState(accountID: accountID, mailbox: names.allMail), let uidNext = state.uidNext else { return }
+        if let low = state.backfillLowUID, low <= 1 { return }
+        var upper = Int(state.backfillLowUID ?? uidNext) - 1
+        guard upper >= 1 else { return }
+        var done = (try? await store.allMailUIDs(accountID: accountID).count) ?? 0
+        let total = max(allMailCount, done)
+        let started = clock.now()
+        GNLog.sync.info("backfill start total=\(total, privacy: .public) from=\(upper, privacy: .public)")
+        while upper >= 1, !Task.isCancelled {
+            var sets: [String] = []
+            var cursor = upper
+            while sets.count < config.backfillWindows, cursor >= 1 {
+                let lower = max(1, cursor - config.backfillBatch + 1)
+                sets.append("\(lower):\(cursor)")
+                cursor = lower - 1
+            }
+            do {
+                let records = try await server.fetchHeaders(mailbox: names.allMail, uidSets: sets)
+                let summary = try await ingest(records, inAllMail: true)
+                done += summary.insertedMessageIDs.count
+                upper = cursor
+                state.backfillLowUID = UInt32(cursor + 1)
+                try await store.setMailboxSyncState(state)
+                emit(.progress(done: min(done, total), total: total))
+                if !summary.threadIDs.isEmpty { emit(.threadsChanged(Array(summary.threadIDs))) }
+            } catch {
+                if Task.isCancelled { return }
+                GNLog.sync.error("backfill stopped: \(logText(error), privacy: .public)")
+                emit(.progress(done: total, total: total))
+                if case .loginExpired = SyncFailure(error) { setStatus(.loginExpired) }
+                return
+            }
+            // Let a foreground request (opening a conversation, an action) take the connection between steps.
+            try? await clock.sleep(0.05)
+        }
+        emit(.progress(done: total, total: total))
+        let seconds = clock.now().timeIntervalSince(started)
+        GNLog.sync.info("backfill done messages=\(done, privacy: .public) seconds=\(seconds, privacy: .public)")
+    }
+
+    // MARK: IDLE
+
+    func startIdle() {
+        guard idleTask == nil, config.idleEnabled, !Task.isCancelled else { return }
+        idleTask = Task { [weak self] in
+            await self?.runIdle()
+            await self?.idleEnded()
+        }
+    }
+
+    private func idleEnded() {
+        idleTask = nil
+    }
+
+    /// IDLE on the Inbox: any EXISTS, EXPUNGE or FETCH starts a (quiet) cycle. A dropped connection is reopened with a growing wait; a
+    /// refused password ends it (the cycle reports it).
+    private func runIdle() async {
+        var failures = 0
+        while !Task.isCancelled {
+            do {
+                let stream = try await server.idle(mailbox: names.inbox)
+                for try await event in stream {
+                    failures = 0
+                    switch event {
+                    case .exists, .expunge, .fetch: idleChanged()
+                    case .recent: break
+                    }
+                }
+                try? await clock.sleep(1)
+            } catch {
+                if Task.isCancelled { return }
+                if case .loginExpired = SyncFailure(error) { return }
+                failures += 1
+                try? await clock.sleep(backoff(2, 60, failures))
+            }
+        }
+    }
+
+    // MARK: Bodies
+
+    /// Where a message can be read from the server: its All Mail UID, or, for one that sits in Trash or Spam, its UID there.
+    struct Location {
+        var messageID: String
+        var mailbox: String
+        var uid: UInt32
+    }
+
+    func locate(_ messageIDs: [String]) async throws -> [Location] {
+        let known = try await store.allMailUIDs(accountID: accountID, messageIDs: messageIDs)
+        var found = messageIDs.compactMap { id in known[id].map { Location(messageID: id, mailbox: names.allMail, uid: $0) } }
+        for id in messageIDs where known[id] == nil {
+            guard let decimal = HeaderMapping.decimalID(ofHex: id) else { continue }
+            for bin in [names.trash, names.spam] {
+                if let uid = try await server.search(mailbox: bin, criteria: "X-GM-MSGID \(decimal)").first {
+                    found.append(Location(messageID: id, mailbox: bin, uid: uid))
+                    break
+                }
+            }
+        }
+        return found
+    }
+
+    /// Downloads the full messages and stores them. Returns the ids stored.
+    @discardableResult
+    func downloadBodies(messageIDs: [String]) async throws -> [String] {
+        guard !messageIDs.isEmpty else { return [] }
+        var stored: [String] = []
+        let locations = try await locate(messageIDs)
+        for (mailbox, group) in Dictionary(grouping: locations, by: \.mailbox) {
+            let bodies = try await server.fetchMessages(mailbox: mailbox, uids: group.map(\.uid), prefix: nil)
+            for location in group {
+                guard let data = bodies[location.uid] else { continue }
+                try await storeBody(messageID: location.messageID, raw: data)
+                stored.append(location.messageID)
+                heartbeat.beat()
+            }
+        }
         return stored
     }
 
-    private func hasStoredBodies(thread id: String) async -> Bool {
-        guard let messages = try? await store.messages(accountID: accountID, threadID: id) else { return false }
-        for message in messages {
-            let body = try? await store.body(accountID: accountID, messageID: message.id, format: .full)
-            if body != nil { return true }
+    /// Stores a message's bytes, its attachment list, its text for search and (when it has none yet) its snippet.
+    func storeBody(messageID: String, raw: Data) async throws {
+        try await store.storeBody(accountID: accountID, messageID: messageID, format: .full, data: raw, fetchedAt: clock.now())
+        guard let content = try? MessageReader.parseRaw([UInt8](raw)) else { return }
+        let attachments = content.attachments.map { item in
+            GNCore.Attachment(
+                partID: item.partID, filename: item.filename ?? "", mimeType: item.contentType, size: item.size,
+                contentID: item.contentID, isInline: item.disposition == .inline
+            )
         }
-        return false
+        try await store.setAttachments(accountID: accountID, messageID: messageID, attachments: attachments)
+        let text = content.plainText
+        if !text.isEmpty {
+            try await store.indexBodyText(accountID: accountID, messageID: messageID, text: text)
+            if let message = try await store.message(accountID: accountID, id: messageID), message.snippet.isEmpty {
+                try await store.updateSnippets(accountID: accountID, snippets: [messageID: Self.snippet(from: text)])
+            }
+        }
     }
 
-    static func fetchThread(_ client: GmailClient, id: String, format: MessageFormat) async throws -> (GmailThread, MessageFormat)? {
-        do {
-            return (try await client.getThread(id: id, format: format, headers: listHeaders), format)
-        } catch let error as GmailError where error.status == 404 {
-            return nil
-        }
-    }
-
-    /// Makes sure the bodies of a conversation are stored (the reader needs them): a thread listed from a page has only its headers and
-    /// snippet. Runs in the interactive quota lane, so opening a conversation never waits behind a page download.
+    /// Makes sure the bodies of a conversation are stored (the reader needs them): the list only has headers. Runs ahead of the prefetch.
     public func loadFullThread(id: String) async throws {
         let messages = try await store.messages(accountID: accountID, threadID: id)
-        var complete = !messages.isEmpty
+        var missing: [String] = []
         for message in messages where try await store.body(accountID: accountID, messageID: message.id, format: .full) == nil {
-            complete = false
-            break
+            missing.append(message.id)
         }
-        guard !complete else { return }
+        guard !missing.isEmpty else { return }
         foregroundBusy += 1
         defer { foregroundBusy -= 1 }
+        let wanted = missing
         let started = clock.now()
         let tag = GNLog.tag(id)
         GNLog.pages.info("full thread start thread=\(tag, privacy: .public)")
         do {
-            // Only the deadline ends a hung fetch; the footer is never involved (no status, no count), so nothing is left on screen.
-            _ = try await clock.withDeadline(config.threadOpenDeadline) { try await self.download(threadIDs: [id], forceFull: true) }
+            _ = try await clock.withDeadline(config.threadOpenDeadline) { try await self.downloadBodies(messageIDs: wanted) }
         } catch {
             GNLog.pages.error("full thread failed thread=\(tag, privacy: .public): \(logText(error), privacy: .public)")
             throw error
@@ -236,30 +451,106 @@ extension AccountSync {
         emit(.threadsChanged([id]))
     }
 
-    /// Writes a thread: its messages and, for a `full` answer, a copy of each message's JSON as the offline body and the plain-text index.
-    func store(thread: GmailThread, full: Bool) async throws -> Bool {
-        let messages = GmailThreadMapper.messages(from: thread, accountID: accountID)
-        guard !messages.isEmpty else { return false }
-        try await store.upsertThread(
-            accountID: accountID, threadID: thread.id, historyID: thread.historyId.flatMap(UInt64.init), messages: messages, replacing: true
-        )
-        guard full else { return true }
-        for raw in thread.messages ?? [] {
-            if let json = try? JSONEncoder().encode(raw) {
-                try await store.storeBody(accountID: accountID, messageID: raw.id, format: .full, data: json, fetchedAt: clock.now())
-            }
-            let text = GmailThreadMapper.plainText(in: raw.payload)
-            if !text.isEmpty { try await store.indexBodyText(accountID: accountID, messageID: raw.id, text: text) }
+    /// The message as the server holds it (RFC 822 source): the stored copy, or downloaded now.
+    public func rawMessage(messageID: String) async throws -> Data {
+        if let cached = try await store.body(accountID: accountID, messageID: messageID, format: .full) { return cached }
+        foregroundBusy += 1
+        defer { foregroundBusy -= 1 }
+        _ = try await downloadBodies(messageIDs: [messageID])
+        guard let data = try await store.body(accountID: accountID, messageID: messageID, format: .full) else {
+            throw SyncError.invalid("the message is not on the server")
         }
-        return true
+        return data
     }
 
-    /// A refetched thread carries Gmail's labels, which do not include the user's queued actions yet: put them back.
-    func reapplyPendingOperations(touching messageIDs: Set<String>? = nil) async throws {
-        for operation in try await store.pendingOperations(accountID: accountID) {
-            for change in operation.changes where messageIDs?.contains(change.messageID) ?? true {
-                _ = try await store.modifyLabels(accountID: accountID, messageIDs: [change.messageID], add: change.add, remove: change.remove)
-            }
+    /// The bytes of an attachment part (its MIME part path): the cached copy, or cut out of the message and cached.
+    public func attachmentBytes(messageID: String, partID: String) async throws -> Data {
+        if let cached = try? await store.attachmentData(accountID: accountID, messageID: messageID, partID: partID) { return cached }
+        let raw = try await rawMessage(messageID: messageID)
+        let bytes = Data(try MessageReader.extractPart([UInt8](raw), partID: partID))
+        try? await store.storeAttachmentData(accountID: accountID, messageID: messageID, partID: partID, data: bytes)
+        return bytes
+    }
+
+    // MARK: Lists
+
+    /// A mailbox or label was opened. Everything the backfill has reached is already local; for a label whose messages are still behind
+    /// it, the newest ones are fetched now (`X-GM-RAW`).
+    @discardableResult
+    public func openMailbox(_ labelID: String) async throws -> MailboxPageResult? {
+        guard !openingMailboxes.contains(labelID), try await isBehindBackfill() else { return nil }
+        openingMailboxes.insert(labelID)
+        foregroundBusy += 1
+        defer {
+            openingMailboxes.remove(labelID)
+            foregroundBusy -= 1
+        }
+        noteUserActivity()
+        return try await fetchLabelPage(labelID, skipping: 0)
+    }
+
+    /// The list ran out of local rows: while the backfill is still running, the next older messages of the label are fetched ahead of it.
+    @discardableResult
+    public func loadMore(mailbox labelID: String) async throws -> MailboxPageResult {
+        guard try await isBehindBackfill() else { return MailboxPageResult(threadIDs: [], hasMore: false) }
+        foregroundBusy += 1
+        defer { foregroundBusy -= 1 }
+        noteUserActivity()
+        let have = try await store.messageIDs(accountID: accountID, labelID: labelID == SyntheticMailbox.allMail ? SystemLabel.inbox : labelID).count
+        return try await fetchLabelPage(labelID, skipping: have)
+    }
+
+    private func isBehindBackfill() async throws -> Bool {
+        guard let state = try await store.mailboxSyncState(accountID: accountID, mailbox: names.allMail) else { return false }
+        return (state.backfillLowUID ?? .max) > 1
+    }
+
+    private func fetchLabelPage(_ labelID: String, skipping: Int) async throws -> MailboxPageResult {
+        let query = labelID == SyntheticMailbox.allMail ? "" : Self.rawQuery(forLabel: labelID)
+        let uids = try await server.search(mailbox: names.allMail, gmRaw: query).reversed()
+        let page = Array(uids.dropFirst(skipping).prefix(100))
+        guard !page.isEmpty else { return MailboxPageResult(threadIDs: [], hasMore: false) }
+        let records = try await server.fetchHeaders(mailbox: names.allMail, uidSets: IMAPUIDSet.chunks(of: page.sorted(), size: config.backfillBatch))
+        let summary = try await ingest(records, inAllMail: true)
+        emit(.threadsChanged(Array(summary.threadIDs)))
+        return MailboxPageResult(threadIDs: Array(summary.threadIDs), hasMore: uids.count > skipping + page.count)
+    }
+
+    static func rawQuery(forLabel labelID: String) -> String {
+        switch labelID {
+        case SystemLabel.inbox: "in:inbox"
+        case SystemLabel.sent: "in:sent"
+        case SystemLabel.draft: "in:drafts"
+        case SystemLabel.starred: "is:starred"
+        case SystemLabel.important: "is:important"
+        case SystemLabel.unread: "is:unread"
+        default: "label:\"\(labelID.replacingOccurrences(of: "\"", with: ""))\""
         }
     }
+
+    // MARK: Search
+
+    /// `UID SEARCH X-GM-RAW` on All Mail, answered as header records (newest first).
+    public func searchRemote(query: String, limit: Int) async throws -> [MessageHeaderRecord] {
+        let uids = try await server.search(mailbox: names.allMail, gmRaw: query)
+        let newest = Array(uids.suffix(limit))
+        guard !newest.isEmpty else { return [] }
+        let data = try await server.fetchHeaders(mailbox: names.allMail, uidSets: IMAPUIDSet.chunks(of: newest, size: config.backfillBatch))
+        return data.compactMap { HeaderMapping.record(from: $0, inAllMail: true) }.sorted { $0.internalDate > $1.internalDate }
+    }
+}
+
+extension AccountSync: RemoteMessageSearching {}
+
+/// Mailboxes that are not one Gmail label.
+public enum SyntheticMailbox {
+    /// All Mail: every conversation, whatever its labels.
+    public static let allMail = "ALL"
+}
+
+/// What a page request fetched.
+public struct MailboxPageResult: Sendable, Equatable {
+    public var threadIDs: [String]
+    /// More older messages exist past this page.
+    public var hasMore: Bool
 }

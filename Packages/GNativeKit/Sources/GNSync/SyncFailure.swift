@@ -1,57 +1,52 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
+import GNSmtp
 
 /// How a failure is told to the UI and what the engine does next.
 enum SyncFailure {
     case offline
     case loginExpired
-    case rateLimited(retryAfter: TimeInterval?)
+    case rateLimited
     case transient(String)
     case permanent(String)
 
     init(_ error: any Error) {
-        guard let gmail = error as? GmailError else {
-            if let sync = error as? SyncError, sync == .timedOut {
-                self = .transient("Timed out. Try again.")
-                return
-            }
-            self = .permanent(String(describing: type(of: error)))
-            return
+        switch error {
+        case let imap as IMAPError: self = Self.classify(imap)
+        case let smtp as SMTPError: self = Self.classify(smtp)
+        case let sync as SyncError:
+            self = sync == .timedOut ? .transient("Timed out. Try again.") : .permanent("sync: \(sync)")
+        default: self = .permanent(String(describing: type(of: error)))
         }
-        switch gmail {
-        case let .auth(_, transient):
-            self = transient ? .offline : .loginExpired
-        case let .transport(_, kind, message):
-            self = kind == .connect ? .offline : .transient(message)
-        case .quotaTimeout:
-            self = .transient("Busy. Try again.")
-        case .historyExpired, .invalidArgument, .decoding, .batch:
-            self = .permanent(Self.text(gmail))
-        case let .api(api):
-            if api.status == 401 {
-                self = .loginExpired
+    }
+
+    private static func classify(_ error: IMAPError) -> Self {
+        switch error {
+        case .authenticationFailed: .loginExpired
+        case .connection: .offline
+        case .timeout: .transient("Timed out. Try again.")
+        case .protocolViolation: .transient("Unexpected answer from the server.")
+        case let .commandFailed(code, text):
+            if code == .unavailable || text.lowercased().contains("too many") || text.lowercased().contains("throttl") {
+                .rateLimited
+            } else if code == .authenticationFailed || code == .authorizationFailed {
+                .loginExpired
             } else {
-                switch gmail.failure {
-                case .rateLimited: self = .rateLimited(retryAfter: api.retryAfter)
-                case .ambiguous, .neverSent: self = .transient(Self.text(gmail))
-                case .permanent: self = .permanent(Self.text(gmail))
-                }
+                .permanent("The server refused a command.")
             }
         }
     }
 
-    /// The error text without anything from the mailbox: operation, status and Google's reason.
-    static func text(_ error: GmailError) -> String {
+    private static func classify(_ error: SMTPError) -> Self {
         switch error {
-        case let .api(api): "\(api.operation): HTTP \(api.status)\(api.reason.map { " (\($0))" } ?? "")"
-        case let .transport(operation, _, _): "\(operation): network error"
-        case let .auth(message, _): message
-        case .historyExpired: "history expired"
-        case .quotaTimeout: "quota wait timed out"
-        case let .invalidArgument(message): message
-        case let .decoding(operation, _): "\(operation): unexpected answer"
-        case let .batch(message): message
+        case .authenticationFailed, .authenticationUnsupported: .loginExpired
+        case .connection: .offline
+        case .timeout: .transient("Timed out. Try again.")
+        case .transientFailure: .transient("The mail server asked to try again later.")
+        case .messageTooLarge: .permanent("The message is too large.")
+        case .rejectedRecipient: .permanent("A recipient was refused.")
+        case .rejectedSender, .noRecipients, .permanentFailure, .protocolViolation: .permanent("The message was refused.")
         }
     }
 
@@ -72,10 +67,17 @@ enum SyncFailure {
     }
 }
 
-/// An error as the log may carry it: operation, status and reason for Gmail's errors, the type name otherwise. Never a message that could
-/// quote the mailbox.
+/// An error as the log may carry it: the type name and, for the typed ones, the case. Never a message that could quote the mailbox.
 func logText(_ error: any Error) -> String {
-    if let gmail = error as? GmailError { return SyncFailure.text(gmail) }
+    if let imap = error as? IMAPError {
+        switch imap {
+        case .authenticationFailed: return "imap: authentication failed"
+        case .connection: return "imap: connection"
+        case .timeout: return "imap: timeout"
+        case .protocolViolation: return "imap: protocol violation"
+        case .commandFailed: return "imap: command failed"
+        }
+    }
     if let sync = error as? SyncError { return "sync: \(sync)" }
     return GNLog.errorKind(error)
 }

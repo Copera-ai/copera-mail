@@ -70,7 +70,7 @@ struct ContentTests {
     @Test func inlineImageLookupIgnoresBracketsAndCase() {
         var content = MessageContent()
         content.inlineImages = [
-            InlineImage(contentID: "Logo@Example", contentType: "image/png", filename: nil, size: 3, partID: "1", data: .embedded([1, 2, 3])),
+            InlineImage(contentID: "Logo@Example", contentType: "image/png", filename: nil, size: 3, partID: "1", data: [1, 2, 3]),
         ]
         #expect(content.inlineImage(contentID: "<logo@example>") != nil)
         #expect(content.inlineImage(contentID: "LOGO@EXAMPLE") != nil)
@@ -87,12 +87,12 @@ struct ContentTests {
 
     @Test func attachmentDisplayHelpers() {
         let named = Attachment(
-            partID: "1", filename: "a.png", contentType: "image/png", size: 1, disposition: .attachment, contentID: nil, attachmentID: nil
+            partID: "1", filename: "a.png", contentType: "image/png", size: 1, disposition: .attachment, contentID: nil
         )
         #expect(named.displayName == "a.png")
         #expect(named.isImage)
         let anonymous = Attachment(
-            partID: "2", filename: nil, contentType: "application/pdf", size: 1, disposition: .unspecified, contentID: nil, attachmentID: nil
+            partID: "2", filename: nil, contentType: "application/pdf", size: 1, disposition: .unspecified, contentID: nil
         )
         #expect(anonymous.displayName == "attachment.pdf")
         #expect(!anonymous.isImage)
@@ -187,7 +187,7 @@ struct TreeTests {
         ]))
         #expect(classified.inlineImages.count == 1)
         #expect(classified.inlineImages[0].contentID == "logo@x")
-        #expect(classified.inlineImages[0].data == .embedded([1, 2, 3]))
+        #expect(classified.inlineImages[0].data == [1, 2, 3])
         #expect(classified.attachments.count == 1)
         #expect(classified.attachments[0].partID == "2")
         #expect(classified.attachments[0].contentID == "unused@x")
@@ -197,15 +197,6 @@ struct TreeTests {
         let classified = classify(container("multipart/mixed", [text("0", "text/plain", "see image"), image("1", "pic@x")]))
         #expect(classified.inlineImages.isEmpty)
         #expect(classified.attachments.count == 1)
-    }
-
-    @Test func remoteInlineImageKeepsTheAttachmentID() {
-        var remote = part("1", "image/png")
-        remote.contentID = "pic@x"
-        remote.attachmentID = "ANGjdJ8"
-        remote.size = 90_000
-        let classified = classify(container("multipart/related", [text("0", "text/html", "<img src=\"cid:pic@x\">"), remote]))
-        #expect(classified.inlineImages[0].data == .remote(attachmentID: "ANGjdJ8"))
     }
 
     @Test func calendarPartsAreCollectedWithTheirMethod() {
@@ -235,15 +226,6 @@ struct TreeTests {
         ]))
         #expect(classified.attachments.isEmpty)
         #expect(classified.html == "<b>h</b>")
-    }
-
-    @Test func bodiesWithoutDataStayVisibleAsAttachments() {
-        var big = part("0", "text/html")
-        big.attachmentID = "ID"
-        let classified = classify(big)
-        #expect(classified.html == nil)
-        #expect(classified.attachments.count == 1)
-        #expect(classified.attachments[0].attachmentID == "ID")
     }
 
     @Test func veryDeepNestingDoesNotOverflowTheStack() {
@@ -297,17 +279,6 @@ struct ParserPieceTests {
         #expect(root.contentType == "text/plain")
     }
 
-    @Test func base64URLWithAndWithoutPadding() throws {
-        let expected = bytes("hello?>")
-        #expect(try MessageReader.decodeBase64URL("aGVsbG8_Pg") == expected)
-        #expect(try MessageReader.decodeBase64URL("aGVsbG8_Pg==") == expected)
-        #expect(try MessageReader.decodeBase64URL("aGVsbG8/Pg==") == expected)
-        #expect(try MessageReader.decodeBase64URL("aGVs\r\nbG8_Pg") == expected)
-        #expect(try MessageReader.decodeBase64URL("").isEmpty)
-        #expect(throws: MimeError.invalidBase64) { try MessageReader.decodeBase64URL("!!!") }
-        #expect(MessageReader.encodeBase64URL(expected) == "aGVsbG8_Pg")
-    }
-
     @Test func textCharsets() {
         #expect(HeaderCodec.decodeText(bytes("plain"), charset: nil) == "plain")
         #expect(HeaderCodec.decodeText(bytes("ação"), charset: "utf-8") == "ação")
@@ -330,33 +301,6 @@ struct ParserPieceTests {
         #expect(HeaderCodec.decodeText([0xA7, 0x41, 0xA6, 0x6E], charset: "big5") == "你好")
         #expect(HeaderCodec.decodeText([0xBE, 0xC8, 0xB3, 0xE7], charset: "euc-kr") == "안녕")
         #expect(HeaderCodec.decodeText(bytes("\u{1B}$B$3$s$K$A$O\u{1B}(B"), charset: "iso-2022-jp") == "こんにちは")
-    }
-
-    @Test func gmailPayloadShape() throws {
-        let json = #"""
-        {"partId": "", "mimeType": "multipart/mixed", "filename": "",
-         "headers": [{"name": "Subject", "value": "Hi"}], "body": {"size": 0},
-         "parts": [
-           {"partId": "0", "mimeType": "text/plain", "filename": "",
-            "headers": [{"name": "Content-Type", "value": "text/plain; charset=\"UTF-8\""}],
-            "body": {"size": 5, "data": "aGVsbG8"}},
-           {"partId": "1", "mimeType": "application/pdf", "filename": "a.pdf", "body": {"size": 1234, "attachmentId": "ANGjdJ"}}
-         ]}
-        """#
-        let message = try MessageReader.parseFull(json: bytes(json))
-        #expect(message.subject == "Hi")
-        #expect(message.text == "hello")
-        #expect(message.attachments.count == 1)
-        #expect(message.attachments[0].partID == "1")
-        #expect(message.attachments[0].attachmentID == "ANGjdJ")
-        #expect(message.attachments[0].size == 1234)
-    }
-
-    @Test func missingFieldsDefault() throws {
-        let message = try MessageReader.parseFull(json: bytes("{}"))
-        #expect(message.headers == MessageHeaders())
-        #expect(message.text == nil)
-        #expect(message.html == nil)
     }
 
     @Test func encodedWordsAndParameters() {

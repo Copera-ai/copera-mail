@@ -9,7 +9,7 @@ enum PartData: Sendable {
     case bytes([UInt8])
 }
 
-/// Internal part tree shared by the `raw` and `full` readers; `classify` decides what each part is.
+/// Internal part tree shared by the reader; `classify` decides what each part is.
 struct Part: Sendable {
     var id = ""
     /// `type/subtype` in lower case.
@@ -20,7 +20,6 @@ struct Part: Sendable {
     var contentID: String?
     var size = 0
     var data = PartData.none
-    var attachmentID: String?
     var children: [Part] = []
     /// Raw reader only: where the body is in the source and how it is transfer-encoded.
     var rawBody: Range<Int>?
@@ -36,7 +35,7 @@ struct Part: Sendable {
     var isMultipart: Bool { mainType == "multipart" }
 }
 
-/// Part id of the `index`-th child of `parent` (Gmail's scheme).
+/// Part id of the `index`-th child of `parent` (zero-based, dotted).
 func childID(_ parent: String, _ index: Int) -> String {
     parent.isEmpty ? String(index) : "\(parent).\(index)"
 }
@@ -98,12 +97,11 @@ func classify(_ root: Part) -> Classified {
 
     for part in leaves {
         if let cid = part.contentID, referenced.contains(cid.lowercased()) {
-            let data: ImageData
-            switch (part.data, part.attachmentID) {
-            case let (.bytes(bytes), _): data = .embedded(bytes)
-            case let (.text(text), _): data = .embedded(Array(text.utf8))
-            case let (.none, id?): data = .remote(attachmentID: id)
-            case (.none, nil): data = .embedded([])
+            let data: [UInt8]
+            switch part.data {
+            case let .bytes(bytes): data = bytes
+            case let .text(text): data = Array(text.utf8)
+            case .none: data = []
             }
             result.inlineImages.append(InlineImage(
                 contentID: cid, contentType: part.contentType, filename: part.filename,
@@ -112,7 +110,7 @@ func classify(_ root: Part) -> Classified {
         } else {
             result.attachments.append(Attachment(
                 partID: part.id, filename: part.filename, contentType: part.contentType, size: part.size,
-                disposition: part.disposition, contentID: part.contentID, attachmentID: part.attachmentID
+                disposition: part.disposition, contentID: part.contentID
             ))
         }
     }

@@ -11,7 +11,7 @@ struct SerializerTests {
         "label:work", "in:inbox", "is:unread", "has:attachment", "filename:pdf", "category:social", "after:2024/03/05",
         "before:2024/12/31", "after:1709600000", "older_than:1y", "newer_than:7d", "larger:10M", "smaller:500K", "larger:1000000",
         "list:news.example.test", "-spam", "-from:bob", "a OR b", "a OR b OR c", "from:a OR from:b", "label:\"My Label\"",
-        "from:\"Ana Beltrão\"", "ação reunião", "+unicorn", "e-mail", "http://example.test",
+        "from:\"Ana Beltrão\"", "ação reunião", "+unicorn", "e-mail", "http://example.test"
     ])
     func simpleTermsRoundTripUnchanged(input: String) {
         #expect(canon(input) == input)
@@ -82,7 +82,7 @@ struct SerializerTests {
     @Test func serializingTwiceIsStable() {
         for input in [
             "a b OR c d", "{a b} -c", "subject:(x y) from:{a b}", "-(a OR b) c", "((a))", "(a OR (b c)) d", "a OR (b OR c)",
-            "-\"a b\" \"c\"", "from:a OR (to:b cc:c)", "--a", "-OR",
+            "-\"a b\" \"c\"", "from:a OR (to:b cc:c)", "--a", "-OR"
         ] {
             #expect(canon(canon(input)) == canon(input), "input: \(input)")
         }
@@ -92,7 +92,7 @@ struct SerializerTests {
         for input in [
             "a b OR c d", "{a b} -c", "subject:(x y) from:{a b}", "-(a OR b) c", "(a OR (b c)) d", "from:a OR (to:b cc:c)",
             "label:\"My Label\" after:2024/01/01 -has:attachment", "\"exact phrase\" -\"other phrase\"",
-            "larger:5M newer_than:3d is:unread in:inbox category:updates",
+            "larger:5M newer_than:3d is:unread in:inbox category:updates"
         ] {
             let first = QueryParser.parse(input)
             #expect(QueryParser.parse(first.gmailString) == first, "input: \(input)")
@@ -133,7 +133,7 @@ private struct LCG {
         "subject:(a -b)", "label:\"My Label\"", "in:inbox", "in:", "is:unread", "is:weird", "has:attachment", "filename:pdf",
         "category:social", "before:2024/03/05", "after:03/05/2024", "after:1709600000", "after:soon", "older_than:7d",
         "newer_than:2y", "newer_than:x", "larger:10M", "smaller:5k", "larger:big", "list:a.b", "rfc822msgid:x@y", "http://x.y",
-        "10:30", "from:me", "OR-b", "-OR", "x(y)", "{a b} c", "(a OR b) c", "-{a b}", "from:(a OR b)", "🙂",
+        "10:30", "from:me", "OR-b", "-OR", "x(y)", "{a b} c", "(a OR b) c", "-{a b}", "from:(a OR b)", "🙂"
     ]
 
     init(seed: UInt64) { state = seed }

@@ -6,19 +6,19 @@ import Security
 // `gnative-probe imap <email> [--backfill N] [--idle SECONDS] [--wrong-password]`: live check of the GNImap client against a
 // test account's Gmail IMAP. Prints counts, timings and capability names only; never content, addresses or the password.
 
-private let imapKeychainService = "dev.christiancuri.gnative.test-imap"
+let imapKeychainService = "dev.christiancuri.gnative.test-imap"
 
-private func imapSay(_ text: String) {
+func imapSay(_ text: String) {
     FileHandle.standardOutput.write(Data((text + "\n").utf8))
 }
 
-private func imapFail(_ text: String, code: Int32 = 1) -> Never {
+func imapFail(_ text: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data(("gnative-probe imap: " + text + "\n").utf8))
     exit(code)
 }
 
 /// The JSON file `{"accounts": {"<email>": "<password>"}}` is read first (no Keychain prompts); the Keychain item is the fallback.
-private func passwordFromFile(for email: String) -> String? {
+func passwordFromFile(for email: String) -> String? {
     let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "workspace/.secrets/gnative-test-app-passwords.json")
     guard let data = try? Data(contentsOf: url),
           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -28,7 +28,7 @@ private func passwordFromFile(for email: String) -> String? {
     return value.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private func appPassword(for email: String) -> String? {
+func appPassword(for email: String) -> String? {
     if let fromFile = passwordFromFile(for: email), !fromFile.isEmpty { return fromFile }
     let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
@@ -42,12 +42,12 @@ private func appPassword(for email: String) -> String? {
     return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private func milliseconds(_ duration: Duration) -> Int {
+func milliseconds(_ duration: Duration) -> Int {
     let parts = duration.components
     return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
 }
 
-private func seconds(_ duration: Duration) -> Double {
+func seconds(_ duration: Duration) -> Double {
     Double(milliseconds(duration)) / 1000
 }
 
@@ -57,10 +57,11 @@ private struct ImapOptions {
     var idleSeconds: Int?
     var wrongPassword = false
     var batchSize = 500
+    var window = 8
 }
 
 private func parseImapOptions(_ arguments: [String]) -> ImapOptions {
-    let usage = "usage: gnative-probe imap <email> [--backfill N] [--batch N] [--idle SECONDS] [--wrong-password]"
+    let usage = "usage: gnative-probe imap <email> [--backfill N] [--batch N] [--window N] [--idle SECONDS] [--wrong-password]"
     guard let email = arguments.first, !email.hasPrefix("--") else { imapFail(usage, code: 64) }
     var options = ImapOptions(email: email)
     func number(at index: Int) -> Int {
@@ -73,6 +74,7 @@ private func parseImapOptions(_ arguments: [String]) -> ImapOptions {
         case "--backfill": options.backfill = number(at: index + 1); index += 2
         case "--idle": options.idleSeconds = number(at: index + 1); index += 2
         case "--batch": options.batchSize = number(at: index + 1); index += 2
+        case "--window": options.window = number(at: index + 1); index += 2
         case "--wrong-password": options.wrongPassword = true; index += 1
         default: imapFail(usage, code: 64)
         }
@@ -87,6 +89,7 @@ func runImapProbe(arguments: [String]) async -> Never {
     let idleSeconds = options.idleSeconds
     let wrongPassword = options.wrongPassword
     let batchSize = options.batchSize
+    let window = options.window
     // The allowlist is checked before the Keychain or the network are touched.
     guard let allowlist = TestAccountAllowlist.load(), allowlist.allows(email) else {
         imapFail("the account is not in ~/.config/gnative/test-accounts.toml; refusing to run", code: 2)
@@ -108,20 +111,20 @@ func runImapProbe(arguments: [String]) async -> Never {
         let capabilities = try await connection.capability()
         imapSay("capabilities (\(capabilities.count)): \(capabilities.joined(separator: " "))")
         let loginStarted = clock.now
-        try await connection.login(user: email, password: password)
-        imapSay("login: ok, \(milliseconds(clock.now - loginStarted)) ms")
-        if (await connection.capabilities).contains("CONDSTORE") {
-            try await connection.enable("CONDSTORE")
-            imapSay("enabled CONDSTORE")
-        }
-        if let backfill { try await runBackfill(connection, count: backfill, batchSize: batchSize, clock: clock) }
+        try await connection.establishSession(user: email, password: password)
+        let negotiated = await connection.capabilities
+        imapSay(
+            "login + capability + enable + compress: ok, \(milliseconds(clock.now - loginStarted)) ms; "
+                + "compressed=\(await connection.isCompressed) condstore=\(negotiated.contains("CONDSTORE"))"
+        )
+        if let backfill { try await runBackfill(connection, count: backfill, batchSize: batchSize, window: window, clock: clock) }
         if let idleSeconds { try await runIdle(connection, seconds: idleSeconds, clock: clock) }
         await connection.logout()
         imapSay("logout: ok")
         exit(0)
     } catch {
         await connection.close()
-        switch error {
+        switch (error as? IMAPError) ?? .connection("\(error)") {
         case .authenticationFailed: imapFail("authenticationFailed (the server refused the credentials)", code: 3)
         case .timeout: imapFail("timeout")
         case let .connection(message): imapFail("connection error: \(message)")
@@ -131,7 +134,7 @@ func runImapProbe(arguments: [String]) async -> Never {
     }
 }
 
-private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: Int, clock: ContinuousClock) async throws(IMAPError) {
+private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: Int, window: Int, clock: ContinuousClock) async throws {
     let listStarted = clock.now
     let mailboxes = try await connection.listMailboxes()
     let allMail = mailboxes.first { $0.has("\\All") }?.name ?? "[Gmail]/All Mail"
@@ -146,27 +149,32 @@ private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: In
     var decoded = 0
     var incomplete = 0
     var bytes = 0
-    var batches = 0
+    var records = 0
+    var firstRecord: Duration?
     let available = min(count, status.exists)
-    // Newest first, in batches of 500 message sequence numbers (the newest messages have the highest numbers).
+    // Newest first, in ranges of `batchSize` message sequence numbers (the newest messages have the highest numbers), all
+    // pipelined: up to `window` FETCH commands are in flight at once and share the server's latency.
+    var sets: [String] = []
     var end = status.exists
     let floor = status.exists - available
     while end > floor {
         let begin = max(floor, end - batchSize) + 1
-        let records = try await connection.fetch(sequenceSet: "\(begin):\(end)", items: items)
-        batches += 1
-        for record in records {
-            if record.uid != nil, record.flags != nil, record.gmMsgID != nil, record.gmThreadID != nil, record.labels != nil,
-               record.internalDate != nil, record.size != nil, let header = record.headerFields {
-                decoded += 1
-                bytes += header.count
-            } else {
-                incomplete += 1
-            }
-        }
-        imapSay(String(format: "  batch %d: %d records, +%.2f s", batches, records.count, seconds(clock.now - started)))
+        sets.append("\(begin):\(end)")
         end = begin - 1
     }
+    for try await record in await connection.fetchStream(sequenceSets: sets, items: items, window: window) {
+        records += 1
+        if firstRecord == nil { firstRecord = clock.now - started }
+        if record.uid != nil, record.flags != nil, record.gmMsgID != nil, record.gmThreadID != nil, record.labels != nil,
+           record.internalDate != nil, record.size != nil, let header = record.headerFields {
+            decoded += 1
+            bytes += header.count
+        } else {
+            incomplete += 1
+        }
+    }
+    let batches = sets.count
+    imapSay("pipelined: window=\(window) records=\(records) first record after \(firstRecord.map { milliseconds($0) } ?? 0) ms")
     imapSay(
         "backfill: requested=\(count) available=\(available) decoded=\(decoded) incomplete=\(incomplete) "
             + "batches=\(batches) header bytes=\(bytes)"

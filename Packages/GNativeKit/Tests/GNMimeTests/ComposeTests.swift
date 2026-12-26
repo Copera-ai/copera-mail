@@ -172,7 +172,7 @@ struct BuildTests {
         let logo = read.inlineImages[0]
         #expect(logo.contentID == "logo@example.com")
         #expect(logo.filename == "logo.png")
-        #expect(logo.data == .embedded(pngBytes()))
+        #expect(logo.data == pngBytes())
 
         // The attachments, with names (RFC 2231) and content intact.
         #expect(read.attachments.count == 2)
@@ -308,10 +308,7 @@ struct BuildTests {
         message.cc = [Mailbox("carol@example.net")]
         message.attachments = [OutgoingAttachment(filename: "a.txt", contentType: "text/plain", data: bytes("hello"))]
         let built = try MessageBuilder.build(message)
-        let decoded = try MessageReader.decodeBase64URL(built.base64URL)
-        #expect(decoded == built.raw)
-        #expect(!built.base64URL.contains("=") && !built.base64URL.contains("+") && !built.base64URL.contains("/"))
-        let read = try MessageReader.parseRawBase64URL(built.base64URL)
+        let read = try MessageReader.parseRaw(built.raw)
         #expect(read.headers.cc == message.cc)
         #expect(read.attachments.count == 1)
         #expect(read.hasAttachments)

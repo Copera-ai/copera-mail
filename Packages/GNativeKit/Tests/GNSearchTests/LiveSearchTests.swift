@@ -21,7 +21,7 @@ private func finished(_ events: [LiveSearchEvent]) -> [String] {
 @Suite("GNSearch: debounce and cancellation")
 struct LiveSearchTests {
     @Test func keystrokesInsideTheDebounceWindowRunOnlyTheLastSearch() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: []))
+        let harness = try await Harness(remoteA: StubRemote())
         try await harness.put("t1", daysAgo: 1, subject: "typing test")
         let live = LiveSearch(service: harness.service, debounce: .milliseconds(80))
         let scope = SearchScope(accounts: .account(harness.accountA.id))
@@ -31,7 +31,7 @@ struct LiveSearchTests {
         }
         let events = await collectEvents(live) { !finished($0).isEmpty }
         #expect(finished(events) == ["typing"])
-        #expect(harness.serverA.requests.filter { $0.path.hasSuffix("/threads") }.count == 1)
+        #expect(harness.remoteA?.queries.count == 1)
         guard case let .finished(_, outcome) = events.last else {
             Issue.record("no final event")
             return
@@ -40,7 +40,7 @@ struct LiveSearchTests {
     }
 
     @Test func aNewQueryCancelsTheSearchInFlightAndItsAnswerIsNeverDelivered() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: [], delay: 0.4))
+        let harness = try await Harness(remoteA: StubRemote(delay: .milliseconds(400)))
         try await harness.put("t1", daysAgo: 1, subject: "first second")
         let live = LiveSearch(service: harness.service, debounce: .milliseconds(10))
         let scope = SearchScope(accounts: .account(harness.accountA.id))
@@ -53,7 +53,7 @@ struct LiveSearchTests {
     }
 
     @Test func clearingTheTextCancelsAndEmitsCleared() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: [], delay: 0.3))
+        let harness = try await Harness(remoteA: StubRemote(delay: .milliseconds(300)))
         let live = LiveSearch(service: harness.service, debounce: .milliseconds(10))
         let scope = SearchScope(accounts: .account(harness.accountA.id))
         await live.submit("pending", scope: scope)
@@ -66,7 +66,7 @@ struct LiveSearchTests {
     }
 
     @Test func localAnswerComesBeforeTheFinalOne() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: [], delay: 0.15))
+        let harness = try await Harness(remoteA: StubRemote(delay: .milliseconds(150)))
         try await harness.put("t1", daysAgo: 1, subject: "two stage")
         let live = LiveSearch(service: harness.service, debounce: .milliseconds(5))
         await live.submit("stage", scope: SearchScope(accounts: .account(harness.accountA.id)))
@@ -83,7 +83,7 @@ struct LiveSearchTests {
     }
 
     @Test func cancellingTheSearchTaskStopsServiceWork() async throws {
-        let harness = try await Harness(handlerA: gmailHandler(listIDs: ["slow"], delay: 0.5))
+        let harness = try await Harness(remoteA: StubRemote(delay: .milliseconds(500)))
         let service = harness.service
         let scope = SearchScope(accounts: .account(harness.accountA.id))
         let task = Task { try await service.search("anything", scope: scope) }

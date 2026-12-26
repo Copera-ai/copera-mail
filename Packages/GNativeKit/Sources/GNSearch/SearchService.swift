@@ -1,27 +1,32 @@
 import Foundation
 import GNCore
-import GNGmail
 import GNStore
 
-/// Runs a search: parses the Gmail syntax, answers from the local index at once, asks Gmail (`threads.list?q=`) for every
-/// account in scope, hydrates the server-only threads into the store and merges everything.
+/// What the search needs from an account's IMAP side: `UID SEARCH X-GM-RAW` on All Mail, answered as header records.
+public protocol RemoteMessageSearching: Sendable {
+    /// The messages matching the Gmail-syntax `query`, newest first, at most `limit`.
+    func searchRemote(query: String, limit: Int) async throws -> [MessageHeaderRecord]
+}
+
+/// Runs a search: parses the Gmail syntax, answers from the local index at once, asks Gmail (`X-GM-RAW`) for every
+/// account in scope, stores the server-only messages and merges everything.
 public final class SearchService: Sendable {
     private let store: MailStore
-    private let clients: [AccountID: GmailClient]
+    private let remotes: [AccountID: any RemoteMessageSearching]
     private let remoteLimit: Int
     private let now: @Sendable () -> Date
 
     /// - Parameters:
-    ///   - clients: the Gmail client of each account. An account without a client is searched locally only.
-    ///   - remoteLimit: threads asked from the server per account.
+    ///   - remotes: the server search of each account. An account without one is searched locally only.
+    ///   - remoteLimit: messages asked from the server per account.
     public init(
         store: MailStore,
-        clients: [AccountID: GmailClient],
+        remotes: [AccountID: any RemoteMessageSearching],
         remoteLimit: Int = 25,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
-        self.clients = clients
+        self.remotes = remotes
         self.remoteLimit = remoteLimit
         self.now = now
     }
@@ -59,7 +64,7 @@ public final class SearchService: Sendable {
         let remote = await remoteHits(remoteQuery, accounts: accounts)
         try Task.checkCancellation()
         let fresh = remote.hits.filter { !localKeys.contains(Key($0)) }
-        let hydrated = try await hydrate(fresh)
+        let hydrated = try await hydrate(fresh, records: remote.records)
         let remoteResults = try await results(for: hydrated, source: .remote)
 
         // 3. Merge: one per (account, thread), local first, newest first (stable).
@@ -93,6 +98,7 @@ public final class SearchService: Sendable {
     private struct RemoteAnswer {
         var hits: [SearchHit] = []
         var failures: [AccountID: String] = [:]
+        var records: [AccountID: [MessageHeaderRecord]] = [:]
     }
 
     private func accountIDs(_ selection: AccountSelection) async throws -> [AccountID] {
@@ -129,71 +135,48 @@ public final class SearchService: Sendable {
     /// Asks every account's server at once. A failure only marks that account (the local answer stands).
     private func remoteHits(_ remoteQuery: String, accounts: [AccountID]) async -> RemoteAnswer {
         let limit = remoteLimit
-        let targets = accounts.compactMap { id in clients[id].map { (id, $0) } }
-        return await withTaskGroup(of: (AccountID, Result<[String], any Error>).self) { group in
-            for (id, client) in targets {
+        let targets = accounts.compactMap { id in remotes[id].map { (id, $0) } }
+        return await withTaskGroup(of: (AccountID, Result<[MessageHeaderRecord], any Error>).self) { group in
+            for (id, remote) in targets {
                 group.addTask {
                     do {
-                        let list = try await client.listThreads(ListParams(query: remoteQuery, maxResults: limit))
-                        return (id, .success(list.threads.map(\.id)))
+                        return (id, .success(try await remote.searchRemote(query: remoteQuery, limit: limit)))
                     } catch {
                         return (id, .failure(error))
                     }
                 }
             }
             var answer = RemoteAnswer()
-            var byAccount: [AccountID: [String]] = [:]
+            var byAccount: [AccountID: [MessageHeaderRecord]] = [:]
             for await (id, result) in group {
                 switch result {
-                case let .success(ids): byAccount[id] = ids
+                case let .success(records): byAccount[id] = records
                 case let .failure(error):
-                    if !(error is CancellationError) { answer.failures[id] = String(describing: error) }
+                    if !(error is CancellationError) { answer.failures[id] = GNLog.errorKind(error) }
                 }
             }
             for id in accounts {
-                answer.hits += (byAccount[id] ?? []).map { SearchHit(accountID: id, threadID: $0, date: .distantPast) }
+                let records = byAccount[id] ?? []
+                answer.records[id] = records
+                var seen = Set<String>()
+                for record in records where seen.insert(record.threadID).inserted {
+                    answer.hits.append(SearchHit(accountID: id, threadID: record.threadID, date: record.internalDate))
+                }
             }
             return answer
         }
     }
 
-    /// Fetches (`threads.get`) and stores the threads the cache lacks; returns the ones that are in the store afterwards.
-    static let rowHeaders = [
-        "From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "List-Id", "Content-Type",
-    ]
-
-    private func hydrate(_ hits: [SearchHit]) async throws -> [SearchHit] {
+    /// Stores the messages the cache lacks (headers, snippet-less); returns the hits whose thread is in the store afterwards.
+    private func hydrate(_ hits: [SearchHit], records: [AccountID: [MessageHeaderRecord]]) async throws -> [SearchHit] {
+        for (account, list) in records {
+            var fresh: [MessageHeaderRecord] = []
+            for record in list where try await store.message(accountID: account, id: record.messageID) == nil { fresh.append(record) }
+            if !fresh.isEmpty { try await store.upsertHeaders(accountID: account, records: fresh) }
+        }
         var ready: [SearchHit] = []
-        var missing: [SearchHit] = []
-        for hit in hits {
-            if try await store.thread(accountID: hit.accountID, id: hit.threadID) != nil { ready.append(hit) } else { missing.append(hit) }
-        }
-        let store = self.store
-        let clients = self.clients
-        let stored = await withTaskGroup(of: SearchHit?.self) { group in
-            for hit in missing {
-                guard let client = clients[hit.accountID] else { continue }
-                group.addTask {
-                    do {
-                        // Headers, snippet and labels are all a result row shows (40 quota units a thread, not 120); the bodies come when it is opened.
-                        let thread = try await client.getThread(id: hit.threadID, format: .metadata, headers: Self.rowHeaders)
-                        let messages = GmailThreadMapper.messages(from: thread, accountID: hit.accountID)
-                        guard !messages.isEmpty else { return nil }
-                        try await store.upsertThread(
-                            accountID: hit.accountID, threadID: hit.threadID, historyID: thread.historyId.flatMap { UInt64($0) }, messages: messages
-                        )
-                        return hit
-                    } catch {
-                        return nil
-                    }
-                }
-            }
-            var stored: Set<Key> = []
-            for await hit in group { if let hit { stored.insert(Key(hit)) } }
-            return stored
-        }
-        try Task.checkCancellation()
-        return hits.filter { hit in ready.contains(hit) || stored.contains(Key(hit)) }
+        for hit in hits where try await store.thread(accountID: hit.accountID, id: hit.threadID) != nil { ready.append(hit) }
+        return ready
     }
 
     private func results(for hits: [SearchHit], source: SearchResult.Source) async throws -> [SearchResult] {

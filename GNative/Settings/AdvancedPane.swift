@@ -58,8 +58,8 @@ struct AdvancedPane: View {
                         Button("Retry Failed User Actions") { run("Retrying failed actions.") { await admin.retryFailedActions() } }
                             .buttonStyle(GNSecondaryButtonStyle())
                     }
-                    GNSettingsRow("Push") {
-                        Button("Test Push Notifications") { run("Test notification requested.") { await admin.testPush() } }
+                    GNSettingsRow("Notifications") {
+                        Button("Send Test Notification") { run("Test notification requested.") { await admin.testNotification() } }
                             .buttonStyle(GNSecondaryButtonStyle())
                     }
                     SwitchRow(title: "Verbose Logging", hint: "Logs more detail about sync. Never the content of your mail.",

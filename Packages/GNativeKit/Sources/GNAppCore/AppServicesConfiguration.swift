@@ -1,10 +1,9 @@
 import AppKit
 import Foundation
-import GNAuth
 import GNCore
 import GNDesign
-import GNGmail
-import GNPush
+import GNImap
+import GNSmtp
 import GNStore
 import GNSync
 
@@ -44,14 +43,12 @@ public struct SystemPasteboard: Pasteboarding {
 /// Everything `AppServices` touches outside itself, so tests replace each piece.
 public struct AppServicesConfiguration: Sendable {
     public var store: MailStore
-    public var tokenStore: any TokenStore
-    public var oauthClient: OAuthClient
-    /// Runs the Google sign-in (browser included). `loginHint` pre-fills the address when reconnecting.
-    public var signIn: @Sendable (_ loginHint: String?) async throws -> SignInResult
-    /// Builds the Gmail client of an account.
-    public var makeClient: @Sendable (_ account: Account, _ tokens: any AccessTokenProvider) -> GmailClient
-    /// The session the authenticators use to refresh tokens.
-    public var authSession: URLSession
+    /// Where the app passwords live (the Keychain in the app).
+    public var credentials: any AppPasswordCredentialStoring
+    /// The connector that verifies an app password and, through `persist`, adds the account.
+    public var makeConnector: @Sendable (_ persist: @escaping LiveAccountConnector.Persist) -> any AccountConnector
+    /// Builds the IMAP and SMTP sides of an account from its app password.
+    public var makeServices: @Sendable (_ account: Account, _ password: String, _ config: SyncConfig) -> AccountServices
     public var colors: any AccountColorAssigning
     public var preferences: DomainPreferences
     public var notificationCenter: any NotificationCenterClient
@@ -59,10 +56,7 @@ public struct AppServicesConfiguration: Sendable {
     public var badge: any BadgeSink
     public var syncConfig: SyncConfig
     public var clock: SyncClock
-    public var pushTransport: any PushTransport
-    public var pushConfig: PushConfig
-    public var deviceID: String
-    /// Follow network and wake notifications (reconnect push, sync now). On in the app, off in tests.
+    /// Follow network and wake notifications (reconnect, sync now). On in the app, off in tests.
     public var monitorsSystem = false
     /// "Syncing…" in the footer is dropped when the account has shown no sign of life (a status or a count) for this long, whatever the
     /// engine says: a stuck cycle can never keep the footer on for good.
@@ -70,63 +64,40 @@ public struct AppServicesConfiguration: Sendable {
 
     public init(
         store: MailStore,
-        tokenStore: any TokenStore,
-        oauthClient: OAuthClient,
-        signIn: @escaping @Sendable (String?) async throws -> SignInResult,
+        credentials: any AppPasswordCredentialStoring,
         colors: any AccountColorAssigning,
-        makeClient: @escaping @Sendable (Account, any AccessTokenProvider) -> GmailClient = { _, tokens in GmailClient(tokens: tokens) }
+        makeConnector: @escaping @Sendable (@escaping LiveAccountConnector.Persist) -> any AccountConnector = { LiveAccountConnector(persist: $0) },
+        makeServices: @escaping @Sendable (Account, String, SyncConfig) -> AccountServices = AppServicesConfiguration.liveServices
     ) {
         self.store = store
-        self.tokenStore = tokenStore
-        self.oauthClient = oauthClient
-        self.signIn = signIn
+        self.credentials = credentials
         self.colors = colors
-        self.makeClient = makeClient
-        authSession = .shared
+        self.makeConnector = makeConnector
+        self.makeServices = makeServices
         preferences = DomainPreferences()
         notificationCenter = NoNotifications()
         pasteboard = SystemPasteboard()
         badge = NoBadge()
         syncConfig = SyncConfig()
         clock = .system
-        pushTransport = URLSessionPushTransport()
-        pushConfig = PushConfig()
-        deviceID = DeviceIdentity.stableID()
     }
 
-    /// The `users.watch` topic the app bundle declares (`GNPushTopic` in Info.plist); `nil` when absent or empty, which keeps push off.
-    public static func pushTopic(in bundle: Bundle = .main) -> String? {
-        pushTopic(from: bundle.object(forInfoDictionaryKey: "GNPushTopic"))
-    }
-
-    static func pushTopic(from value: Any?) -> String? {
-        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
+    /// Gmail over IMAP (imap.gmail.com:993, one command and one IDLE connection) and SMTP (smtp.gmail.com:465).
+    public static func liveServices(account: Account, password: String, config: SyncConfig) -> AccountServices {
+        let pool = IMAPConnectionPool(user: account.email, password: password)
+        let smtp = SMTPClient(configuration: SMTPClient.Configuration(username: account.email, password: password))
+        return AccountServices(server: LiveGmailServer(pool: pool), submitter: LiveMailSubmitter(client: smtp), config: config)
     }
 
     /// The production setup: the default database, the login Keychain, the real notification centre and the Dock badge.
     @MainActor
-    public static func live(colors: AccountColorStore, watchTopic: String? = nil) throws -> AppServicesConfiguration {
-        let client = try OAuthClient.load()
-        let google = GoogleSignIn(client: client)
+    public static func live(colors: AccountColorStore) throws -> AppServicesConfiguration {
         var configuration = AppServicesConfiguration(
-            store: try MailStore.open(),
-            tokenStore: KeychainTokenStore(),
-            oauthClient: client,
-            signIn: { hint in
-                try await google.signIn(loginHint: hint) { url in
-                    SignInLinks.shared.record(url)
-                    await MainActor.run { _ = NSWorkspace.shared.open(url) }
-                }
-            },
-            colors: DesignColorAssigner(store: colors)
+            store: try MailStore.open(), credentials: AppPasswordCredentialStore(), colors: DesignColorAssigner(store: colors)
         )
         configuration.notificationCenter = SystemNotificationCenter()
         configuration.badge = DockBadgeSink()
-        configuration.syncConfig.watchTopic = watchTopic ?? pushTopic()
         configuration.monitorsSystem = true
-        // 25 metadata threads are 1,000 quota units: inside the burst, so the first rows appear at once.
-        configuration.syncConfig.firstPageSize = 25
         let domain = configuration.preferences
         configuration.syncConfig.prefetch.isEnabled = { domain.downloadInBackground }
         configuration.syncConfig.prefetch.environmentAllows = { PowerConditions.allowsBackgroundWork() }

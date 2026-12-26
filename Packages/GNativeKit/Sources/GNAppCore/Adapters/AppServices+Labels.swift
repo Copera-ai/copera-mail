@@ -1,6 +1,5 @@
 import Foundation
 import GNCore
-import GNGmail
 import GNSync
 
 /// Why a label name cannot be used (the sheet shows the text next to the field).
@@ -72,37 +71,19 @@ extension AppServices {
         ((try? await store.labels(accountID: account)) ?? []).filter { $0.kind == .user }.map(\.name)
     }
 
-    /// Creates a label on Gmail and brings it into the store. Throws `LabelNameError` for a name that cannot be used; any other error is
-    /// the network's or Gmail's.
+    /// Creating, renaming and deleting labels need IMAP CREATE, RENAME and DELETE, which the client does not offer yet. A label is
+    /// created on Gmail the first time it is applied to a message, so an existing label keeps working everywhere else.
     @discardableResult
     public func createLabel(name: String, parent: String? = nil, account: AccountID) async throws -> String {
-        let full = LabelNameRules.fullName(try LabelNameRules.validate(name, existing: await userLabelNames(account: account)), parent: parent)
-        guard let client = clients[account] else { throw AppServicesError.unknownAccount }
-        let created = try await client.createLabel(GmailLabel(name: full, messageListVisibility: "show", labelListVisibility: "labelShow"))
-        _ = await sync(for: account)?.syncNow()
-        return created.id ?? full
+        _ = LabelNameRules.fullName(try LabelNameRules.validate(name, existing: await userLabelNames(account: account)), parent: parent)
+        throw AppServicesError.unsupported
     }
 
-    /// Renames a user label and, as Gmail expects, every label nested under it ("Old/Child" becomes "New/Child").
     public func renameLabel(id: String, to name: String, account: AccountID) async throws {
-        let labels = try await store.labels(accountID: account)
-        guard let current = labels.first(where: { $0.id == id }), current.kind == .user else { throw AppServicesError.unknownAccount }
-        let users = labels.filter { $0.kind == .user }
-        let leaf = try LabelNameRules.validate(name, existing: [], ignoring: current.name)
-        let plan = try LabelNameRules.renamePlan(labels: users.map { (id: $0.id, name: $0.name) }, id: id, to: leaf)
-        guard let client = clients[account] else { throw AppServicesError.unknownAccount }
-        for item in plan {
-            var remote = try await client.getLabel(id: item.id)
-            remote.name = item.name
-            _ = try await client.updateLabel(remote)
-        }
-        _ = await sync(for: account)?.syncNow()
+        throw AppServicesError.unsupported
     }
 
-    /// Deletes a user label from Gmail (the conversations stay; they only lose the label).
     public func deleteLabel(id: String, account: AccountID) async throws {
-        guard let client = clients[account] else { throw AppServicesError.unknownAccount }
-        try await client.deleteLabel(id: id)
-        _ = await sync(for: account)?.syncNow()
+        throw AppServicesError.unsupported
     }
 }

@@ -60,15 +60,6 @@ enum AppPane: String, CaseIterable, Identifiable {
     }
 }
 
-/// The pages of one account.
-enum AccountPage: String, CaseIterable, Identifiable {
-    case account, filters
-
-    var id: String { rawValue }
-    var title: String { self == .account ? "Account" : "Filters" }
-    var symbol: String { self == .account ? "at" : "line.3.horizontal.decrease" }
-}
-
 /// Settings state: which panel is open and the preferences it edits. The account bar defines the scope; every control writes to
 /// `PreferencesStore` (or the account's colour) at once, so the main window follows without a "Save".
 @MainActor
@@ -82,10 +73,7 @@ final class SettingsModel {
 
     var scope: AccountScope = .all
     var appPane = AppPane.general
-    var accountPage = AccountPage.account
     var search = ""
-    /// Number of filters per account, shown beside "Filters" once loaded.
-    var filterCounts: [AccountID: Int] = [:]
     var onAddAccount: @MainActor () -> Void = {}
 
     init(preferences: PreferencesStore, colors: AccountColorStore, services: SettingsServices, accounts: @escaping @MainActor () -> [RailAccount]) {
@@ -140,9 +128,9 @@ final class SettingsModel {
 
     var visiblePanes: [AppPane] { AppPane.allCases.filter { $0.matches(search) } }
 
-    func removeSelectedAccount(revokeAccess: Bool = false) async throws {
+    func removeSelectedAccount() async throws {
         guard case let .account(id) = scope else { return }
-        try await services.accounts.removeAccount(id, revokeAccess: revokeAccess)
+        try await services.accounts.removeAccount(id)
         preferences.forgetAccount(id)
         colors.removeTint(for: id.rawValue)
         scope = .all
@@ -155,9 +143,8 @@ enum SettingsRouter {
     static weak var model: SettingsModel?
 
     /// Selects the scope; the caller then opens the window (`openWindow(id: SettingsScene.windowID)`).
-    static func show(scope: AccountScope, page: AccountPage = .account) {
+    static func show(scope: AccountScope) {
         model?.scope = scope
-        model?.accountPage = page
     }
 }
 

@@ -76,8 +76,8 @@ struct ReaderActions {
     private func data(_ key: ThreadKey, messageID: String, partID: String) async -> (name: String, data: Data)? {
         guard let services = model.services,
               let message = try? await services.mailStore.message(accountID: key.accountID, id: messageID),
-              let attachment = message.attachments.first(where: { $0.partID == partID }), let id = attachment.attachmentID,
-              let bytes = try? await services.attachmentData(account: key.accountID, messageID: messageID, partID: partID, attachmentID: id) else { return nil }
+              let attachment = message.attachments.first(where: { $0.partID == partID }),
+              let bytes = try? await services.attachmentData(account: key.accountID, messageID: messageID, partID: partID) else { return nil }
         return (attachment.filename, bytes)
     }
 

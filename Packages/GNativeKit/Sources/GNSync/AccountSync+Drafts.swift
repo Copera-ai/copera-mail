@@ -1,8 +1,7 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
 import GNMime
-import GNSearch
 import GNStore
 
 extension AccountSync {
@@ -41,7 +40,7 @@ extension AccountSync {
 
     // MARK: Upload
 
-    /// `drafts.create` / `drafts.update` for edited drafts, `drafts.delete` for discarded ones.
+    /// APPEND (and delete the previous copy) for edited drafts, delete for discarded ones.
     func pushDrafts() async throws {
         guard let account = try await store.account(id: accountID) else { return }
         for draft in try await store.draftsNeedingSync(accountID: accountID) {
@@ -56,9 +55,7 @@ extension AccountSync {
 
     private func push(_ draft: Draft, account: Account) async throws {
         if draft.isDiscarded {
-            if let remote = draft.remoteID {
-                do { try await client.deleteDraft(id: remote) } catch let error as GmailError where error.status == 404 {}
-            }
+            try await deleteRemoteDraft(draft)
             try await store.deleteDraft(accountID: accountID, id: draft.id)
             return
         }
@@ -67,19 +64,29 @@ extension AccountSync {
             return
         }
         let raw = try await mime(for: draft, account: account)
-        let remote: GmailDraft
-        if let remoteID = draft.remoteID {
-            remote = try await client.updateDraft(id: remoteID, rfc822: raw, threadId: draft.threadID)
-        } else {
-            remote = try await client.createDraft(rfc822: raw, threadId: draft.threadID)
+        let appended = try await server.append(to: names.drafts, message: raw, flags: ["\\Draft", "\\Seen"], date: clock.now())
+        var ids: (message: String, thread: String)?
+        if let uid = appended.uid,
+           let data = try await server.fetchHeaders(mailbox: names.drafts, uidSets: ["\(uid)"]).first,
+           let message = data.gmMsgIDHex, let thread = data.gmThreadIDHex {
+            ids = (message, thread)
         }
+        // The previous copy goes only after the new one is in: a failure never leaves the draft without a server copy.
+        if draft.remoteID != nil, draft.remoteID != ids?.message { try await deleteRemoteDraft(draft) }
         // Edited again while uploading: stay dirty so the newer text goes up next time.
         guard var current = try await store.draft(accountID: accountID, id: draft.id) else { return }
-        current.remoteID = remote.id
-        current.messageID = remote.message?.id ?? current.messageID
-        current.threadID = remote.message?.threadId ?? current.threadID
+        current.remoteID = ids?.message ?? current.remoteID
+        current.messageID = ids?.message ?? current.messageID
+        current.threadID = ids?.thread ?? current.threadID
         if current.updatedAt == draft.updatedAt { current.syncState = .synced }
         try await store.save(draft: current)
+    }
+
+    /// Deletes the server copy of a draft (its Gmail message id is the draft's remote id).
+    private func deleteRemoteDraft(_ draft: Draft) async throws {
+        guard let remote = draft.remoteID, let decimal = HeaderMapping.decimalID(ofHex: remote) else { return }
+        let uids = try await server.search(mailbox: names.drafts, criteria: "X-GM-MSGID \(decimal)")
+        try await server.deleteMessages(mailbox: names.drafts, uids: uids)
     }
 
     /// A draft with nothing the user wrote: only the quoted original of a reply or forward, or no text, subject or recipient at all.
@@ -93,8 +100,8 @@ extension AccountSync {
     /// An empty draft never reaches Gmail (a reply started and abandoned would leave a "You" message with only the quote in the thread).
     /// One that was saved while it still had text is deleted there, and the local row goes: typing again saves it afresh.
     private func dropEmptyDraft(_ draft: Draft) async throws {
-        if let remote = draft.remoteID {
-            do { try await client.deleteDraft(id: remote) } catch let error as GmailError where error.status == 404 {}
+        if draft.remoteID != nil {
+            try await deleteRemoteDraft(draft)
             try await removeDraftMessage(draft)
         }
         try await store.deleteDraft(accountID: accountID, id: draft.id)
@@ -114,7 +121,7 @@ extension AccountSync {
         message.subject = draft.subject
         message.html = draft.bodyHTML
         var raw = try MessageBuilder.build(message).raw
-        // A scheduled draft keeps its time in the Gmail copy, so another Mac (or a reinstall) can see the schedule.
+        // A scheduled draft keeps its time in the server copy, so another Mac (or a reinstall) can see the schedule.
         if let scheduled = try await store.scheduledSends(accountID: accountID).first(where: { $0.draftID == draft.id }) {
             raw = MessageHeaderEditor.setting(raw, name: MessageHeaderEditor.sendAtHeader, value: String(Int64(scheduled.sendAt.timeIntervalSince1970 * 1000)))
         }
@@ -129,45 +136,33 @@ extension AccountSync {
 
     /// Brings in drafts made elsewhere and forgets synced drafts that no longer exist on Gmail (sent or deleted on another device).
     func pullDrafts() async throws {
-        var remoteIDs = Set<String>()
-        var token: String?
-        repeat {
-            let page = try await client.listDrafts(maxResults: 100, pageToken: token)
-            remoteIDs.formUnion(page.drafts.map(\.id))
-            token = page.nextPageToken
-        } while token != nil
+        var remote: [String: UInt32] = [:]
+        for item in try await server.fetchIdentities(mailbox: names.drafts) {
+            if let id = item.gmMsgIDHex, let uid = item.uid { remote[id] = uid }
+        }
         let local = try await store.drafts(accountID: accountID)
         let known = Set(local.compactMap(\.remoteID))
-        for id in remoteIDs.subtracting(known).sorted() {
-            guard let remote = try? await client.getDraft(id: id, format: .full), let message = remote.message else { continue }
-            try await store.save(draft: Self.draft(from: remote.id, message: message, accountID: accountID, now: clock.now()))
+        let fresh = remote.filter { !known.contains($0.key) }
+        if !fresh.isEmpty {
+            let bodies = try await server.fetchMessages(mailbox: names.drafts, uids: Array(fresh.values), prefix: nil)
+            for (id, uid) in fresh {
+                guard let data = bodies[uid], let draft = Self.draft(from: data, messageID: id, accountID: accountID, now: clock.now()) else { continue }
+                try await store.save(draft: draft)
+            }
         }
         for draft in local where draft.syncState == .synced {
-            if let remote = draft.remoteID, !remoteIDs.contains(remote) { try await store.deleteDraft(accountID: accountID, id: draft.id) }
+            if let id = draft.remoteID, remote[id] == nil { try await store.deleteDraft(accountID: accountID, id: draft.id) }
         }
     }
 
-    private static func draft(from remoteID: String, message: GmailMessage, accountID: AccountID, now: Date) -> Draft {
-        let mapped = GmailThreadMapper.message(from: message, accountID: accountID, fallbackThreadID: message.threadId ?? message.id)
+    private static func draft(from raw: Data, messageID: String, accountID: AccountID, now: Date) -> Draft? {
+        guard let content = try? MessageReader.parseRaw([UInt8](raw)) else { return nil }
+        func addresses(_ list: [GNMime.Mailbox]) -> [EmailAddress] { list.map { EmailAddress(name: $0.name, email: $0.address) } }
+        let html = content.html ?? content.text.map { HTMLText.plainTextToHTML($0) } ?? ""
         return Draft(
-            accountID: accountID, remoteID: remoteID, messageID: message.id, threadID: message.threadId, subject: mapped.subject,
-            to: mapped.to, cc: mapped.cc, bcc: mapped.bcc, bodyHTML: body(in: message.payload), syncState: .synced, updatedAt: now
+            accountID: accountID, remoteID: messageID, messageID: messageID, subject: content.subject,
+            to: addresses(content.headers.to), cc: addresses(content.headers.cc), bcc: addresses(content.headers.bcc),
+            bodyHTML: html, syncState: .synced, updatedAt: now
         )
-    }
-
-    /// The text/html part, or the text/plain one escaped.
-    private static func body(in part: MessagePart?) -> String {
-        guard let part else { return "" }
-        if part.mimeType == "text/html", let data = part.body?.decodedData, let text = String(data: data, encoding: .utf8) { return text }
-        for child in part.parts ?? [] {
-            let found = body(in: child)
-            if !found.isEmpty { return found }
-        }
-        if part.mimeType == "text/plain", let data = part.body?.decodedData, let text = String(data: data, encoding: .utf8) {
-            let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: "\n", with: "<br>")
-            return "<div>\(escaped)</div>"
-        }
-        return ""
     }
 }

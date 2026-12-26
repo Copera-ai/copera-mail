@@ -22,32 +22,10 @@ final class StoreLibrary: SettingsLibrary {
 /// The accounts' side of Settings over fictional data (the app runs on fixtures until SW-33 wires the services).
 @MainActor
 final class FixtureAccountAdmin: AccountAdmin {
-    private var filtersByAccount: [AccountID: [FilterItem]]
-    private let labelNames = ["Incidents", "Invoices", "Receipts", "Travel"]
     private(set) var removed: [AccountID] = []
-    /// The `revokeAccess` choice of each removal, in order.
-    private(set) var revokedOnRemove: [Bool] = []
     private(set) var log: [String] = []
 
-    init(filters: [AccountID: [FilterItem]] = [:]) { filtersByAccount = filters }
-
-    func filters(for account: AccountID) async throws -> [FilterItem] { filtersByAccount[account] ?? [] }
-
-    func labels(for account: AccountID) async throws -> [LabelItem] {
-        labelNames.map { LabelItem(id: "label-\($0.lowercased())", name: $0) }
-    }
-
-    func saveFilter(_ draft: FilterDraft, replacing id: String?, for account: AccountID) async throws -> FilterItem {
-        let item = FilterItem(id: id ?? UUID().uuidString, draft: draft)
-        var list = filtersByAccount[account] ?? []
-        if let index = list.firstIndex(where: { $0.id == id }) { list[index] = item } else { list.append(item) }
-        filtersByAccount[account] = list
-        return item
-    }
-
-    func deleteFilter(id: String, for account: AccountID) async throws {
-        filtersByAccount[account]?.removeAll { $0.id == id }
-    }
+    init() {}
 
     func cacheUsage() async -> [CacheUsageItem] {
         [
@@ -60,13 +38,12 @@ final class FixtureAccountAdmin: AccountAdmin {
     func resetCache() async { log.append("resetCache") }
     func resetFavorites() async { log.append("resetFavorites") }
     func retryFailedActions() async { log.append("retryFailedActions") }
-    func testPush() async { log.append("testPush") }
-    func removeAccount(_ id: AccountID, revokeAccess: Bool) async throws {
-        removed.append(id)
-        revokedOnRemove.append(revokeAccess)
-    }
-    func reauthenticate(_ id: AccountID) async throws { log.append("reauthenticate") }
+    func testNotification() async { log.append("testNotification") }
+    func removeAccount(_ id: AccountID) async throws { removed.append(id) }
+    func updateAppPassword(_ id: AccountID, password: String) async throws { log.append("updateAppPassword") }
 }
+
+extension FixtureAccountAdmin: AppPasswordUpdating {}
 
 /// AI configuration over the real Keychain and CLI detection (GNAI). Nothing is sent anywhere except by `testConnection`, which the user
 /// starts, and which sends the one-word probe of GNAI.

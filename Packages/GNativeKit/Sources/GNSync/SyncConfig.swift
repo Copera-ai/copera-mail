@@ -2,13 +2,22 @@ import Foundation
 import GNCore
 
 public struct SyncConfig: Sendable {
-    /// Threads per page, for every mailbox (the initial sync and each "load more").
-    public var pageSize = 50
-    /// Threads in the first page of a mailbox (the first sync, a resync); `nil` means `pageSize`. A smaller first page puts rows on screen
-    /// within the quota's burst; the next pages are the usual size and load as the list scrolls.
-    public var firstPageSize: Int?
-    /// Polling interval. 60 s with or without push (the legacy value): push brings changes in seconds, polling is the net.
+    /// Polling interval: the safety net under IDLE, which brings changes in seconds while the connection lives.
     public var pollInterval: TimeInterval = 60
+    /// Newest Inbox messages whose headers the first sync stores before anything else (first paint).
+    public var firstPaintCount = 100
+    /// UIDs per UID FETCH of the All Mail backfill.
+    public var backfillBatch = 500
+    /// FETCH commands pipelined in one backfill step; between steps the connection is free for the user's own requests.
+    public var backfillWindows = 4
+    /// Whether the All Mail backfill runs after the first paint (tests turn it off to look at the first paint alone).
+    public var backfillEnabled = true
+    /// How often the local UIDs are compared with the server's to find expunged messages (and Trash and Spam are diffed).
+    public var sweepInterval: TimeInterval = 300
+    /// Keep an IDLE connection on the Inbox (off in tests that do not exercise it).
+    public var idleEnabled = true
+    /// Bytes of a new message read to find a login code (the whole message when it is smaller).
+    public var codePrefixBytes = 16_384
     /// Wait between a user action and its upload: consecutive actions share a batch and Undo inside it never touches the network.
     public var flushDelay: TimeInterval = 0.75
     /// First wait after a transient upload failure; doubles up to `maxFlushBackoff`.
@@ -20,28 +29,18 @@ public struct SyncConfig: Sendable {
     public var maxSendAttempts = 5
     /// A scheduled send that goes out this long after its time is reported as late.
     public var lateSendThreshold: TimeInterval = 300
-    public var contactsInterval: TimeInterval = 30 * 60
     public var draftsInterval: TimeInterval = 5 * 60
-    /// Pub/Sub topic for `users.watch`; `nil` keeps push off.
-    public var watchTopic: String?
-    public var watchRenewInterval: TimeInterval = 24 * 3_600
-    /// Mailboxes the first sync downloads (the others load when first opened).
-    public var initialMailboxes: [String] = [SystemLabel.inbox]
-    /// Threads downloaded at the same time.
-    public var downloadConcurrency = 8
     /// How long finished journal entries (applied, reverted, cancelled) are kept for Undo.
     public var journalRetention: TimeInterval = 3_600
     public var journalPruneInterval: TimeInterval = 600
     /// A cycle that finds nothing republishes "synced" only when the last published time is older than this.
     public var quietStatusInterval: TimeInterval = 45
-    /// A sync cycle that has done nothing (no event, no thread stored) for this long is abandoned and reported as failed, so "Syncing…"
+    /// A sync cycle that has done nothing (no event, no message stored) for this long is abandoned and reported as failed, so "Syncing…"
     /// can never stay on for good. A slow cycle that keeps working is never cut.
     public var cycleStallDeadline: TimeInterval = 120
-    /// Hard limit of one user-triggered load (a page, a mailbox's first page, a conversation's bodies); after it the call fails visibly.
-    public var operationDeadline: TimeInterval = 30
-    /// Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting on retries and quota.
+    /// Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting.
     public var threadOpenDeadline: TimeInterval = 20
-    /// The background download of bodies nobody opened yet (SW-74).
+    /// The background download of bodies nobody opened yet.
     public var prefetch = PrefetchPolicy()
 
     public init() {}

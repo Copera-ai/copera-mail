@@ -119,7 +119,7 @@ public final class AvatarResolver: Sendable {
         await ingest(Self.nsContact, photos)
     }
 
-    /// Downloads the user's own profile photo (`people/me`), used when the address is the account's.
+    /// Downloads the user's own profile photo (the account profile), used when the address is the account's.
     public func ingestOwnPhoto(address: String, url: String) async -> AvatarsUpdated {
         await ingest(Self.nsOwn, [ContactPhoto(address: address, url: url)])
     }

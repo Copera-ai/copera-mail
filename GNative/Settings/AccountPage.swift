@@ -1,3 +1,4 @@
+import GNAppCore
 import GNCore
 import GNDesign
 import SwiftUI
@@ -7,13 +8,16 @@ struct AccountPageView: View {
     let model: SettingsModel
     let account: RailAccount
     @State private var signatures: [Signature] = []
-    @State private var reauthenticating = false
+    @State private var updatingPassword = false
+    /// Verifies and stores a new app password; the live one comes from the account admin, the capture passes its own.
+    var updater: (any AppPasswordUpdating)?
 
     private var tint: AccountTint { model.tint(for: account.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: GNSpacing.l) {
             if account.connection == .signInExpired { signInBanner }
+            if updatingPassword { passwordForm }
             TimelineSection(symbol: nil, initial: account.initial, title: "Identity", tint: tint) {
                 GNSettingsCard {
                     GNSettingsRow("Description") {
@@ -27,6 +31,14 @@ struct AccountPageView: View {
                         )
                     }
                     GNSettingsRow("Address") { Text(account.email).font(GNFont.control).foregroundStyle(GNToken.text2.color).textSelection(.enabled) }
+                    GNSettingsRow("Sign-in") {
+                        HStack(spacing: 10) {
+                            Text(account.connection == .signInExpired ? "Needs a new app password" : "Connected with an app password")
+                                .font(GNFont.control)
+                                .foregroundStyle(account.connection == .signInExpired ? GNToken.danger.color : GNToken.text2.color)
+                            Button("Update app password") { updatingPassword.toggle() }.buttonStyle(GNSecondaryButtonStyle())
+                        }
+                    }
                 }
             }
             TimelineSection(symbol: "paintpalette", title: "Thread colour", tint: tint) { ThreadColourCard(model: model, account: account) }
@@ -68,27 +80,79 @@ struct AccountPageView: View {
         }
     }
 
+    private var passwordForm: some View {
+        AppPasswordUpdateForm(email: account.email) { password in
+            guard let updater = updater ?? (model.services.accounts as? any AppPasswordUpdating) else { throw AccountConnectorError.notReady }
+            try await updater.updateAppPassword(account.id, password: password)
+            updatingPassword = false
+        }
+    }
+
     private var signInBanner: some View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.circle").foregroundStyle(GNToken.danger.color)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Google needs you to sign in again.").font(GNFont.control).fontWeight(.bold).foregroundStyle(GNToken.text.color)
-                Text("Sign in again to keep syncing \(account.email).").font(GNFont.hint).foregroundStyle(GNToken.text2.color)
+                Text("Google needs a new app password.").font(GNFont.control).fontWeight(.bold).foregroundStyle(GNToken.text.color)
+                Text("The old one was revoked or changed. Add a new one to keep syncing \(account.email).")
+                    .font(GNFont.hint).foregroundStyle(GNToken.text2.color)
             }
             Spacer()
-            Button("Sign in again") {
-                reauthenticating = true
-                Task {
-                    try? await model.services.accounts.reauthenticate(account.id)
-                    reauthenticating = false
-                }
-            }
-            .buttonStyle(GNPrimaryButtonStyle())
-            .disabled(reauthenticating)
+            Button("Update app password") { updatingPassword = true }.buttonStyle(GNPrimaryButtonStyle())
         }
         .padding(GNSpacing.m)
         .background(GNToken.bgRaised.color, in: RoundedRectangle(cornerRadius: GNRadius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: GNRadius.card, style: .continuous).strokeBorder(GNToken.danger.color.opacity(0.6)))
+    }
+}
+
+/// The same field as the onboarding plus the check: verifies the new app password, then hands it over.
+struct AppPasswordUpdateForm: View {
+    let email: String
+    let update: (String) async throws -> Void
+    @State private var password: String
+    @State private var problem: String?
+    @State private var verifying = false
+    @State private var showsSteps = false
+
+    init(email: String, password: String = "", problem: String? = nil, update: @escaping (String) async throws -> Void) {
+        self.email = email
+        self.update = update
+        _password = State(initialValue: password)
+        _problem = State(initialValue: problem)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GNSpacing.m) {
+            Text("New app password for \(email)").font(GNFont.control).fontWeight(.bold).foregroundStyle(GNToken.text.color)
+            AppPasswordField(password: $password) { submit() }
+            if let problem { Text(problem).font(GNFont.hint).foregroundStyle(GNToken.danger.color).fixedSize(horizontal: false, vertical: true) }
+            AppPasswordHelp(showsSteps: $showsSteps)
+            HStack(spacing: 10) {
+                Button(verifying ? "Checking…" : "Verify and Save") { submit() }
+                    .buttonStyle(GNPrimaryButtonStyle())
+                    .disabled(!AppPasswordInput.isComplete(password) || verifying)
+                if verifying { ProgressView().controlSize(.small) }
+            }
+        }
+        .padding(GNSpacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GNToken.bgRaised.color, in: RoundedRectangle(cornerRadius: GNRadius.card, style: .continuous))
+        .sheet(isPresented: $showsSteps) { AppPasswordStepsSheet { showsSteps = false } }
+    }
+
+    private func submit() {
+        guard AppPasswordInput.isComplete(password), !verifying else { return }
+        verifying = true
+        problem = nil
+        let secret = AppPasswordInput.normalized(password)
+        Task {
+            do {
+                try await update(secret)
+            } catch {
+                problem = ((error as? AccountConnectorError) ?? .other).onboardingMessage
+            }
+            verifying = false
+        }
     }
 }
 

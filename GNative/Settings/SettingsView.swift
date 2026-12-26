@@ -3,7 +3,7 @@ import GNDesign
 import SwiftUI
 
 /// The Settings window: account bar (76), menu (212) and content. The bar defines the scope: "all accounts" shows the app panels,
-/// an account shows its page and its Filters.
+/// an account shows its page.
 struct SettingsView: View {
     let model: SettingsModel
 
@@ -91,9 +91,9 @@ struct SettingsMenu: View {
         .overlay(alignment: .trailing) { Rectangle().fill(GNToken.border.color).frame(width: 1) }
         .sheet(isPresented: $confirmRemoval) {
             if let account = model.selectedAccount {
-                RemoveAccountAlert(account: account, tint: model.tint(for: account.id)) { revokeAccess in
+                RemoveAccountAlert(account: account, tint: model.tint(for: account.id)) {
                     confirmRemoval = false
-                    Task { try? await model.removeSelectedAccount(revokeAccess: revokeAccess) }
+                    Task { try? await model.removeSelectedAccount() }
                 } cancel: { confirmRemoval = false }
             }
         }
@@ -118,14 +118,7 @@ struct SettingsMenu: View {
     }
 
     @ViewBuilder private var accountItems: some View {
-        ForEach(AccountPage.allCases) { page in
-            MenuRow(
-                title: page.title,
-                symbol: page.symbol,
-                isSelected: model.accountPage == page,
-                count: page == .filters ? model.selectedAccount.flatMap { model.filterCounts[$0.id] } : nil
-            ) { model.accountPage = page }
-        }
+        MenuRow(title: "Account", symbol: "at", isSelected: true) {}
     }
 
     private var removeButton: some View {
@@ -202,7 +195,7 @@ struct SettingsContent: View {
     private var title: String {
         switch model.scope {
         case .all, .view: model.appPane.title
-        case .account: model.accountPage.title
+        case .account: "Account"
         }
     }
 
@@ -242,10 +235,7 @@ struct SettingsContent: View {
             }
         case let .account(id):
             if let account = model.accounts.first(where: { $0.id == id }) {
-                switch model.accountPage {
-                case .account: AccountPageView(model: model, account: account).id(id)
-                case .filters: FiltersPage(model: model, account: account).id(id)
-                }
+                AccountPageView(model: model, account: account).id(id)
             }
         }
     }
@@ -278,34 +268,21 @@ struct SearchField: View {
 struct RemoveAccountAlert: View {
     let account: RailAccount
     let tint: AccountTint
-    /// Called with the state of the "revoke" checkbox.
-    let confirm: (Bool) -> Void
+    let confirm: () -> Void
     let cancel: () -> Void
-    @State private var revokeAccess = false
 
     var body: some View {
         VStack(spacing: 14) {
             AccountSpool(.account(tint, initial: account.initial)).frame(width: 76, height: 50)
             Text("Remove \(account.email)?").font(GNFont.title).foregroundStyle(GNToken.text.color).multilineTextAlignment(.center)
-            Text("Mail stays on Google's servers; gnative deletes its local copy and sign-in.")
+            Text("Mail stays on Google's servers; gnative deletes its local copy and the saved app password.")
                 .font(GNFont.control)
                 .foregroundStyle(GNToken.text2.color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 3) {
-                Toggle("Also revoke gnative's access to this Google account", isOn: $revokeAccess)
-                    .toggleStyle(.checkbox)
-                    .font(GNFont.control)
-                    .foregroundStyle(GNToken.text.color)
-                Text("This may sign out gnative on your other devices.")
-                    .font(GNFont.hint)
-                    .foregroundStyle(GNToken.text3.color)
-                    .padding(.leading, 20)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Button("Cancel", action: cancel).buttonStyle(GNSecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-                Button("Remove") { confirm(revokeAccess) }.buttonStyle(GNPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                Button("Remove", action: confirm).buttonStyle(GNPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)

@@ -1,18 +1,20 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
+import GNMime
 import GNStore
 import os
 
-/// Keeps one account's rows in the store up to date with Gmail, and replays the user's actions to it.
+/// Keeps one account's rows in the store up to date with Gmail over IMAP, and replays the user's actions (and sends) to it.
 ///
-/// One actor per account; the store and the API client are scoped to the account, so two actors never touch
+/// One actor per account; the store and the server are scoped to the account, so two actors never touch
 /// each other's rows. Every event it emits carries its `accountID`.
 public actor AccountSync {
     public nonisolated let accountID: AccountID
     public nonisolated let events: AsyncStream<SyncEvent>
 
-    let client: GmailClient
+    let server: any GmailServer
+    let submitter: any MailSubmitting
     let store: MailStore
     let config: SyncConfig
     let clock: SyncClock
@@ -46,15 +48,27 @@ public actor AccountSync {
     /// A timer-driven cycle that has not shown itself yet: it stays silent unless it finds something to do (see `revealCycle`).
     var quietCycle = false
     var lastJournalPrune: Date?
-    var lastContactsSync: Date?
     var lastDraftsSync: Date?
-    var lastWatchAttempt: Date?
-    var lastWatch: Date?
-    public private(set) var pushConnected = false
+    var lastSweep: Date?
+    var lastLabelSync: Date?
+    /// The special-use mailboxes (from LIST; Gmail's English names until the first LIST).
+    var names = MailboxNames()
+    /// Messages in All Mail as of the last SELECT (the total of the backfill's progress).
+    var allMailCount = 0
+    var backfillTask: Task<Void, Never>?
+    var idleTask: Task<Void, Never>?
+    /// The wake that ended the wait came from IDLE: the cycle stays quiet unless it finds something.
+    private var wakeIsQuiet = false
+    /// The next sweep must run (a UIDVALIDITY change, an action that moved messages out of All Mail).
+    var sweepRequested = false
 
-    public init(accountID: AccountID, client: GmailClient, store: MailStore, config: SyncConfig = SyncConfig(), clock: SyncClock = .system) {
+    public init(
+        accountID: AccountID, server: any GmailServer, submitter: any MailSubmitting, store: MailStore, config: SyncConfig = SyncConfig(),
+        clock: SyncClock = .system
+    ) {
         self.accountID = accountID
-        self.client = client
+        self.server = server
+        self.submitter = submitter
         self.store = store
         self.config = config
         self.clock = clock
@@ -67,27 +81,31 @@ public actor AccountSync {
     /// Starts the background loop: a cycle now, then one every poll interval, on a wake, or when something falls due.
     public func start() {
         guard runner == nil else { return }
-        let client = self.client
-        let observer: @Sendable (QuotaWait) -> Void = { [weak self] state in Task { await self?.quotaChanged(state) } }
-        Task { await client.setQuotaObserver(observer) }
         runner = Task { [weak self] in await self?.run() }
     }
 
-    /// Stops the loop and finishes `events`. `stopWatch`: also tell Gmail to stop pushing for the whole mailbox (`users.stop`, which reaches the user's other devices too).
-    public func stop(stopWatch: Bool = false) async {
+    /// Stops the loop and finishes `events`.
+    public func stop() async {
         runner?.cancel()
         resumeWaiter(with: false)
         prefetchTask?.cancel()
+        backfillTask?.cancel()
+        idleTask?.cancel()
         _ = await runner?.value
         _ = await prefetchTask?.value
+        _ = await backfillTask?.value
+        _ = await idleTask?.value
         runner = nil
         prefetchTask = nil
-        if stopWatch, config.watchTopic != nil { try? await client.stopWatch() }
+        backfillTask = nil
+        idleTask = nil
+        await server.close()
         eventContinuation.finish()
     }
 
     /// Asks the loop to run a cycle as soon as possible.
     public func wake() {
+        wakeIsQuiet = false
         if waiter != nil {
             resumeWaiter(with: true)
         } else {
@@ -95,28 +113,21 @@ public actor AccountSync {
         }
     }
 
-    /// The relay accepted the push connection: notices sent while it was down are lost, so recover now.
-    public func pushReady() {
-        pushConnected = true
-        wake()
-    }
-
-    /// The relay says the mailbox changed.
-    public func pushChanged() {
-        wake()
-    }
-
-    public func pushDisconnected() {
-        pushConnected = false
-    }
-
-    /// The quota governor's state changed: told to the footer.
-    func quotaChanged(_ state: QuotaWait) {
-        switch state {
-        case .none: emit(.waiting(.none))
-        case .slow: emit(.waiting(.slow))
-        case let .cooldown(remaining): emit(.waiting(.cooldown(until: clock.now().addingTimeInterval(remaining))))
+    /// IDLE saw the mailbox change: a quiet cycle (it shows itself only when it finds something).
+    func idleChanged() {
+        if waiter != nil {
+            wakeIsQuiet = true
+            resumeWaiter(with: true)
+        } else if !wakePending {
+            wakeIsQuiet = true
+            wakePending = true
         }
+    }
+
+    /// The network changed or the Mac woke: the connections are probably dead, so they are reopened, and a cycle runs now.
+    public func reconnect() async {
+        await server.close()
+        wake()
     }
 
     func emit(_ kind: SyncEvent.Kind) {
@@ -138,9 +149,12 @@ public actor AccountSync {
         while !Task.isCancelled {
             await syncNow(quiet: quiet)
             startPrefetch()
+            startIdle()
             let timeout = await nextTimeout()
             // Only the poll timer makes the next cycle quiet; a wake (an action, push, a refresh) is something the UI should see.
-            quiet = !(await waitForWake(timeout: timeout))
+            wakeIsQuiet = false
+            let woken = await waitForWake(timeout: timeout)
+            quiet = !woken || wakeIsQuiet
         }
     }
 
@@ -198,7 +212,7 @@ public actor AccountSync {
 
     // MARK: Cycle
 
-    /// One full round: upload queued actions, pull from Gmail, send what is due, wake snoozes, refresh contacts and the watch.
+    /// One full round: upload queued actions, pull from Gmail, send what is due, wake snoozes, refresh drafts.
     /// A call that arrives during a cycle makes it run again once. Returns whether the round finished without a failure.
     @discardableResult
     public func syncNow() async -> Bool {
@@ -315,18 +329,13 @@ public actor AccountSync {
         }
     }
 
-    /// Contacts, drafts and the push watch: slower rhythms that never fail the mail cycle.
+    /// Drafts: a slower rhythm that never fails the mail cycle.
     private func refreshSecondary() async {
         let now = clock.now()
-        if lastContactsSync.map({ now.timeIntervalSince($0) >= config.contactsInterval }) ?? true {
-            lastContactsSync = now
-            await syncContacts()
-        }
         if lastDraftsSync.map({ now.timeIntervalSince($0) >= config.draftsInterval }) ?? true {
             lastDraftsSync = now
             try? await pullDrafts()
         }
         try? await pushDrafts()
-        await renewWatchIfNeeded()
     }
 }

@@ -22,10 +22,6 @@ enum SettingsCapture {
         }
         return panes + [
             Scenario(name: "19-account-nodo") { $0.scope = .account(FixtureDataSource.nodo) },
-            Scenario(name: "21-filters-nodo") {
-                $0.scope = .account(FixtureDataSource.nodo)
-                $0.accountPage = .filters
-            },
             Scenario(name: "64-remove-account-alert", apply: { $0.scope = .account(FixtureDataSource.nodo) }, removeAlert: true),
             Scenario(name: "63-account-colour", apply: { $0.scope = .account(FixtureDataSource.nodo) }, customColour: true),
         ]
@@ -56,33 +52,10 @@ enum SettingsCapture {
         let store = try? MailStore.inMemory()
         let library = store.map(StoreLibrary.init(store:))
         if let library { await seed(library, preferences) }
-        let sentry = filter("sentry.io", words: "TokenExpiredError", skipInbox: true, label: "Incidents")
-        let invoice = filter(nil, subject: "invoice", markRead: true, label: "Invoices")
-        let admin = FixtureAccountAdmin(filters: [FixtureDataSource.nodo: [FilterItem(id: "f1", draft: sentry), FilterItem(id: "f2", draft: invoice)]])
+        let admin = FixtureAccountAdmin()
         let services = SettingsServices(library: library ?? SeededLibrary(), accounts: admin, ai: FixtureAISettings())
         let model = SettingsModel(preferences: preferences, colors: main.colors, services: services) { main.accounts }
-        model.filterCounts[FixtureDataSource.nodo] = 2
         return model
-    }
-
-    private static func filter(
-        _ from: String?,
-        words: String = "",
-        subject: String = "",
-        skipInbox: Bool = false,
-        markRead: Bool = false,
-        label: String
-    ) -> FilterDraft {
-        var draft = FilterDraft()
-        draft.from = from ?? ""
-        draft.hasWords = words
-        draft.subject = subject
-        draft.skipInbox = skipInbox
-        draft.markRead = markRead
-        draft.applyLabel = true
-        draft.labelID = "label-\(label.lowercased())"
-        draft.labelName = label
-        return draft
     }
 
     private static func seed(_ library: StoreLibrary, _ preferences: PreferencesStore) async {
@@ -118,7 +91,7 @@ enum SettingsCapture {
         let hosting: NSHostingView<AnyView>
         if scenario.removeAlert, let account = model.selectedAccount {
             // The sheet itself needs a live window: draw the alert over a dimmed Settings, as the sheet does.
-            let alert = RemoveAccountAlert(account: account, tint: model.tint(for: account.id), confirm: { _ in }, cancel: {})
+            let alert = RemoveAccountAlert(account: account, tint: model.tint(for: account.id), confirm: {}, cancel: {})
                 .clipShape(RoundedRectangle(cornerRadius: GNRadius.card, style: .continuous))
             hosting = NSHostingView(rootView: AnyView(content.overlay { Color.black.opacity(0.35).overlay { alert } }))
         } else {

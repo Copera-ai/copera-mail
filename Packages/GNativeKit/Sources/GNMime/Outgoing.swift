@@ -57,9 +57,6 @@ public struct BuiltMessage: Equatable, Sendable {
     public var raw: [UInt8]
     /// Message-ID in the header, without brackets.
     public var messageID: String
-
-    /// The `raw` field of `messages.send` and `drafts.create`.
-    public var base64URL: String { MessageReader.encodeBase64URL(raw) }
 }
 
 /// Builds RFC 5322 messages: multipart/mixed > multipart/alternative > (text/plain, multipart/related > (text/html, images)).

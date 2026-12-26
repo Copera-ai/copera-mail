@@ -15,23 +15,6 @@ final class LiveAccountAdmin: AccountAdmin {
         return services
     }
 
-    func filters(for account: AccountID) async throws -> [FilterItem] {
-        try await services().filters(for: account).map { FilterItem(id: $0.id, draft: $0.draft) }
-    }
-
-    func labels(for account: AccountID) async throws -> [LabelItem] {
-        try await services().settingsLabels(for: account).map { LabelItem(id: $0.id, name: $0.name) }
-    }
-
-    func saveFilter(_ draft: FilterDraft, replacing id: String?, for account: AccountID) async throws -> FilterItem {
-        let saved = try await services().saveFilter(draft, replacing: id, for: account)
-        return FilterItem(id: saved.id, draft: saved.draft)
-    }
-
-    func deleteFilter(id: String, for account: AccountID) async throws {
-        try await services().deleteFilter(id: id, for: account)
-    }
-
     func cacheUsage() async -> [CacheUsageItem] {
         guard let services = try? services(), let usage = try? await services.cacheUsage() else { return [] }
         return usage.map { CacheUsageItem(accountID: $0.accountID, bytes: $0.totalBytes) }
@@ -44,13 +27,24 @@ final class LiveAccountAdmin: AccountAdmin {
 
     func retryFailedActions() async { await (try? services())?.retryFailedActions() }
 
-    func testPush() async { await (try? services())?.postTestNotification() }
+    func testNotification() async { await (try? services())?.postTestNotification() }
 
-    func removeAccount(_ id: AccountID, revokeAccess: Bool) async throws {
-        try await services().removeAccount(id, revokeAccess: revokeAccess)
+    func removeAccount(_ id: AccountID) async throws {
+        try await services().removeAccount(id)
     }
+}
 
-    func reauthenticate(_ id: AccountID) async throws { try await services().reauthenticate(id) }
+/// "Update app password" on the account page: the new password is verified against Gmail, stored, and the account syncs again.
+@MainActor
+protocol AppPasswordUpdating: AnyObject {
+    func updateAppPassword(_ id: AccountID, password: String) async throws
+}
+
+extension LiveAccountAdmin: AppPasswordUpdating {
+    /// `AppServices` verifies the password (`AccountConnectorError` on failure), stores the credential and restarts the account's sync.
+    func updateAppPassword(_ id: AccountID, password: String) async throws {
+        try await services().updateAppPassword(id, password: AppPasswordInput.normalized(password))
+    }
 }
 
 enum AccountAdminError: Error {

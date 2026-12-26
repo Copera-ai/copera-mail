@@ -71,7 +71,7 @@ struct FixtureContacts: ContactSuggesting {
         guard !needle.isEmpty else { return [] }
         let found = FixtureComposer.people.filter { $0.displayName.lowercased().contains(needle) || $0.email.contains(needle) }
         return found.prefix(limit).enumerated().map { index, person in
-            ContactSuggestion(name: person.name, email: person.email, source: .contacts, score: Int64(100 - index))
+            ContactSuggestion(name: person.name, email: person.email, score: Int64(100 - index))
         }
     }
 }

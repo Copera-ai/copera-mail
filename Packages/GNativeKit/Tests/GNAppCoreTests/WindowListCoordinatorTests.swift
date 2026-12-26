@@ -23,7 +23,7 @@ import Testing
         #expect(before.count == 3 && before.allSatisfy { $0.key.accountID == accountA.id })
 
         // Mail arrives in B: the update names only B, and the window does not touch A's list or selection.
-        harness.gmail("bob@example.test").addMessage(thread: "b-new", id: "m-b-new", subject: "Fictitious hello", from: "dana@example.test")
+        harness.gmail("bob@example.test").addMessage(thread: "b01", subject: "Fictitious hello", from: "dana@example.test")
         // Updates are coalesced (SW-73): let the ones from adding the accounts go out before listening.
         try await Task.sleep(for: .milliseconds(250))
         let log = UpdateLog(source.updates())
@@ -45,7 +45,7 @@ import Testing
         let intent = try #require(await harness.services.handleNotificationResponse(action: "default", userInfo: note.payload.userInfo))
         await coordinator.apply(intent)
         #expect(selection.scope == .account(accountB.id))
-        #expect(selection.selected == [ThreadKey(accountID: accountB.id, threadID: "b-new")])
+        #expect(selection.selected == [ThreadKey(accountID: accountB.id, threadID: "b01")])
         #expect(selection.rows.allSatisfy { $0.key.accountID == accountB.id })
     }
 
@@ -61,7 +61,7 @@ import Testing
         }
         await coordinator.reload()
         #expect(selection.rows.count == 2)
-        harness.gmail("alice@example.test").addMessage(thread: "a-new", id: "m-a-new", subject: "Fictitious news", from: "dana@example.test")
+        harness.gmail("alice@example.test").addMessage(thread: "a01", subject: "Fictitious news", from: "dana@example.test")
         let syncA = try #require(await harness.services.sync(for: accountA.id))
         await syncA.syncNow()
         let reloaded = await coordinator.apply(DataSourceUpdate(changedAccounts: [accountA.id]))

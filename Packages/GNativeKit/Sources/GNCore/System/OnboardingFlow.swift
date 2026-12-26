@@ -7,7 +7,7 @@ public enum OnboardingStep: Int, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .welcome: "Welcome"
-        case .account: "Google account"
+        case .account: "Inboxes"
         case .notifications: "Notifications"
         case .defaultMail: "Default mail app"
         case .ready: "Ready"
@@ -15,12 +15,12 @@ public enum OnboardingStep: Int, CaseIterable, Sendable {
     }
 }
 
-/// The first-run flow as a state machine: no views, no system calls. "Waiting for browser…" is a state of the account step.
+/// The first-run flow as a state machine: no views, no system calls. "Connecting…" is a state of the account step.
 public struct OnboardingFlow: Equatable, Sendable {
     public enum Progress: Equatable, Sendable { case done, current, upcoming }
 
     public private(set) var step = OnboardingStep.welcome
-    public private(set) var isWaitingForBrowser = false
+    public private(set) var isConnecting = false
     public private(set) var isFinished = false
     public private(set) var accountEmail: String?
 
@@ -42,26 +42,26 @@ public struct OnboardingFlow: Equatable, Sendable {
         step = .account
     }
 
-    /// "Add Account": the browser opens and the step waits.
-    public mutating func beginSignIn() {
+    /// "Connect": the app password is being verified and the step waits.
+    public mutating func beginConnecting() {
         guard step == .account else { return }
-        isWaitingForBrowser = true
+        isConnecting = true
     }
 
-    /// "Cancel" while waiting.
-    public mutating func cancelSignIn() { isWaitingForBrowser = false }
+    /// "Cancel" while connecting.
+    public mutating func cancelConnecting() { isConnecting = false }
 
-    /// The sign-in finished: the account is here and the flow moves on.
+    /// The account is connected and the flow moves on.
     public mutating func accountAdded(email: String) {
         guard step == .account else { return }
         accountEmail = email
-        isWaitingForBrowser = false
+        isConnecting = false
         step = .notifications
     }
 
     /// "Not Now" on the account step leaves the flow without an account; on the next steps it skips that step.
     public mutating func skip() {
-        isWaitingForBrowser = false
+        isConnecting = false
         switch step {
         case .welcome, .account: isFinished = true
         case .notifications: step = .defaultMail

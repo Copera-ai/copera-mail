@@ -38,11 +38,10 @@ final class MainWindowModel {
     @ObservationIgnored var lastUndo: UndoToken?
     /// With real data, an empty account list means "No Accounts"; the fixtures never show it.
     private(set) var isLive = false
-    /// Why the real services could not start (for example, the OAuth client is not configured).
+    /// Why the real services could not start.
     private(set) var startupProblem: String?
-    var isSigningIn = false
-    /// Bumped on every new attempt and on Cancel, so a finished attempt never clears the state of a newer one.
-    @ObservationIgnored var signInGeneration = 0
+    /// Opens the add-inbox window (the onboarding's inbox step); set by `SystemIntegration`, which owns that window.
+    @ObservationIgnored var openAddInbox: @MainActor () -> Void = {}
     /// Raised when the list reaches its end; the next page is loading.
     private(set) var isLoadingMore = false
     /// The first page of the open mailbox is being fetched (the empty list shows "Loading" instead of "empty").

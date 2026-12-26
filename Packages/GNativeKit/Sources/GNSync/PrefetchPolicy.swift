@@ -17,7 +17,7 @@ public struct PrefetchPolicy: Sendable {
     public var quietPeriod: TimeInterval = 4
     /// How often a paused prefetch looks again.
     public var pollInterval: TimeInterval = 1
-    /// First wait after Google answers 403 or 429; doubles up to `maxBackoff`.
+    /// First wait after the server throttles; doubles up to `maxBackoff`.
     public var backoff: TimeInterval = 30
     public var maxBackoff: TimeInterval = 900
     /// Threads a fresh sync pulls in full, right away, before it announces them; a bigger catch-up leaves the bodies to the prefetch.

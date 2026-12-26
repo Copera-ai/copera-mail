@@ -92,15 +92,15 @@ import Testing
 
 @Suite struct OnboardingFlowTests {
     @Test func theStepsRunInTheDesignedOrder() {
-        #expect(OnboardingStep.allCases.map(\.title) == ["Welcome", "Google account", "Notifications", "Default mail app", "Ready"])
+        #expect(OnboardingStep.allCases.map(\.title) == ["Welcome", "Inboxes", "Notifications", "Default mail app", "Ready"])
         var flow = OnboardingFlow()
         #expect(flow.step == .welcome)
         flow.start()
         #expect(flow.step == .account)
-        flow.beginSignIn()
-        #expect(flow.isWaitingForBrowser && flow.step == .account)
+        flow.beginConnecting()
+        #expect(flow.isConnecting && flow.step == .account)
         flow.accountAdded(email: "lia@example.com")
-        #expect(flow.step == .notifications && !flow.isWaitingForBrowser && flow.accountEmail == "lia@example.com")
+        #expect(flow.step == .notifications && !flow.isConnecting && flow.accountEmail == "lia@example.com")
         flow.completeStep()
         #expect(flow.step == .defaultMail)
         flow.completeStep()
@@ -112,9 +112,9 @@ import Testing
     @Test func cancellingTheBrowserStaysOnTheAccountStep() {
         var flow = OnboardingFlow()
         flow.start()
-        flow.beginSignIn()
-        flow.cancelSignIn()
-        #expect(flow.step == .account && !flow.isWaitingForBrowser && !flow.isFinished)
+        flow.beginConnecting()
+        flow.cancelConnecting()
+        #expect(flow.step == .account && !flow.isConnecting && !flow.isFinished)
     }
 
     @Test func notNowSkipsTheStepsAfterTheAccountAndLeavesBeforeIt() {

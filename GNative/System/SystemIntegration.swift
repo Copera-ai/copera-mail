@@ -59,6 +59,7 @@ final class SystemIntegration {
         preferences.onChange = { [weak self] _ in self?.applyPreferences() }
         applyPreferences()
         registerCommands()
+        main.openAddInbox = { [weak self] in self?.showOnboarding(mode: .addInbox, remember: false) }
         keys.start()
         MailtoHandler.shared.install { [weak self] draft in self?.open(draft) }
         FocusFilterBridge.install { [weak self] visible in
@@ -122,8 +123,19 @@ final class SystemIntegration {
         let done = UserDefaults.standard.bool(forKey: Self.onboardingKey)
         guard OnboardingFlow.shouldShow(completedBefore: done, accountCount: main.accounts.count) else { return }
         onboardingHandled = true
-        onboarding.show(effects: LiveOnboardingEffects(main: main)) { _ in
-            UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+        showOnboarding(mode: .firstRun, remember: true)
+    }
+
+    /// The first-run flow, or the inbox step alone (the rail's +, the menu, the No Accounts screen). Both connect through the
+    /// services' own connector, so a connected account is stored and starts syncing.
+    private func showOnboarding(mode: OnboardingModel.Mode, remember: Bool) {
+        guard let services = main.services else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let effects = LiveOnboardingEffects(main: main, connector: services.accountConnector())
+            onboarding.show(effects: effects, mode: mode) { _ in
+                if remember { UserDefaults.standard.set(true, forKey: Self.onboardingKey) }
+            }
         }
     }
 
@@ -411,8 +423,6 @@ final class SystemIntegration {
         center.register(.includeOriginalAttachments, enabled: canInclude) { [composer] in
             if let model = composer.activeComposer { composer.attachOriginals(to: model) }
         }
-        let canFilter: @MainActor () -> Bool = { [main] in main.services != nil && main.focusedKey != nil }
-        center.register(.filterLikeThese, enabled: canFilter) { [weak self] in self?.filterLikeThese() }
         center.register(.insertTemplate, enabled: composerActive) { [weak self] in self?.activeSession?.requestTemplates() }
         center.register(.showFormatBar, enabled: composerActive) { [weak self] in self?.activeSession?.showsFormatBar.toggle() }
         let formats: [(FormatAction, EditorCommand)] = [
@@ -425,18 +435,6 @@ final class SystemIntegration {
         }
         center.register(.addLink, enabled: composerActive) { [weak self] in self?.activeSession?.addLink() }
         center.register(.clearFormatting, enabled: composerActive) { [weak self] in self?.activeSession?.controller.exec(.removeFormat) }
-    }
-
-    /// Settings › account › Filters with the editor filled from the sender and the subject.
-    private func filterLikeThese() {
-        guard let key = main.focusedKey else { return }
-        let content = main.activeConversation?.content
-        let message = content?.messages.last { !$0.sender.isMe } ?? content?.messages.last
-        let draft = FilterDraft.matching(senderEmail: message?.sender.email, subject: content?.subject ?? main.selection.rows.first { $0.key == key }?.subject)
-        FilterPrefill.shared.set(draft, for: key.accountID)
-        SettingsRouter.model?.scope = .account(key.accountID)
-        SettingsRouter.model?.accountPage = .filters
-        main.openSettingsWindow()
     }
 
     private static let helpLinks: [(HelpLink, String)] = [

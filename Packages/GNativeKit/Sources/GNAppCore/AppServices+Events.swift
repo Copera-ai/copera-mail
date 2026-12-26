@@ -38,7 +38,7 @@ extension AppServices {
             // A finished (or abandoned) download clears its count: the rest of the cycle shows plain "Syncing".
             progress[account] = done < total ? (done, total) : nil
             if done < total { noteSyncActivity(account) }
-            if done >= total || done % 10 == 0 { hub.publish([account]) }
+            hub.publish([account])
         case let .threadsChanged(threads):
             await retireNotifications(account: account, threads: Set(threads))
             await refreshBadge()
@@ -52,10 +52,6 @@ extension AppServices {
             hub.publish([account])
         case .labelsChanged, .snoozeWoke, .actionFailed:
             hub.publish([account])
-        case .contactsChanged:
-            break
-        case let .waiting(wait):
-            noteQuotaWait(wait, account: account)
         }
     }
 
@@ -67,7 +63,8 @@ extension AppServices {
         for message in messages {
             let id = "\(account.rawValue)|\(message.messageID)"
             let snippet = HTMLText.decodeSnippet(message.snippet)
-            let code = LoginCodeDetector.detect(subject: message.subject, text: snippet, sender: message.senderEmail)?.code
+            let codeText = message.bodyText.isEmpty ? snippet : message.bodyText
+            let code = LoginCodeDetector.detect(subject: message.subject, text: codeText, sender: message.senderEmail)?.code
             let title = message.senderName ?? message.senderEmail ?? "New message"
             let body = snippet.isEmpty ? message.subject : "\(message.subject)\n\(snippet)"
             let payload = NotificationPayload(accountID: account, mailbox: SystemLabel.inbox, threadID: message.threadID)
@@ -142,24 +139,6 @@ extension AppServices {
         }
     }
 
-    private func noteQuotaWait(_ wait: SyncEvent.Waiting, account: AccountID) {
-        quotaWaits[account] = wait == .none ? nil : (wait, Date())
-        if case let .cooldown(until) = wait { scheduleWaitingRefresh(account, at: until) }
-        hub.publish([account])
-    }
-
-    /// The cooldown ends without an event of its own: the window is asked to look at the footer again when it does.
-    private func scheduleWaitingRefresh(_ account: AccountID, at date: Date) {
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(date.timeIntervalSinceNow, 0) + 0.1))
-            await self?.republish(account)
-        }
-    }
-
-    private func republish(_ account: AccountID) {
-        hub.publish([account])
-    }
-
     private func expireSyncActivity(_ account: AccountID) {
         guard let last = syncActivity[account], Date().timeIntervalSince(last) >= configuration.syncStaleAfter else { return }
         GNLog.ui.error("footer: syncing dropped, no activity for \(self.configuration.syncStaleAfter, privacy: .public) s")
@@ -172,7 +151,7 @@ extension AppServices {
         case .loginExpired: return .signInExpired
         case .offline: return .offline
         case .syncing where lastSync[id] == nil: return .syncing
-        default: return lastSync[id] == nil && statuses[id] == nil && authenticators[id] != nil ? .syncing : .normal
+        default: return lastSync[id] == nil && statuses[id] == nil && launched.contains(id) ? .syncing : .normal
         }
     }
 
@@ -185,21 +164,7 @@ extension AppServices {
 
     /// The sidebar footer: syncing progress, offline, a failure, or the time of the last sync.
     public func aggregateStatus(now: Date = Date()) -> SyncStatus {
-        // A page load (`loadMore`) reports progress without a cycle, so an account with a count in flight is working too.
-        // Gmail's rate limit, or a long wait for the quota, tells the user why nothing moves. Both end by themselves; a wait whose end was lost
-        // is dropped after `syncStaleAfter` like any other "working" state.
-        var cooldown: Date?
-        var slow = false
-        for account in accounts {
-            guard let entry = quotaWaits[account.id] else { continue }
-            switch entry.wait {
-            case let .cooldown(until) where until > now: cooldown = max(cooldown ?? until, until)
-            case .slow where now.timeIntervalSince(entry.since) < configuration.syncStaleAfter: slow = true
-            default: break
-            }
-        }
-        if let cooldown { return .waiting(until: cooldown) }
-        if slow { return .waiting(until: nil) }
+        // The backfill reports progress without a cycle, so an account with a count in flight is working too.
         let working = accounts.filter { account in
             guard statuses[account.id] == .syncing || progress[account.id] != nil else { return false }
             return now.timeIntervalSince(syncActivity[account.id] ?? .distantPast) < configuration.syncStaleAfter

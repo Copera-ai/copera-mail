@@ -37,13 +37,6 @@ public struct MessageHeaders: Equatable, Sendable {
     public init() {}
 }
 
-/// Where the bytes of an inline image are.
-public enum ImageData: Equatable, Sendable {
-    case embedded([UInt8])
-    /// Must be downloaded with Gmail's `attachments.get`.
-    case remote(attachmentID: String)
-}
-
 /// An image the HTML references with `cid:`.
 public struct InlineImage: Equatable, Sendable {
     /// `Content-ID` without brackets: what follows `cid:` in the HTML.
@@ -52,9 +45,10 @@ public struct InlineImage: Equatable, Sendable {
     public var filename: String?
     public var size: Int
     public var partID: String
-    public var data: ImageData
+    /// The decoded bytes of the image.
+    public var data: [UInt8]
 
-    public init(contentID: String, contentType: String, filename: String?, size: Int, partID: String, data: ImageData) {
+    public init(contentID: String, contentType: String, filename: String?, size: Int, partID: String, data: [UInt8]) {
         self.contentID = contentID
         self.contentType = contentType
         self.filename = filename
@@ -72,19 +66,17 @@ public enum Disposition: Equatable, Sendable {
 
 /// Attachment metadata (the content stays out, so 25 MB files are not duplicated in memory).
 public struct Attachment: Equatable, Sendable {
-    /// Gmail's scheme: `""` is the root, `"0"` its first child, `"1.0"` the first child of the second child. Feeds `extractPart`.
+    /// Part path: `""` is the root, `"0"` its first child, `"1.0"` the first child of the second child. Feeds `extractPart`.
     public var partID: String
     public var filename: String?
     public var contentType: String
     public var size: Int
     public var disposition: Disposition
     public var contentID: String?
-    /// Gmail's `attachmentId` (only on messages read from the `full` format).
-    public var attachmentID: String?
 
     public init(
         partID: String, filename: String?, contentType: String, size: Int,
-        disposition: Disposition, contentID: String?, attachmentID: String?
+        disposition: Disposition, contentID: String?
     ) {
         self.partID = partID
         self.filename = filename
@@ -92,7 +84,6 @@ public struct Attachment: Equatable, Sendable {
         self.size = size
         self.disposition = disposition
         self.contentID = contentID
-        self.attachmentID = attachmentID
     }
 }
 
@@ -108,7 +99,7 @@ public struct CalendarPart: Equatable, Sendable {
     public var invite: CalendarInvite? { CalendarInvite(parsing: text) }
 }
 
-/// A message read and normalized; identical for `raw` and `full`.
+/// A message read and normalized.
 public struct MessageContent: Equatable, Sendable {
     public var headers = MessageHeaders()
     public var text: String?

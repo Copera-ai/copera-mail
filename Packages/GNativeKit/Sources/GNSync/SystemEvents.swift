@@ -29,7 +29,7 @@ public enum SystemEvents {
                 }
                 if path.status == .satisfied, previous != nil { continuation.yield(.networkChanged) }
             }
-            monitor.start(queue: DispatchQueue(label: "gnative.push.path"))
+            monitor.start(queue: DispatchQueue(label: "gnative.sync.path"))
             let wake = ObserverToken(NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
             ) { _ in continuation.yield(.macWoke) })

@@ -10,7 +10,7 @@ struct AccountRailView: View {
     var onAddView: () -> Void = {}
     var onDraftWithAI: () -> Void = {}
     var onOpenSettings: () -> Void = {}
-    var onSignIn: (RailAccount) -> Void = { _ in }
+    var onUpdatePassword: (RailAccount) -> Void = { _ in }
 
     @State private var hoverCard: AccountID?
     @State private var signInCard: AccountID?
@@ -162,9 +162,9 @@ struct AccountRailView: View {
             attachmentAnchor: .rect(.bounds),
             arrowEdge: .trailing
         ) {
-            SignInAgainCard(account: account, tint: tint) {
+            UpdatePasswordCard(account: account, tint: tint) {
                 signInCard = nil
-                onSignIn(account)
+                onUpdatePassword(account)
             }
         }
         .overlay(alignment: .top) {
@@ -178,7 +178,7 @@ struct AccountRailView: View {
         } isTargeted: { targeted in
             dropTarget = targeted ? account.id : (dropTarget == account.id ? nil : dropTarget)
         }
-        .contextMenu { AccountContextMenu(model: model, account: account, onSignIn: { onSignIn(account) }) }
+        .contextMenu { AccountContextMenu(model: model, account: account, onUpdatePassword: { onUpdatePassword(account) }) }
         .accessibilityLabel(account.name)
     }
 
@@ -316,7 +316,7 @@ struct ViewContextMenu: View {
     }
 }
 
-struct SignInAgainCard: View {
+struct UpdatePasswordCard: View {
     let account: RailAccount
     let tint: AccountTint
     let action: () -> Void
@@ -327,9 +327,9 @@ struct SignInAgainCard: View {
                 Circle().fill(tint.color).frame(width: 8, height: 8)
                 Text("\(account.name) · \(account.email)").font(GNFont.hint).foregroundStyle(GNToken.text2.color)
             }
-            Text("Google needs you to sign in again.").font(GNFont.title).foregroundStyle(GNToken.text.color)
-            Text("Sign in again to keep syncing.").font(GNFont.control).foregroundStyle(GNToken.text2.color)
-            Button("Sign in again", action: action).buttonStyle(GNPrimaryButtonStyle()).padding(.top, 4)
+            Text("Google needs a new app password.").font(GNFont.title).foregroundStyle(GNToken.text.color)
+            Text("Update the app password to keep syncing.").font(GNFont.control).foregroundStyle(GNToken.text2.color)
+            Button("Update app password", action: action).buttonStyle(GNPrimaryButtonStyle()).padding(.top, 4)
         }
         .padding(16)
         .frame(width: 300, alignment: .leading)
@@ -341,7 +341,7 @@ struct SignInAgainCard: View {
 struct AccountContextMenu: View {
     let model: MainWindowModel
     let account: RailAccount
-    let onSignIn: () -> Void
+    let onUpdatePassword: () -> Void
 
     var body: some View {
         Text(account.name)
@@ -357,7 +357,7 @@ struct AccountContextMenu: View {
                 Button(entry.name) { model.colors.setTint(entry.tint, for: account.id.rawValue) }
             }
         }
-        if account.connection == .signInExpired { Button("Sign in again", action: onSignIn) }
+        if account.connection == .signInExpired { Button("Update app password", action: onUpdatePassword) }
         Divider()
         Button("Remove Account…", role: .destructive) {}
     }

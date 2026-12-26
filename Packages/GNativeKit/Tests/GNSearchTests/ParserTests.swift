@@ -231,7 +231,7 @@ struct ParserTests {
         let inputs = [
             "((((((", "))))))", "{{{{", "}}}}", "\"", "\"\"\"", "-", "--", "---a", "-(-(-(", ":", "::", "from:from:", "from:(((",
             "OR OR OR", "AND", "-OR", "a:(b:(c:(d)))", "\u{201C}", "(\"", "{\"", "subject:\"", "-\"", "🙂", "from:🙂", "(-)", "{-}",
-            "(a OR)", "{a OR}",
+            "(a OR)", "{a OR}"
         ]
         for input in inputs { _ = QueryParser.parseWithDiagnostics(input) }
     }

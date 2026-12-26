@@ -1,6 +1,5 @@
 import Foundation
 import GNCore
-import GNGmail
 import GNStore
 import os
 
@@ -38,19 +37,13 @@ extension AccountSync {
 
     // MARK: Worker
 
-    /// Downloads, in the background lane, the full threads the store has without bodies: unread Inbox first, then the rest of the Inbox, then
+    /// Downloads, in the background, the full messages the store has without bodies: unread Inbox first, then the rest of the Inbox, then
     /// the other mailboxes. Ends when nothing is left, the setting is off, the machine is offline or low on power, or the cache is full.
     private func runPrefetch() async {
         let policy = config.prefetch
         var failures = 0
         while !Task.isCancelled {
             guard await prefetchPermitted() else { return }
-            // After Gmail's rate limit the prefetch stays away for minutes; the first call after the cooldown is the user's.
-            let pause = await client.backgroundPauseRemaining
-            if pause > 0 {
-                try? await clock.sleep(min(pause, 30))
-                continue
-            }
             if isForegroundActive() {
                 try? await clock.sleep(policy.pollInterval)
                 continue
@@ -74,22 +67,13 @@ extension AccountSync {
             } catch {
                 if Task.isCancelled { return }
                 GNLog.prefetch.error("batch failed: \(logText(error), privacy: .public)")
-                guard let gmail = error as? GmailError else {
-                    prefetchSkipped.formUnion(ids)
-                    continue
-                }
-                // Turned away by the quota (a rate limit is on): not the threads' fault, so they are not skipped.
-                if case .quotaTimeout = gmail {
-                    try? await clock.sleep(policy.pollInterval)
-                    continue
-                }
-                switch gmail.failure {
+                switch SyncFailure(error) {
                 case .rateLimited:
                     failures += 1
                     try? await clock.sleep(backoff(policy.backoff, policy.maxBackoff, failures))
-                case .neverSent:
+                case .offline, .loginExpired:
                     return
-                case .ambiguous, .permanent:
+                case .transient, .permanent:
                     prefetchSkipped.formUnion(ids)
                 }
             }
@@ -107,35 +91,25 @@ extension AccountSync {
         return true
     }
 
-    /// A cycle, a page load or an opening conversation is running, or the user just scrolled.
+    /// A cycle, a conversation opening or a page load is running, or the user just scrolled.
     private func isForegroundActive() -> Bool {
         if cycleRunning || foregroundBusy > 0 { return true }
         if let last = lastUserActivity, clock.now().timeIntervalSince(last) < config.prefetch.quietPeriod { return true }
         return false
     }
 
-    /// `threads.get` in full for each id, a few at a time, in the background quota lane; written to the store as they land.
-    /// Returns the ids stored.
-    private func fetchInBackground(_ ids: [String]) async throws -> [String] {
-        let client = self.client
-        var stored: [String] = []
-        var next = 0
-        try await withThrowingTaskGroup(of: GmailThread?.self) { group in
-            func launch() {
-                guard next < ids.count else { return }
-                let id = ids[next]
-                next += 1
-                group.addTask {
-                    try await QuotaLane.$current.withValue(.background) { try await Self.fetchThread(client, id: id, format: .full)?.0 }
-                }
-            }
-            for _ in 0..<min(config.prefetch.concurrency, ids.count) { launch() }
-            while let result = try await group.next() {
-                if let thread = result, try await store(thread: thread, full: true) { stored.append(thread.id) }
-                launch()
+    /// Reads the bodies of the threads' messages that have none (`UID FETCH BODY.PEEK[]`, a few messages per command), writing each to the
+    /// store as it lands. Returns the ids of the threads that now have all they could get.
+    private func fetchInBackground(_ threadIDs: [String]) async throws -> [String] {
+        var wanted: [String: String] = [:]
+        for thread in threadIDs {
+            for message in try await store.messages(accountID: accountID, threadID: thread)
+            where try await store.body(accountID: accountID, messageID: message.id, format: .full) == nil {
+                wanted[message.id] = thread
             }
         }
-        try await reapplyPendingOperations()
-        return stored
+        let stored = Set(try await downloadBodies(messageIDs: Array(wanted.keys)))
+        let incomplete = Set(wanted.filter { !stored.contains($0.key) }.map(\.value))
+        return threadIDs.filter { !incomplete.contains($0) }
     }
 }

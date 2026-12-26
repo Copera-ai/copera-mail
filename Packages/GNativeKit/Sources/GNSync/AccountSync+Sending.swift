@@ -1,12 +1,12 @@
 import Foundation
 import GNCore
-import GNGmail
+import GNImap
 import GNMime
 import GNStore
 
 struct SentRef {
     var id: String
-    var threadId: String?
+    var threadID: String?
 }
 
 extension AccountSync {
@@ -86,11 +86,16 @@ extension AccountSync {
             try await store.beginAttempt(sendID: item.id, now: clock.now())
             emitSend(item, .sending)
             if item.isUncertain, let found = try await findSent(item) {
-                try await finishSent(item, messageID: found.id, threadID: found.threadId ?? item.threadID ?? found.id)
+                try await finishSent(item, messageID: found.id, threadID: found.threadID ?? item.threadID ?? found.id)
                 return
             }
-            let sent = try await client.sendMessage(rfc822: item.mime, threadId: item.threadID)
-            try await finishSent(item, messageID: sent.id, threadID: sent.threadId ?? item.threadID ?? sent.id)
+            guard let account = try await store.account(id: accountID) else { throw SyncError.accountNotFound }
+            let recipients = Self.recipients(of: item.mime)
+            // Gmail files the copy in Sent by itself. Bcc stays in the envelope, never in the message the recipients get.
+            let data = Data(MessageHeaderEditor.removing([UInt8](item.mime), name: "Bcc"))
+            try await submitter.send(sender: account.email, recipients: recipients, data: data)
+            let sent = await waitForSent(item)
+            try await finishSent(item, messageID: sent?.id ?? item.messageIDHeader, threadID: sent?.threadID ?? item.threadID ?? item.messageIDHeader)
         } catch {
             await handleSendFailure(error, item)
         }
@@ -108,8 +113,8 @@ extension AccountSync {
                 try await store.requeueSend(id: item.id, sendAt: retry, error: nil, uncertain: item.isUncertain, refundAttempt: true, now: now)
                 emitSend(item, .waiting(retryAt: retry))
                 setStatus(.offline(lastSync: lastSync))
-            case let .rateLimited(retryAfter):
-                let retry = now.addingTimeInterval(max(retryAfter ?? 0, config.sendBackoff))
+            case .rateLimited:
+                let retry = now.addingTimeInterval(config.sendBackoff)
                 try await store.requeueSend(id: item.id, sendAt: retry, error: failure.message, uncertain: item.isUncertain, refundAttempt: true, now: now)
                 emitSend(item, .waiting(retryAt: retry))
             case .transient where attempts < config.maxSendAttempts:
@@ -139,8 +144,6 @@ extension AccountSync {
         let scheduled = try await store.scheduledSends(accountID: accountID).first { $0.draftID == item.draftID }
         let late = scheduled.map { clock.now().timeIntervalSince($0.sendAt) > config.lateSendThreshold } ?? false
         if scheduled != nil { try await store.removeScheduled(accountID: accountID, draftID: item.draftID) }
-        // The sent message enters the store (Sent, and its thread); a failure here is repaired by the next history pass.
-        _ = try? await download(threadIDs: [threadID])
         await dropDraft(item.draftID)
         let recipients = ["To", "Cc", "Bcc"].compactMap { MessageHeaderEditor.value([UInt8](item.mime), name: $0) }
             .flatMap { GNMime.Mailbox.parseList($0) }.map { EmailAddress(name: $0.name, email: $0.address) }
@@ -152,37 +155,38 @@ extension AccountSync {
     /// The draft a message was sent from goes away, here and (if it was uploaded) on Gmail.
     private func dropDraft(_ draftID: String) async {
         guard let draft = try? await store.draft(accountID: accountID, id: draftID) else { return }
-        if let remote = draft.remoteID { try? await client.deleteDraft(id: remote) }
+        if let remote = draft.remoteID, let decimal = HeaderMapping.decimalID(ofHex: remote),
+           let uids = try? await server.search(mailbox: names.drafts, criteria: "X-GM-MSGID \(decimal)") {
+            try? await server.deleteMessages(mailbox: names.drafts, uids: uids)
+        }
         try? await store.deleteDraft(accountID: accountID, id: draftID)
     }
 
     // MARK: Looking in Sent
 
-    /// Finds an earlier attempt of this send in Sent: by `rfc822msgid:`, then by the `X-Gnative-Send-Id` or Message-ID header of
-    /// the messages sent since a minute before the first attempt, and last by equal subject and recipients (better not to duplicate).
-    private func findSent(_ item: OutboxSend) async throws -> SentRef? {
-        let byID = try await client.listMessages(ListParams(query: "rfc822msgid:\(item.messageIDHeader)", labelIds: [SystemLabel.sent], maxResults: 1))
-        if let hit = byID.messages.first { return SentRef(id: hit.id, threadId: hit.threadId) }
-        let since = Int(max((item.firstAttemptAt ?? clock.now()).timeIntervalSince1970 - 60, 0))
-        let list = try await client.listMessages(ListParams(query: "in:sent after:\(since)", maxResults: 100))
-        guard !list.messages.isEmpty else { return nil }
-        let candidates = try await client.batchGetMessages(ids: list.messages.map(\.id), format: .metadata)
-        let subject = MessageHeaderEditor.value([UInt8](item.mime), name: "Subject") ?? ""
-        let to = Self.addresses(MessageHeaderEditor.value([UInt8](item.mime), name: "To") ?? "")
-        var fallback: SentRef?
-        for case let .success(message) in candidates {
-            let ref = SentRef(id: message.id, threadId: message.threadId)
-            let header = message.payload?.header
-            if header?(MessageHeaderEditor.sendIDHeader)?.trimmingCharacters(in: .whitespaces) == item.token
-                || header?("Message-ID")?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")) == item.messageIDHeader {
-                return ref
-            }
-            if fallback == nil, header?("Subject") == subject, Self.addresses(header?("To") ?? "") == to { fallback = ref }
+    /// The Sent copy Gmail made of a message: Gmail files it a moment after SMTP accepts it, so the search is repeated a few times.
+    /// Whatever is found is stored at once, so the conversation shows the sent message without waiting for a cycle.
+    private func waitForSent(_ item: OutboxSend) async -> SentRef? {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await clock.sleep(1.5) }
+            if let found = try? await findSent(item) { return found }
         }
-        return fallback
+        return nil
     }
 
-    private static func addresses(_ header: String) -> Set<String> {
-        Set(GNMime.Mailbox.parseList(header).map { $0.address.lowercased() })
+    /// Finds an earlier attempt of this send in All Mail by its Message-ID header (`rfc822msgid:`); stores it when found.
+    private func findSent(_ item: OutboxSend) async throws -> SentRef? {
+        let uids = try await server.search(mailbox: names.allMail, gmRaw: "rfc822msgid:\(item.messageIDHeader)")
+        guard let uid = uids.last else { return nil }
+        let data = try await server.fetchHeaders(mailbox: names.allMail, uidSets: ["\(uid)"])
+        guard let record = data.compactMap({ HeaderMapping.record(from: $0, inAllMail: true) }).first else { return nil }
+        _ = try await store.upsertHeaders(accountID: accountID, records: [record])
+        return SentRef(id: record.messageID, threadID: record.threadID)
+    }
+
+    /// Every To, Cc and Bcc address of a message, for the SMTP envelope.
+    static func recipients(of mime: Data) -> [String] {
+        ["To", "Cc", "Bcc"].compactMap { MessageHeaderEditor.value([UInt8](mime), name: $0) }
+            .flatMap { GNMime.Mailbox.parseList($0) }.map(\.address)
     }
 }
