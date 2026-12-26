@@ -37,12 +37,14 @@ func kindName(_ kind: SyncEvent.Kind) -> (String, Int) {
 
 let usage = """
 usage: gnative-probe [--watch]
+       gnative-probe imap <email> [--backfill N] [--idle SECONDS]   (IMAP spike, see ImapProbe.swift)
   (no flags)  log in with ONE test account (browser), run the initial sync, print counts only
   --watch     same, then keep the push connection and print events (kind, account, count)
   -h, --help  print this text and exit
 The account must be listed in ~/.config/gnative/test-accounts.toml.
 """
 let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "imap" { await runImapProbe(arguments: Array(arguments.dropFirst())) }
 if arguments.contains("--help") || arguments.contains("-h") {
     say(usage)
     exit(0)

@@ -22,6 +22,7 @@ let package = Package(
         .library(name: "GNAvatar", targets: ["GNAvatar"]),
         .library(name: "GNWeb", targets: ["GNWeb"]),
         .library(name: "GNAppCore", targets: ["GNAppCore"]),
+        .library(name: "GNImap", targets: ["GNImap"]),
         .executable(name: "gnative-probe", targets: ["gnative-probe"]),
     ],
     dependencies: [
@@ -39,6 +40,7 @@ let package = Package(
         .target(name: "GNPush", dependencies: [], swiftSettings: swiftSettings),
         .target(name: "GNAI", dependencies: ["GNCore"], swiftSettings: swiftSettings),
         .target(name: "GNAvatar", dependencies: ["GNCore"], swiftSettings: swiftSettings),
+        .target(name: "GNImap", dependencies: [], swiftSettings: swiftSettings),
         .target(
             name: "GNWeb",
             dependencies: ["GNCore"],
@@ -51,7 +53,7 @@ let package = Package(
             dependencies: ["GNCore", "GNDesign", "GNStore", "GNGmail", "GNAuth", "GNSync", "GNSearch", "GNPush", "GNMime"],
             swiftSettings: swiftSettings
         ),
-        .executableTarget(name: "gnative-probe", dependencies: ["GNAppCore", "GNAuth", "GNGmail", "GNStore", "GNSync", "GNCore"], swiftSettings: swiftSettings),
+        .executableTarget(name: "gnative-probe", dependencies: ["GNAppCore", "GNAuth", "GNGmail", "GNImap", "GNStore", "GNSync", "GNCore"], swiftSettings: swiftSettings),
         .testTarget(name: "GNCoreTests", dependencies: ["GNCore"], swiftSettings: swiftSettings),
         .testTarget(name: "GNDesignTests", dependencies: ["GNDesign"], swiftSettings: swiftSettings),
         .testTarget(name: "GNStoreTests", dependencies: ["GNStore"], swiftSettings: swiftSettings),
@@ -62,6 +64,7 @@ let package = Package(
         .testTarget(name: "GNSearchTests", dependencies: ["GNSearch", "GNStore", "GNCore", "GNGmail"], swiftSettings: swiftSettings),
         .testTarget(name: "GNPushTests", dependencies: ["GNPush"], swiftSettings: swiftSettings),
         .testTarget(name: "GNAITests", dependencies: ["GNAI"], swiftSettings: swiftSettings),
+        .testTarget(name: "GNImapTests", dependencies: ["GNImap"], swiftSettings: swiftSettings),
         .testTarget(name: "GNAvatarTests", dependencies: ["GNAvatar"], swiftSettings: swiftSettings),
         .testTarget(name: "GNWebTests", dependencies: ["GNWeb"], swiftSettings: swiftSettings),
         .testTarget(
