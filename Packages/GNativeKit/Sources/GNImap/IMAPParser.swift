@@ -200,8 +200,33 @@ struct IMAPCursor {
             let name = values[2].text.map(ModifiedUTF7.decode) ?? ""
             return .list(IMAPListEntry(attributes: attributes.compactMap(\.text), delimiter: values[1].text, name: name))
         case "ESEARCH": return .esearch(try parseESearch(values))
+        case "STATUS": return .mailboxStatus(try parseMailboxStatus(values))
         default: return .other(keyword: keyword, values: values)
         }
+    }
+
+    private static func parseMailboxStatus(_ values: [IMAPValue]) throws(IMAPParseFailure) -> IMAPMailboxCounts {
+        guard values.count == 2, let name = values[0].text, let items = values[1].items, items.count % 2 == 0 else {
+            throw .invalid("malformed STATUS")
+        }
+        var counts = IMAPMailboxCounts(name: ModifiedUTF7.decode(name))
+        var index = 0
+        while index < items.count {
+            let key = items[index].text?.uppercased() ?? ""
+            let number = items[index + 1].text.flatMap { UInt64($0) }
+            index += 2
+            guard let number else { continue }
+            switch key {
+            case "MESSAGES": counts.messages = Int(exactly: number)
+            case "RECENT": counts.recent = Int(exactly: number)
+            case "UNSEEN": counts.unseen = Int(exactly: number)
+            case "UIDNEXT": counts.uidNext = UInt32(exactly: number)
+            case "UIDVALIDITY": counts.uidValidity = UInt32(exactly: number)
+            case "HIGHESTMODSEQ": counts.highestModSeq = number
+            default: break
+            }
+        }
+        return counts
     }
 
     private static func parseESearch(_ values: [IMAPValue]) throws(IMAPParseFailure) -> IMAPESearch {
@@ -234,7 +259,7 @@ struct IMAPCursor {
         return result
     }
 
-    private static func expandSet(_ set: String) throws(IMAPParseFailure) -> [UInt32] {
+    static func expandSet(_ set: String) throws(IMAPParseFailure) -> [UInt32] {
         var numbers: [UInt32] = []
         for part in set.split(separator: ",") {
             let bounds = part.split(separator: ":")
@@ -267,6 +292,15 @@ public struct IMAPResponseReader: Sendable {
 
     public mutating func append(_ bytes: some Sequence<UInt8>) {
         buffer.append(contentsOf: bytes)
+    }
+
+    /// Everything received but not yet parsed, removed from the reader. Used when the stream switches to compression.
+    public mutating func takeRemainder() -> [UInt8] {
+        let rest = start < buffer.count ? Array(buffer[start...]) : []
+        buffer.removeAll(keepingCapacity: true)
+        start = 0
+        retryAt = 0
+        return rest
     }
 
     /// The next complete response, or nil when more bytes are needed. Throws `protocolViolation` for malformed input.

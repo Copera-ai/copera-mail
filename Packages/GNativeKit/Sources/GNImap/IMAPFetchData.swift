@@ -80,6 +80,15 @@ enum IMAPDate {
         return calendar
     }()
 
+    /// APPEND date-time in UTC: `26-Dec-2026 10:00:00 +0000`.
+    static func format(_ date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(
+            format: "%02d-%@-%04d %02d:%02d:%02d +0000",
+            parts.day ?? 1, months[(parts.month ?? 1) - 1].capitalized, parts.year ?? 1970, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0
+        )
+    }
+
     static func parse(_ text: String) -> Date? {
         let parts = text.split(separator: " ", omittingEmptySubsequences: true)
         guard parts.count == 3 else { return nil }

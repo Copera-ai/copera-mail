@@ -9,45 +9,91 @@ public struct IMAPCommandResult: Sendable, Equatable {
     public var untagged: [IMAPResponse]
 }
 
-/// One IMAP connection. Commands run one at a time (tagged, with continuation handling and a timeout); responses are read by a
-/// background task and routed here. Never logs command text, so credentials cannot leak.
+/// One IMAP connection. Several tagged commands can be in flight at once (pipelining): they are written in submission order,
+/// answered by tag, and the untagged responses that arrive before a command's tagged completion belong to the oldest command
+/// still in flight (servers execute pipelined commands in order). IDLE, COMPRESS and `connect` are exclusive: they wait for the
+/// pipeline to drain. Responses are read by a background task and routed here. Never logs command text, so credentials cannot leak.
 public actor IMAPConnection {
-    private enum Kind {
-        case greeting
-        case command
-        case idle
+    /// How a finished command reports back.
+    enum Delivery {
+        case continuation(CheckedContinuation<IMAPCommandResult, any Error>)
+        case batch(Int)
     }
 
-    private struct Pending {
+    struct Pending {
         let tag: String
-        let kind: Kind
+        /// Literal continuations still to send (every synchronizing literal ends a chunk).
         var chunks: [[UInt8]]
         var untagged: [IMAPResponse] = []
-        var result: CheckedContinuation<IMAPCommandResult, any Error>?
+        var delivery: Delivery?
+        var exclusive = false
+        var compress = false
+        var timeout: Task<Void, Never>?
+        var isIdle = false
         var idleReady: CheckedContinuation<Void, any Error>?
         var idleSink: AsyncStream<IMAPEvent>.Continuation?
         var doneSent = false
     }
 
+    /// A stream of pipelined FETCH commands that is topped up as completions arrive.
+    struct Batch {
+        var prefix: String
+        var items: String
+        var sets: [String]
+        var changedSince: UInt64?
+        var window: Int
+        var nextIndex = 0
+        var outstanding = 0
+        var failed = false
+        var sink: AsyncThrowingStream<IMAPFetchData, any Error>.Continuation
+    }
+
+    let commandTimeout: Duration
+    let logger = Logger(subsystem: "dev.christiancuri.gnative", category: "imap")
+
     private let transport: any IMAPTransport
-    private let commandTimeout: Duration
-    private let logger = Logger(subsystem: "dev.christiancuri.gnative", category: "imap")
+    private let outbound: AsyncStream<[UInt8]>
+    private let outboundSink: AsyncStream<[UInt8]>.Continuation
 
     private var reader = IMAPResponseReader()
     private var readTask: Task<Void, Never>?
-    private var idleTimer: Task<Void, Never>?
-    private var doneTimer: Task<Void, Never>?
-    private var pending: Pending?
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var busy = false
+    private var writeTask: Task<Void, Never>?
+    var idleTimer: Task<Void, Never>?
+    var doneTimer: Task<Void, Never>?
     private var started = false
     private var earlyGreeting: IMAPCommandResult?
+    private var greetingWaiter: CheckedContinuation<IMAPCommandResult, any Error>?
     private var greetingSeen = false
-    private var closedError: IMAPError?
+    var closedError: IMAPError?
     private var tagCounter = 0
 
+    var inflight: [String: Pending] = [:]
+    /// Tags in submission order; the head receives the untagged responses.
+    private var order: [String] = []
+    /// The tag of a command whose literal is being sent: nothing else may be written until it is complete.
+    private var literalOwner: String?
+    private var backlog: [(tag: String, chunks: [[UInt8]])] = []
+    var exclusiveHeld = false
+    private var exclusiveWaiting = 0
+    private var gateWaiters: [CheckedContinuation<Void, Never>] = []
+    var idleTag: String?
+    var idleStopRequested = false
+
+    var batches: [Int: Batch] = [:]
+    var batchCounter = 0
+
+    private var inflater: RawInflater?
+    private var deflating = false
+    private var compressionSwitchPending = false
+
     /// Server capabilities seen so far (greeting, LOGIN response code or CAPABILITY command).
-    public private(set) var capabilities: [String] = []
+    public internal(set) var capabilities: [String] = []
+
+    /// True once the connection failed or was closed; every later command throws.
+    public var isClosed: Bool { closedError != nil }
+
+    /// True after COMPRESS DEFLATE was accepted.
+    public var isCompressed: Bool { deflating }
 
     public init(host: String = "imap.gmail.com", port: UInt16 = 993, commandTimeout: Duration = .seconds(30)) {
         self.init(transport: NWTransport(host: host, port: port), commandTimeout: commandTimeout)
@@ -56,6 +102,7 @@ public actor IMAPConnection {
     init(transport: any IMAPTransport, commandTimeout: Duration = .seconds(30)) {
         self.transport = transport
         self.commandTimeout = commandTimeout
+        (outbound, outboundSink) = AsyncStream<[UInt8]>.makeStream(bufferingPolicy: .unbounded)
     }
 
     // MARK: Lifecycle
@@ -75,12 +122,23 @@ public actor IMAPConnection {
         } catch {
             throw closedError ?? error
         }
+        startWriting()
         startReading()
         let greeting: IMAPCommandResult
         if let early = earlyGreeting {
             greeting = early
         } else {
-            greeting = try await suspend(tag: "", kind: .greeting, chunks: [], first: nil)
+            do {
+                greeting = try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<IMAPCommandResult, any Error>) in
+                    if let closedError {
+                        waiter.resume(throwing: closedError)
+                    } else {
+                        greetingWaiter = waiter
+                    }
+                }
+            } catch {
+                throw Self.map(error)
+            }
         }
         guard greeting.status != .bye else { throw .connection("server refused the connection") }
         if case let .capability(names)? = greeting.code { capabilities = names }
@@ -97,235 +155,126 @@ public actor IMAPConnection {
         failConnection(.connection("closed"))
     }
 
-    // MARK: Commands
-
-    public func capability() async throws(IMAPError) -> [String] {
-        let result = try await executeChecked(IMAPCommandBuilder("CAPABILITY"))
-        for case let .capability(names) in result.untagged {
-            capabilities = names
-        }
-        return capabilities
-    }
-
-    /// LOGIN with proper quoting (a literal for non-ASCII). A refusal surfaces as `authenticationFailed`.
-    public func login(user: String, password: String) async throws(IMAPError) {
-        var command = IMAPCommandBuilder("LOGIN")
-        command.appendString(user)
-        command.appendString(password)
-        let result = try await execute(command)
-        switch result.status {
-        case .ok:
-            if case let .capability(names)? = result.code { capabilities = names }
-        case .no, .bad:
-            throw .authenticationFailed(result.text)
-        default:
-            throw .protocolViolation("unexpected LOGIN status")
-        }
-    }
-
-    public func enable(_ extensionName: String) async throws(IMAPError) {
-        _ = try await executeChecked(IMAPCommandBuilder("ENABLE " + extensionName))
-    }
-
-    /// LIST "" "*": every mailbox with its attributes (Gmail includes the SPECIAL-USE ones, for example `\\All`).
-    public func listMailboxes() async throws(IMAPError) -> [IMAPListEntry] {
-        var command = IMAPCommandBuilder("LIST")
-        command.appendString("")
-        command.appendString("*")
-        let result = try await executeChecked(command)
-        return result.untagged.compactMap { if case let .list(entry) = $0 { entry } else { nil } }
-    }
-
-    public func select(_ mailbox: String, readOnly: Bool = false) async throws(IMAPError) -> IMAPMailboxStatus {
-        var command = IMAPCommandBuilder(readOnly ? "EXAMINE" : "SELECT")
-        command.appendMailbox(mailbox)
-        let result = try await executeChecked(command)
-        var status = IMAPMailboxStatus(readOnly: readOnly)
-        for response in result.untagged {
-            switch response {
-            case let .exists(count): status.exists = count
-            case let .recent(count): status.recent = count
-            case let .flags(flags): status.flags = flags
-            case let .status(_, code, _): status.apply(code)
-            default: break
-            }
-        }
-        status.apply(result.code)
-        return status
-    }
-
-    /// UID FETCH `set` (`items`) [(CHANGEDSINCE n)]. `items` is the raw item list, for example `UID FLAGS`.
-    public func uidFetch(set: String, items: String, changedSince: UInt64? = nil) async throws(IMAPError) -> [IMAPFetchData] {
-        var command = IMAPCommandBuilder("UID FETCH " + set + " (" + items + ")")
-        if let changedSince { command.append(" (CHANGEDSINCE \(changedSince))") }
-        let result = try await executeChecked(command)
-        return result.untagged.compactMap { if case let .fetch(data) = $0 { data } else { nil } }
-    }
-
-    /// FETCH by message sequence numbers (`set` such as `43501:44000`); useful for "the newest N" without a SEARCH.
-    public func fetch(sequenceSet set: String, items: String) async throws(IMAPError) -> [IMAPFetchData] {
-        let result = try await executeChecked(IMAPCommandBuilder("FETCH " + set + " (" + items + ")"))
-        return result.untagged.compactMap { if case let .fetch(data) = $0 { data } else { nil } }
-    }
-
-    /// UID SEARCH with raw criteria (`ALL`, `UID 100:*`, `SINCE 1-Jan-2026`).
-    public func uidSearch(_ criteria: String) async throws(IMAPError) -> [UInt32] {
-        try await search(IMAPCommandBuilder("UID SEARCH " + criteria))
-    }
-
-    /// UID SEARCH X-GM-RAW with the query sent as a UTF-8 literal when it is not plain ASCII.
-    public func uidSearch(gmRaw query: String) async throws(IMAPError) -> [UInt32] {
-        var command = IMAPCommandBuilder("UID SEARCH X-GM-RAW")
-        command.appendString(query)
-        return try await search(command)
-    }
-
-    private func search(_ command: IMAPCommandBuilder) async throws(IMAPError) -> [UInt32] {
-        let result = try await executeChecked(command)
-        var uids: [UInt32] = []
-        for response in result.untagged {
-            switch response {
-            case let .search(numbers): uids.append(contentsOf: numbers)
-            case let .esearch(entry): uids.append(contentsOf: entry.all)
-            default: break
-            }
-        }
-        return uids
-    }
-
-    // MARK: IDLE
-
-    /// Starts IDLE and returns the stream of unsolicited events (EXISTS, EXPUNGE, FETCH, RECENT). The stream ends after
-    /// `stopIdle()`, when `maxDuration` elapses (RFC 2177 asks for a refresh before 29 minutes) or when the connection drops.
-    /// While IDLE runs no other command can be sent.
-    public func idle(maxDuration: Duration = .seconds(25 * 60)) async throws(IMAPError) -> AsyncStream<IMAPEvent> {
-        try await acquire()
-        let tag = nextTag()
-        let (stream, sink) = AsyncStream<IMAPEvent>.makeStream(bufferingPolicy: .unbounded)
-        let timeoutTask = Task { [commandTimeout] in
-            try? await Task.sleep(for: commandTimeout)
-            guard !Task.isCancelled else { return }
-            self.timedOut(tag: tag)
-        }
-        defer { timeoutTask.cancel() }
-        do {
-            try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, any Error>) in
-                pending = Pending(tag: tag, kind: .idle, chunks: [], idleReady: ready, idleSink: sink)
-                write(Array("\(tag) IDLE\r\n".utf8))
-            }
-        } catch {
-            release()
-            sink.finish()
-            throw Self.map(error)
-        }
-        idleTimer = Task {
-            try? await Task.sleep(for: maxDuration)
-            guard !Task.isCancelled else { return }
-            self.stopIdle(tag: tag)
-        }
-        sink.onTermination = { [weak self] _ in
-            Task { await self?.stopIdle(tag: tag) }
-        }
-        return stream
-    }
-
-    /// Ends the running IDLE (sends DONE). No-op when no IDLE is running.
-    public func stopIdle() {
-        stopIdle(tag: nil)
-    }
-
-    private func stopIdle(tag: String?) {
-        guard var current = pending, current.kind == .idle, current.idleReady == nil, !current.doneSent else { return }
-        if let tag, current.tag != tag { return }
-        current.doneSent = true
-        pending = current
-        idleTimer?.cancel()
-        write(Array("DONE\r\n".utf8))
-        let doneTag = current.tag
-        doneTimer = Task { [commandTimeout] in
-            try? await Task.sleep(for: commandTimeout)
-            guard !Task.isCancelled else { return }
-            self.timedOut(tag: doneTag)
-        }
+    public func hasCapability(_ name: String) -> Bool {
+        capabilities.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     // MARK: Execution
 
-    private func executeChecked(_ command: IMAPCommandBuilder) async throws(IMAPError) -> IMAPCommandResult {
+    func executeChecked(_ command: IMAPCommandBuilder) async throws(IMAPError) -> IMAPCommandResult {
         let result = try await execute(command)
         guard result.status == .ok else { throw .commandFailed(code: result.code, text: result.text) }
         return result
     }
 
-    private func execute(_ command: IMAPCommandBuilder) async throws(IMAPError) -> IMAPCommandResult {
-        try await acquire()
-        defer { release() }
-        let tag = nextTag()
-        let chunks = command.chunks(tag: tag)
-        let timeoutTask = Task { [commandTimeout] in
-            try? await Task.sleep(for: commandTimeout)
-            guard !Task.isCancelled else { return }
-            self.timedOut(tag: tag)
-        }
-        defer { timeoutTask.cancel() }
-        return try await suspend(tag: tag, kind: .command, chunks: Array(chunks.dropFirst()), first: chunks[0])
-    }
-
-    private func suspend(tag: String, kind: Kind, chunks: [[UInt8]], first: [UInt8]?) async throws(IMAPError) -> IMAPCommandResult {
+    func execute(_ command: IMAPCommandBuilder, exclusive: Bool = false, compress: Bool = false) async throws(IMAPError) -> IMAPCommandResult {
+        try await admit(exclusive: exclusive)
         do {
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<IMAPCommandResult, any Error>) in
-                pending = Pending(tag: tag, kind: kind, chunks: chunks, result: continuation)
-                if let first { write(first) }
+                submit(command, delivery: .continuation(continuation), exclusive: exclusive, compress: compress)
             }
         } catch {
             throw Self.map(error)
         }
     }
 
-    private func acquire() async throws(IMAPError) {
-        if let closedError { throw closedError }
-        if busy {
-            await withCheckedContinuation { waiters.append($0) }
-        } else {
-            busy = true
+    /// Waits until the pipeline may take a command: normal commands wait for a running or waiting exclusive one, an exclusive
+    /// command waits for the pipeline to drain.
+    func admit(exclusive: Bool) async throws(IMAPError) {
+        if exclusive { exclusiveWaiting += 1 }
+        defer { if exclusive { exclusiveWaiting -= 1 } }
+        while true {
+            if let closedError { throw closedError }
+            let blocked = exclusive ? (exclusiveHeld || !inflight.isEmpty) : (exclusiveHeld || exclusiveWaiting > 0)
+            if !blocked { break }
+            await withCheckedContinuation { gateWaiters.append($0) }
         }
+        if exclusive { exclusiveHeld = true }
+    }
+
+    private func wakeGate() {
+        let waiting = gateWaiters
+        gateWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    func submit(_ command: IMAPCommandBuilder, delivery: Delivery, exclusive: Bool = false, compress: Bool = false) {
         if let closedError {
-            release()
-            throw closedError
+            fail(delivery, with: closedError)
+            if exclusive { exclusiveHeld = false }
+            return
+        }
+        let tag = nextTag()
+        var pending = Pending(tag: tag, chunks: [], delivery: delivery)
+        let chunks = command.chunks(tag: tag)
+        pending.chunks = Array(chunks.dropFirst())
+        pending.exclusive = exclusive
+        pending.compress = compress
+        pending.timeout = timeoutTask(tag: tag)
+        register(pending)
+        dispatch(tag: tag, chunks: chunks)
+    }
+
+    func register(_ pending: Pending) {
+        inflight[pending.tag] = pending
+        order.append(pending.tag)
+    }
+
+    func timeoutTask(tag: String) -> Task<Void, Never> {
+        Task { [commandTimeout] in
+            try? await Task.sleep(for: commandTimeout)
+            guard !Task.isCancelled else { return }
+            self.timedOut(tag: tag)
         }
     }
 
-    private func release() {
-        if waiters.isEmpty {
-            busy = false
-        } else {
-            waiters.removeFirst().resume()
-        }
+    private func fail(_ delivery: Delivery?, with error: IMAPError) {
+        if case let .continuation(continuation)? = delivery { continuation.resume(throwing: error) }
     }
 
-    private func nextTag() -> String {
+    func nextTag() -> String {
         tagCounter += 1
         return "G" + String(tagCounter)
     }
 
-    private func write(_ bytes: [UInt8]) {
-        Task { [transport] in
-            do {
-                try await transport.send(bytes)
-            } catch {
-                self.failConnection(Self.map(error))
-            }
+    // MARK: Writing
+
+    func dispatch(tag: String, chunks: [[UInt8]]) {
+        if literalOwner != nil {
+            backlog.append((tag, chunks))
+        } else {
+            startSending(tag: tag, chunks: chunks)
         }
     }
 
-    private func timedOut(tag: String) {
-        guard pending?.tag == tag else { return }
-        logger.error("imap command timed out")
-        failConnection(.timeout)
+    private func startSending(tag: String, chunks: [[UInt8]]) {
+        write(chunks[0])
+        if chunks.count > 1 { literalOwner = tag }
     }
 
-    private static func map(_ error: any Error) -> IMAPError {
-        (error as? IMAPError) ?? .connection("\(error)")
+    private func drainBacklog() {
+        while literalOwner == nil, !backlog.isEmpty {
+            let next = backlog.removeFirst()
+            guard inflight[next.tag] != nil else { continue }
+            startSending(tag: next.tag, chunks: next.chunks)
+        }
+    }
+
+    func write(_ bytes: [UInt8]) {
+        outboundSink.yield(deflating ? IMAPDeflate.storedBlocks(bytes) : bytes)
+    }
+
+    private func startWriting() {
+        writeTask = Task { [transport, outbound] in
+            for await bytes in outbound {
+                do {
+                    try await transport.send(bytes)
+                } catch {
+                    self.failConnection(Self.map(error))
+                    return
+                }
+            }
+        }
     }
 
     // MARK: Reading
@@ -348,9 +297,20 @@ public actor IMAPConnection {
     }
 
     private func ingest(_ chunk: [UInt8]) throws(IMAPError) {
-        reader.append(chunk)
+        if let inflater {
+            reader.append(try inflater.inflate(chunk))
+        } else {
+            reader.append(chunk)
+        }
         while let response = try reader.nextResponse() {
             handle(response)
+            if compressionSwitchPending {
+                // The bytes after the tagged OK of COMPRESS are already deflated.
+                compressionSwitchPending = false
+                let rest = reader.takeRemainder()
+                if !rest.isEmpty { try ingest(rest) }
+                return
+            }
         }
     }
 
@@ -361,12 +321,15 @@ public actor IMAPConnection {
         case let .tagged(tag, status, code, text):
             complete(tag: tag, result: IMAPCommandResult(status: status, code: code, text: text, untagged: []))
         case let .status(status, code, text):
-            let result = IMAPCommandResult(status: status, code: code, text: text, untagged: [])
-            if pending?.kind == .greeting {
-                finishGreeting(result)
-            } else if pending == nil, !greetingSeen {
+            if !greetingSeen {
                 greetingSeen = true
-                earlyGreeting = result
+                let result = IMAPCommandResult(status: status, code: code, text: text, untagged: [])
+                if let waiter = greetingWaiter {
+                    greetingWaiter = nil
+                    waiter.resume(returning: result)
+                } else {
+                    earlyGreeting = result
+                }
             } else {
                 route(response)
             }
@@ -375,101 +338,123 @@ public actor IMAPConnection {
         }
     }
 
-    private func finishGreeting(_ result: IMAPCommandResult) {
-        greetingSeen = true
-        guard let current = pending else { return }
-        pending = nil
-        current.result?.resume(returning: result)
-    }
-
     private func route(_ response: IMAPResponse) {
-        guard let current = pending else { return }
-        if current.kind == .idle {
+        guard let head = order.first, let current = inflight[head] else { return }
+        if current.isIdle {
             if let event = IMAPEvent(response) { current.idleSink?.yield(event) }
-        } else {
-            pending?.untagged.append(response)
+            return
         }
+        if case let .batch(id)? = current.delivery {
+            if case let .fetch(data) = response { batches[id]?.sink.yield(data) }
+            return
+        }
+        inflight[head]?.untagged.append(response)
     }
 
     private func handleContinuation() {
-        guard var current = pending else { return }
-        if current.kind == .idle, let ready = current.idleReady {
-            current.idleReady = nil
-            pending = current
+        if let id = idleTag, var idle = inflight[id], let ready = idle.idleReady {
+            idle.idleReady = nil
+            inflight[id] = idle
             ready.resume()
-        } else if !current.chunks.isEmpty {
-            let chunk = current.chunks.removeFirst()
-            pending = current
-            write(chunk)
+            return
+        }
+        guard let owner = literalOwner, var current = inflight[owner], !current.chunks.isEmpty else { return }
+        let chunk = current.chunks.removeFirst()
+        inflight[owner] = current
+        write(chunk)
+        if current.chunks.isEmpty {
+            literalOwner = nil
+            drainBacklog()
         }
     }
 
     private func complete(tag: String, result: IMAPCommandResult) {
-        guard let current = pending, current.tag == tag else {
+        guard let current = inflight.removeValue(forKey: tag) else {
             logger.error("tagged response without a matching command")
             return
         }
-        pending = nil
-        switch current.kind {
-        case .command:
-            var full = result
-            full.untagged = current.untagged
-            current.result?.resume(returning: full)
-        case .idle:
+        order.removeAll { $0 == tag }
+        current.timeout?.cancel()
+        if literalOwner == tag {
+            literalOwner = nil
+            drainBacklog()
+        }
+        if current.exclusive { exclusiveHeld = false }
+        defer { wakeGate() }
+        if current.isIdle {
+            idleTag = nil
             if let ready = current.idleReady {
                 ready.resume(throwing: IMAPError.commandFailed(code: result.code, text: result.text))
             } else {
                 idleTimer?.cancel()
                 doneTimer?.cancel()
                 current.idleSink?.finish()
-                release()
             }
-        case .greeting:
+            return
+        }
+        if current.compress, result.status == .ok { switchToCompression() }
+        switch current.delivery {
+        case let .continuation(continuation)?:
+            var full = result
+            full.untagged = current.untagged
+            continuation.resume(returning: full)
+        case let .batch(id)?:
+            batchCompleted(id, result: result)
+        case nil:
             break
         }
     }
 
-    private func failConnection(_ error: IMAPError) {
+    private func switchToCompression() {
+        do {
+            inflater = try RawInflater()
+            deflating = true
+            compressionSwitchPending = true
+        } catch {
+            failConnection(error)
+        }
+    }
+
+    // MARK: Failure
+
+    func timedOut(tag: String) {
+        guard inflight[tag] != nil else { return }
+        logger.error("imap command timed out")
+        failConnection(.timeout)
+    }
+
+    static func map(_ error: any Error) -> IMAPError {
+        (error as? IMAPError) ?? .connection("\(error)")
+    }
+
+    func failConnection(_ error: IMAPError) {
         guard closedError == nil else { return }
         closedError = error
         readTask?.cancel()
+        writeTask?.cancel()
+        outboundSink.finish()
         idleTimer?.cancel()
         doneTimer?.cancel()
         Task { [transport] in await transport.close() }
-        if let current = pending {
-            pending = nil
-            current.result?.resume(throwing: error)
-            current.idleReady?.resume(throwing: error)
-            current.idleSink?.finish()
+        if let waiter = greetingWaiter {
+            greetingWaiter = nil
+            waiter.resume(throwing: error)
         }
-        let waiting = waiters
-        waiters = []
-        for waiter in waiting { waiter.resume() }
-    }
-}
-
-/// The state reported by SELECT / EXAMINE.
-public struct IMAPMailboxStatus: Sendable, Equatable {
-    public var exists = 0
-    public var recent = 0
-    public var uidValidity: UInt32?
-    public var uidNext: UInt32?
-    public var highestModSeq: UInt64?
-    public var flags: [String] = []
-    public var readOnly: Bool
-
-    init(readOnly: Bool) {
-        self.readOnly = readOnly
-    }
-
-    mutating func apply(_ code: IMAPResponseCode?) {
-        switch code {
-        case let .uidValidity(value)?: uidValidity = value
-        case let .uidNext(value)?: uidNext = value
-        case let .highestModSeq(value)?: highestModSeq = value
-        case .readOnly?: readOnly = true
-        case .readWrite?: readOnly = false
-        default: break
+        let current = inflight
+        inflight = [:]
+        order = []
+        backlog = []
+        literalOwner = nil
+        exclusiveHeld = false
+        for pending in current.values {
+            pending.timeout?.cancel()
+            fail(pending.delivery, with: error)
+            pending.idleReady?.resume(throwing: error)
+            pending.idleSink?.finish()
         }
+        let open = batches
+        batches = [:]
+        for batch in open.values { batch.sink.finish(throwing: error) }
+        wakeGate()
     }
 }

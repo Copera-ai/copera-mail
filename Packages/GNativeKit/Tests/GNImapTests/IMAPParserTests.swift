@@ -197,11 +197,11 @@ struct IMAPParserTests {
     }
 
     @Test func quotedStringEscapes() throws {
-        guard case let .other(_, values) = try parseOne("* STATUS \"a \\\"quoted\\\" \\\\ name\" (MESSAGES 3)\r\n") else {
+        guard case let .mailboxStatus(counts) = try parseOne("* STATUS \"a \\\"quoted\\\" \\\\ name\" (MESSAGES 3)\r\n") else {
             Issue.record("not STATUS")
             return
         }
-        #expect(values[0].text == "a \"quoted\" \\ name")
+        #expect(counts.name == "a \"quoted\" \\ name" && counts.messages == 3)
     }
 
     @Test func nestedLists() throws {

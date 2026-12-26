@@ -44,6 +44,10 @@ public enum IMAPResponseCode: Sendable, Equatable {
     case alert
     case unavailable
     case closed
+    /// `[APPENDUID validity uid]` (UIDPLUS) on a tagged OK for APPEND.
+    case appendUID(validity: UInt32, uid: UInt32)
+    /// `[COPYUID validity sources destinations]` (UIDPLUS) for COPY and MOVE.
+    case copyUID(validity: UInt32, source: [UInt32], destination: [UInt32])
     case other(name: String, argument: String?)
 
     static func parse(_ raw: String) -> IMAPResponseCode {
@@ -66,6 +70,15 @@ public enum IMAPResponseCode: Sendable, Equatable {
         case "UIDVALIDITY": if let value = UInt32(argument) { return .uidValidity(value) }
         case "UIDNEXT": if let value = UInt32(argument) { return .uidNext(value) }
         case "HIGHESTMODSEQ": if let value = UInt64(argument) { return .highestModSeq(value) }
+        case "APPENDUID":
+            let parts = argument.split(separator: " ")
+            if parts.count == 2, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) { return .appendUID(validity: validity, uid: uid) }
+        case "COPYUID":
+            let parts = argument.split(separator: " ")
+            if parts.count == 3, let validity = UInt32(parts[0]),
+               let source = try? IMAPCursor.expandSet(String(parts[1])), let destination = try? IMAPCursor.expandSet(String(parts[2])) {
+                return .copyUID(validity: validity, source: source, destination: destination)
+            }
         default: break
         }
         return nil
@@ -123,6 +136,7 @@ public enum IMAPResponse: Sendable, Equatable {
     case list(IMAPListEntry)
     case search([UInt32])
     case esearch(IMAPESearch)
+    case mailboxStatus(IMAPMailboxCounts)
     case capability([String])
     case flags([String])
     case other(keyword: String, values: [IMAPValue])
