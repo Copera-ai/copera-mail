@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import GNAppCore
 import GNCore
 import GNDesign
 import SwiftUI
@@ -8,24 +9,25 @@ import SwiftUI
 /// code HUD, dark and light, with fictional data, into that directory and quits. Used for docs/evidence/SW-53.
 @MainActor
 enum SystemCapture {
-    /// An onboarding whose sign-in waits until the capture lets it finish.
+    /// An onboarding whose connection waits until the capture lets it finish (or fails on demand).
     @MainActor
     private final class FakeEffects: OnboardingEffects {
-        private var pending: CheckedContinuation<OnboardingAccount, any Error>?
-        let account = OnboardingAccount(email: "lia.duarte@gmail.example", initial: "L", tint: AccountPalette.entries[0].tint)
+        private var pending: CheckedContinuation<Void, any Error>?
+        var failure: AccountConnectorError?
 
-        func addAccount() async throws -> OnboardingAccount {
+        func connect(email: String, password: String) async throws -> OnboardingAccount {
+            if let failure { throw failure }
             try await withCheckedThrowingContinuation { pending = $0 }
+            let index = email.hasPrefix("lia") ? 0 : 3
+            return OnboardingAccount(email: email, initial: String(email.prefix(1)).uppercased(), tint: AccountPalette.entries[index].tint)
         }
 
-        func finishSignIn() {
-            pending?.resume(returning: account)
+        func finishConnect() {
+            pending?.resume()
             pending = nil
         }
 
-        func cancelSignIn() {}
-        func copySignInLink() {}
-        func openSignInLink() {}
+        func openAppPasswordsPage() {}
         func requestNotifications() async -> Bool { true }
         func makeDefaultMailApp() async -> Bool { true }
     }
@@ -69,26 +71,60 @@ enum SystemCapture {
     private static func onboarding(dark: Bool, directory: String) async {
         let effects = FakeEffects()
         let model = OnboardingModel(effects: effects)
-        let names = ["40-onboarding-1-welcome", "41-onboarding-2-add-account", "42-onboarding-3-waiting-for-browser",
-                     "43-onboarding-4-notifications", "44-onboarding-5-default-mail-app", "45-onboarding-6-all-set"]
         let window = OnboardingController.makeWindow(content: OnboardingView(model: model))
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.orderFrontRegardless()
-        for index in names.indices {
-            switch index {
-            case 1: model.start()
-            case 2: model.addAccount()
-            case 3:
-                effects.finishSignIn()
-                await settle()
-            case 4: model.allowNotifications()
-            case 5: model.makeDefault()
-            default: break
-            }
+        func shot(_ name: String) async {
             await settle()
-            snapshot(window, name: names[index], dark: dark, directory: directory)
+            snapshot(window, name: name, dark: dark, directory: directory)
         }
+        await shot("40-onboarding-1-welcome")
+        model.start()
+        model.email = "lia.duarte@gmail.example"
+        await shot("41-onboarding-2-email")
+        model.continueWithEmail()
+        model.password = "abcd efgh ijkl mnop"
+        await shot("42-onboarding-3-password")
+        model.connect()
+        await shot("43-onboarding-4-connecting")
+        effects.finishConnect()
+        await shot("44-onboarding-5-connected")
+        model.addAnother()
+        model.email = "ops@studio-nodo.example"
+        await shot("45-onboarding-6-second-email-workspace")
+        model.continueWithEmail()
+        model.password = "wxyz wxyz wxyz wxyz"
+        effects.failure = .wrongPassword
+        model.connect()
+        await shot("46-onboarding-7-wrong-password")
+        effects.failure = nil
+        model.connect()
+        await settle()
+        effects.finishConnect()
+        await shot("47-onboarding-8-connected-two")
+        model.finishInboxes()
+        await shot("48-onboarding-9-notifications")
+        model.allowNotifications()
+        await shot("49-onboarding-10-default-mail-app")
+        model.makeDefault()
+        await shot("50-onboarding-11-all-set")
         window.close()
+        // The rail's + and the No Accounts screen open the inbox step alone.
+        let addModel = OnboardingModel(effects: FakeEffects(), mode: .addInbox)
+        let addWindow = OnboardingController.makeWindow(content: OnboardingView(model: addModel), width: OnboardingView.width(for: .addInbox))
+        addWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        addWindow.orderFrontRegardless()
+        await settle()
+        snapshot(addWindow, name: "53-add-inbox-email", dark: dark, directory: directory)
+        addWindow.close()
+        await render(AppPasswordStepsSheet {}, size: NSSize(width: 456, height: 400), name: "51-onboarding-step-by-step", dark: dark, directory: directory)
+        await render(
+            AppPasswordUpdateForm(
+                email: "lia.duarte@gmail.example", password: "abcd efgh ijkl mnop", problem: AccountConnectorError.wrongPassword.onboardingMessage
+            ) { _ in }
+                .padding(24).background(GNToken.bgSurface.color),
+            size: NSSize(width: 560, height: 260), name: "52-account-update-app-password", dark: dark, directory: directory
+        )
     }
 
     private static func menuBar(dark: Bool, directory: String) async {

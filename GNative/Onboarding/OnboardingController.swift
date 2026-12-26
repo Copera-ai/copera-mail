@@ -4,36 +4,25 @@ import GNCore
 import GNDesign
 import SwiftUI
 
-/// The live effects of the onboarding: the real sign-in, notification permission and default mail app.
+/// The live effects of the onboarding: connecting an account, notification permission and default mail app.
 @MainActor
 final class LiveOnboardingEffects: OnboardingEffects {
     private let main: MainWindowModel
+    /// The connector of `AppServices` (`LiveAccountConnector(persist:)`): verifies the app password, stores it and starts the sync.
+    private let connector: any AccountConnector
 
-    init(main: MainWindowModel) { self.main = main }
+    init(main: MainWindowModel, connector: any AccountConnector) {
+        self.main = main
+        self.connector = connector
+    }
 
-    func addAccount() async throws -> OnboardingAccount {
-        guard let services = main.services else { throw OnboardingError.servicesNotReady }
-        let account = try await services.addAccount()
+    func connect(email: String, password: String) async throws -> OnboardingAccount {
+        let account = try await connector.connect(email: email, password: password)
         let tint = main.colors.ensureTint(for: account.id.rawValue)
         return OnboardingAccount(email: account.email, initial: String(account.email.prefix(1)).uppercased(), tint: tint)
     }
 
-    /// Stops the loopback server and the pending sign-in; the button works again at once.
-    func cancelSignIn() {
-        SignInLinks.shared.clear()
-        if let services = main.services { Task { await services.cancelSignIn() } }
-    }
-
-    func copySignInLink() {
-        guard let url = SignInLinks.shared.last else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
-
-    func openSignInLink() {
-        guard let url = SignInLinks.shared.last else { return }
-        NSWorkspace.shared.open(url)
-    }
+    func openAppPasswordsPage() { NSWorkspace.shared.open(AppPasswordLinks.appPasswords) }
 
     func requestNotifications() async -> Bool { await SystemNotificationCenter().prepare() }
 
@@ -47,9 +36,7 @@ final class LiveOnboardingEffects: OnboardingEffects {
     }
 }
 
-enum OnboardingError: Error { case servicesNotReady }
-
-/// Opens the onboarding window (680×460, no title bar) and closes it when the flow ends.
+/// Opens the onboarding window (680×460, or 470×460 for the inbox step alone; no title bar) and closes it when the flow ends.
 @MainActor
 final class OnboardingController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -57,14 +44,14 @@ final class OnboardingController: NSObject, NSWindowDelegate {
 
     var isShowing: Bool { window != nil }
 
-    func show(effects: any OnboardingEffects, onFinish: @escaping (_ addedAccount: Bool) -> Void) {
-        guard window == nil else { window?.makeKeyAndOrderFront(nil); return }
-        let model = OnboardingModel(effects: effects)
+    func show(effects: any OnboardingEffects, mode: OnboardingModel.Mode = .firstRun, onFinish: @escaping (_ addedAccount: Bool) -> Void) {
+        guard window == nil else { window?.makeKeyAndOrderFront(nil); NSApp.activate(); return }
+        let model = OnboardingModel(effects: effects, mode: mode)
         model.onFinish = { [weak self] added in
             self?.close()
             onFinish(added)
         }
-        let window = Self.makeWindow(content: OnboardingView(model: model))
+        let window = Self.makeWindow(content: OnboardingView(model: model), width: OnboardingView.width(for: mode))
         window.delegate = self
         self.model = model
         self.window = window
@@ -88,9 +75,9 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         model?.windowClosed()
     }
 
-    static func makeWindow(content: some View) -> NSWindow {
+    static func makeWindow(content: some View, width: CGFloat = 680) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 460), styleMask: [.titled, .closable, .fullSizeContentView],
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 460), styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
         window.isReleasedWhenClosed = false
