@@ -10,15 +10,14 @@ public sealed class MailListTests
     public async Task ThreadSummaryIsDerivedFromItsMessages()
     {
         using var fixture = new Fixture();
-        var attachment = new Attachment("1", "att", "a.pdf", "application/pdf", 10);
+        var attachment = new Attachment("1", "a.pdf", "application/pdf", 10);
         await fixture.Store.UpsertThreadAsync(
             fixture.AccountA.Id,
             "t1",
             [
                 fixture.Message("m1", "t1", 1, labels: ["INBOX"], subject: "First", snippet: "one", from: "dan@example.test"),
                 fixture.Message("m2", "t1", 3, labels: ["INBOX", "UNREAD"], subject: "Re: First", snippet: "two", attachments: [attachment]),
-            ],
-            historyId: 77);
+            ]);
         var thread = await fixture.Store.GetThreadAsync(fixture.AccountA.Id, "t1");
         Assert.NotNull(thread);
         Assert.Equal("First", thread.Subject);
@@ -26,7 +25,6 @@ public sealed class MailListTests
         Assert.Equal(2, thread.MessageCount);
         Assert.Equal(1, thread.UnreadCount);
         Assert.True(thread.HasAttachments);
-        Assert.Equal(77UL, thread.HistoryId);
         Assert.Equal(Fixture.Day(1), thread.FirstDate);
         Assert.Equal(Fixture.Day(3), thread.LastDate);
         Assert.Equal(["dan@example.test", "carol@example.test"], thread.Participants.Select(person => person.Email));

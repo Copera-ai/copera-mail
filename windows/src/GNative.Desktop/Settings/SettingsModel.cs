@@ -13,7 +13,6 @@ namespace GNative.Desktop.Settings;
 public sealed class SettingsModel : ObservableObject
 {
     private readonly Func<IReadOnlyList<RailAccount>> _accounts;
-    private readonly Dictionary<AccountId, int> _filterCounts = [];
     private AccountScope _scope = AccountScope.All;
     private AppPane _appPane = AppPane.General;
     private AccountPage _accountPage = AccountPage.Account;
@@ -111,15 +110,6 @@ public sealed class SettingsModel : ObservableObject
 
     public string MenuSubtitle => SelectedAccount?.Email ?? "All accounts";
 
-    /// <summary>Number of filters per account, shown beside "Filters" once loaded.</summary>
-    public int? FilterCount(AccountId account) => _filterCounts.TryGetValue(account, out var count) ? count : null;
-
-    public void SetFilterCount(AccountId account, int count)
-    {
-        _filterCounts[account] = count;
-        Raise(nameof(FilterCount));
-    }
-
     public AccountTint Tint(AccountId account) => Colors.Tint(account) ?? Colors.EnsureTint(account);
 
     /// <summary>Selects what the account bar points at. A view has no page of its own: Settings shows the app panels for it.</summary>
@@ -140,14 +130,14 @@ public sealed class SettingsModel : ObservableObject
 
     public void EditAccount(AccountId account, Func<AccountPreferences, AccountPreferences> edit) => Preferences.SetAccount(account, edit);
 
-    public async Task RemoveSelectedAccountAsync(bool revokeAccess = false)
+    public async Task RemoveSelectedAccountAsync()
     {
         if (_scope.Account is not { } id)
         {
             return;
         }
 
-        await Services.Accounts.RemoveAccountAsync(id, revokeAccess);
+        await Services.Accounts.RemoveAccountAsync(id);
         Preferences.ForgetAccount(id);
         Colors.RemoveTint(id);
         Select(AccountScope.All);

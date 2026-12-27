@@ -150,7 +150,7 @@ public class PreferencesStorageTests
         var general = backend.Read(Key("general"))!;
         Assert.Contains("\"codeHUDPosition\":\"topRight\"", general, StringComparison.Ordinal);
         Assert.Contains("\"deleteKey\":\"archiveRemovingFromInbox\"", general, StringComparison.Ordinal);
-        Assert.Contains("\"showLoginCodeHUD\":true", general, StringComparison.Ordinal);
+        Assert.Contains("\"loginCodeDisplay\":\"hud\"", general, StringComparison.Ordinal);
         Assert.Contains("\"undoSend\":10", backend.Read(Key("writing"))!, StringComparison.Ordinal);
         var ai = backend.Read(Key("ai"))!;
         Assert.Contains("\"provider\":\"openAICompatible\"", ai, StringComparison.Ordinal);

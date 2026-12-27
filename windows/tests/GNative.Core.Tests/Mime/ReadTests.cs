@@ -65,8 +65,7 @@ public class ReadRawTests
         Assert.Equal("image/png", logo.ContentType);
         Assert.Equal("logo.png", logo.Filename);
         Assert.Equal("1.1", logo.PartId);
-        var data = logo.Data.EmbeddedBytes;
-        Assert.NotNull(data);
+        var data = logo.Data;
         Assert.True(StartsWith(data, PngMagic));
         Assert.Equal(data.Length, logo.Size);
         Assert.Equal("1.1", message.FindInlineImage("<LOGO123@example.org>")?.PartId);
@@ -177,20 +176,6 @@ public class ReadRawTests
     }
 
     [Fact]
-    public void RawFieldFromTheGmailApiIsBase64Url()
-    {
-        var raw = Data("alternative_pt.eml");
-        var encoded = MessageReader.EncodeBase64Url(raw);
-        var fromApi = MessageReader.ParseRawBase64Url(encoded);
-        Assert.Equal(Snapshot.Of(MessageReader.ParseRaw(raw)), Snapshot.Of(fromApi));
-        // With padding too.
-        var padded = encoded + new string('=', (4 - (encoded.Length % 4)) % 4);
-        Assert.Equal(Snapshot.Of(fromApi), Snapshot.Of(MessageReader.ParseRawBase64Url(padded)));
-        var error = Assert.Throws<MimeException>(() => MessageReader.ParseRawBase64Url("***"));
-        Assert.Equal(MimeErrorKind.InvalidBase64, error.Kind);
-    }
-
-    [Fact]
     public void ErrorsAreTyped()
     {
         Assert.Equal(MimeErrorKind.NotAMessage, Assert.Throws<MimeException>(() => MessageReader.ParseRaw([])).Kind);
@@ -219,115 +204,9 @@ internal static class Snapshot
         m.Headers.MessageId,
         m.Text,
         m.Html,
-        string.Join(";", m.Attachments.Select(a => $"{a.PartId}|{a.Filename}|{a.ContentType}|{a.Size}|{a.Disposition}|{a.ContentId}|{a.AttachmentId}")),
+        string.Join(";", m.Attachments.Select(a => $"{a.PartId}|{a.Filename}|{a.ContentType}|{a.Size}|{a.Disposition}|{a.ContentId}")),
         string.Join(";", m.InlineImages.Select(i => $"{i.PartId}|{i.ContentId}|{i.ContentType}|{i.Size}|{i.Filename}")),
         string.Join(";", m.Calendars.Select(c => $"{c.PartId}|{c.Method}|{c.Text}")));
-}
-
-public class ReadFullTests
-{
-    /// <summary>The fields raw and full must have equal for the same message.</summary>
-    private static string Comparable(MessageContent m) => string.Join(
-        "\n",
-        m.Headers.Subject,
-        string.Join(",", m.Headers.From),
-        string.Join(",", m.Headers.To),
-        m.Headers.Date,
-        m.Headers.MessageId,
-        m.Text?.Trim(),
-        m.Html?.Trim(),
-        string.Join(";", m.Attachments.Select(a => $"{a.PartId}|{a.Filename ?? string.Empty}|{a.ContentType}|{a.Size}|{a.Disposition}")),
-        string.Join(";", m.InlineImages.Select(i => $"{i.PartId}|{i.ContentId}|{i.ContentType}|{i.Size}")));
-
-    [Fact]
-    public void FullAndRawGiveTheSameContentForTheAttachmentsMessage()
-    {
-        var fromRaw = Parse("attachments.eml");
-        var fromFull = MessageReader.ParseFull(Data("gmail_full_attachments.json"));
-        Assert.Equal(Comparable(fromRaw), Comparable(fromFull));
-
-        // What only full knows: each attachment's attachmentId.
-        var ids = fromFull.Attachments.Select(a => a.AttachmentId).OfType<string>().ToList();
-        Assert.Equal(["ANGjdJ_pdf_attachment_id", "ANGjdJ_txt_attachment_id", "ANGjdJ_png_attachment_id"], ids);
-        Assert.All(fromRaw.Attachments, a => Assert.Null(a.AttachmentId));
-    }
-
-    [Fact]
-    public void FullRelatedHasEmbeddedAndRemoteInlineImages()
-    {
-        var message = MessageReader.ParseFull(Data("gmail_full_related.json"));
-        Assert.Contains("cid:logo123@example.org", message.Html, StringComparison.Ordinal);
-        var logo = Assert.Single(message.InlineImages);
-        Assert.Equal("logo123@example.org", logo.ContentId);
-        Assert.Equal("1.1", logo.PartId);
-        var data = logo.Data.EmbeddedBytes;
-        Assert.NotNull(data);
-        Assert.True(data.AsSpan().StartsWith(PngMagic));
-
-        // The image the HTML does not use stays an attachment, by reference.
-        var unused = Assert.Single(message.Attachments);
-        Assert.Equal("unused.png", unused.Filename);
-        Assert.Equal("ANGjdJ_unused_id", unused.AttachmentId);
-        Assert.Equal("1.2", unused.PartId);
-
-        // Same content as reading the raw of the same message.
-        Assert.Equal(Comparable(Parse("related_cid.eml")), Comparable(message));
-    }
-
-    [Fact]
-    public void FullRemoteInlineImageWhenTheImageIsReferenced()
-    {
-        var json = JsonNode.Parse(Data("gmail_full_related.json"))!.AsObject();
-        var body = json["parts"]![1]!["parts"]![0]!["body"]!.AsObject();
-        // The HTML now references the image that came by attachmentId too.
-        body["data"] = MessageReader.EncodeBase64Url(Bytes("<img src=\"cid:unused456@example.org\">"));
-        var message = MessageReader.ParseFull(Encoding.UTF8.GetBytes(json.ToJsonString()));
-        var remote = message.InlineImages.First(i => i.ContentId == "unused456@example.org");
-        Assert.Equal(ImageData.Remote("ANGjdJ_unused_id"), remote.Data);
-    }
-
-    [Fact]
-    public void FullCharsetBytesAreDecodedWithTheDeclaredCharset()
-    {
-        var fromFull = MessageReader.ParseFull(Data("gmail_full_latin1.json"));
-        var fromRaw = Parse("latin1.eml");
-        Assert.Equal(fromRaw.Text?.Trim(), fromFull.Text?.Trim());
-        Assert.Equal("Ol\u00e1, a\u00e7\u00e3o! Reuni\u00e3o \u00e0s 15h - n\u00e3o falte.", fromFull.Text?.Trim());
-    }
-
-    [Fact]
-    public void FullAcceptsTheMessageObjectOrJustThePayload()
-    {
-        var wrapped = Data("gmail_full_attachments.json");
-        var payload = JsonNode.Parse(wrapped)!["payload"]!;
-        var fromWrapped = MessageReader.ParseFull(wrapped);
-        var fromPayload = MessageReader.ParseFull(Encoding.UTF8.GetBytes(payload.ToJsonString()));
-        Assert.Equal(Snapshot.Of(fromWrapped), Snapshot.Of(fromPayload));
-    }
-
-    [Fact]
-    public void FullErrorsAreTyped()
-    {
-        foreach (var text in new[] { "not json", "[1,2]" })
-        {
-            var error = Assert.Throws<MimeException>(() => MessageReader.ParseFull(Bytes(text)));
-            Assert.Equal(MimeErrorKind.InvalidPayload, error.Kind);
-        }
-
-        const string BadData = """{"mimeType":"text/plain","body":{"size":3,"data":"@@@"}}""";
-        Assert.Equal(MimeErrorKind.InvalidBase64, Assert.Throws<MimeException>(() => MessageReader.ParseFull(Bytes(BadData))).Kind);
-        // An empty object is an empty message, not an error.
-        var empty = MessageReader.ParseFull(Bytes("{}"));
-        Assert.Null(empty.Text);
-        Assert.Null(empty.Html);
-    }
-
-    [Fact]
-    public void HeaderNamesWithInjectionAreSkipped()
-    {
-        const string Json = """{"headers":[{"name":"X-Bad: y","value":"1"},{"name":"","value":"2"},{"name":"Subject","value":"ok"}],"mimeType":"text/plain"}""";
-        Assert.Equal("ok", MessageReader.ParseFull(Bytes(Json)).Subject);
-    }
 }
 
 public class RobustnessTests

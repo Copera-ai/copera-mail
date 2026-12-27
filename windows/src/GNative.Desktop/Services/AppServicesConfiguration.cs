@@ -1,9 +1,9 @@
-using GNative.Core.Auth;
+using GNative.Core.Accounts;
 using GNative.Core.Avatar;
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Mail;
 using GNative.Core.Model;
-using GNative.Core.Push;
+using GNative.Core.Smtp;
 using GNative.Core.Store;
 using GNative.Core.Sync;
 using GNative.Desktop.Shell;
@@ -18,27 +18,22 @@ public sealed class AppServicesConfiguration
 {
     public required MailStore Store { get; init; }
 
-    public required ITokenStore TokenStore { get; init; }
-
-    public required OAuthClient OAuthClient { get; init; }
+    /// <summary>Where the app passwords live (DPAPI files in the app).</summary>
+    public required IAppPasswordStore Credentials { get; init; }
 
     public required DomainPreferences Preferences { get; init; }
 
-    /// <summary>Runs the Google sign-in (the browser included). <c>loginHint</c> pre-fills the address when reconnecting.</summary>
-    public required Func<string?, CancellationToken, Task<SignInResult>> SignIn { get; init; }
+    /// <summary>The connector that verifies an app password and, through the persist callback, adds the account.</summary>
+    public Func<LiveAccountConnector.Persist, IAccountConnector> MakeConnector { get; init; } = static persist => new LiveAccountConnector(persist);
 
-    /// <summary>The HTTP client of the token refresh and the Gmail calls (one per process).</summary>
-    public HttpClient Http { get; init; } = GmailClient.CreateHttpClient();
-
-    /// <summary>Builds the Gmail client of an account.</summary>
-    public Func<Account, IAccessTokenProvider, HttpClient, GmailClient> MakeClient { get; init; } =
-        static (_, tokens, http) => new GmailClient(tokens, http);
+    /// <summary>Builds the IMAP and SMTP sides of an account from its app password.</summary>
+    public Func<Account, string, SyncConfig, IAvatarIngest?, AccountServices> MakeServices { get; init; } = CreateLiveServices;
 
     public IAccountColors Colors { get; init; } = new NoAccountColors();
 
     public INotificationCenter NotificationCenter { get; init; } = new NoNotifications();
 
-    /// <summary>Copies a sign-in code (the "Copy Code" button of a notification).</summary>
+    /// <summary>Copies a login code (the "Copy Code" button of a notification).</summary>
     public Action<string> CopyText { get; init; } = static _ => { };
 
     public IBadgeSink Badge { get; init; } = new NoBadge();
@@ -49,13 +44,7 @@ public sealed class AppServicesConfiguration
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
-    public IPushTransport? PushTransport { get; init; }
-
-    public PushConfig PushConfig { get; init; } = new();
-
-    public string DeviceId { get; init; } = "unknown-device";
-
-    /// <summary>Network and wake notifications (reconnect push, sync now). Null in tests.</summary>
+    /// <summary>Network and wake notifications (reconnect, sync now). Null in tests.</summary>
     public SystemEventSource? SystemEvents { get; init; }
 
     /// <summary>
@@ -64,14 +53,21 @@ public sealed class AppServicesConfiguration
     /// </summary>
     public TimeSpan SyncStaleAfter { get; init; } = TimeSpan.FromSeconds(180);
 
-    /// <summary>Contact photos and sender logos the sync forwards (null downloads none).</summary>
+    /// <summary>Sender logos the sync forwards (null downloads none).</summary>
     public IAvatarIngest? Avatars { get; init; }
 
     /// <summary>The focus filter: notifications of an account it hides do not post.</summary>
     public Func<AccountId, bool> FocusAllows { get; init; } = static _ => true;
 
-    public SignInLinks SignInLinks { get; init; } = new();
-
     /// <summary>The conversation open in the window, if any (its notifications are not worth posting while it is in front).</summary>
     public Func<bool> IsAppActive { get; init; } = static () => false;
+
+    /// <summary>Gmail over IMAP (imap.gmail.com:993, one command and one IDLE connection) and SMTP (smtp.gmail.com:465).</summary>
+    public static AccountServices CreateLiveServices(Account account, string password, SyncConfig config, IAvatarIngest? avatars)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var server = new MailKitGmailServer(new ImapEndpoint(), account.Email, () => password);
+        var submitter = new MailKitSubmitter(new SmtpEndpoint(), account.Email, () => password);
+        return new AccountServices(server, submitter, config, avatars);
+    }
 }

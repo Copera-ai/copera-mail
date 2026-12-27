@@ -114,7 +114,7 @@ public sealed class UpdatesModelTests
     [InlineData("http://user@127.0.0.1:8080/", false)]
     [InlineData("file:///C:/feed", false)]
     [InlineData("not a url", false)]
-    public void The_update_feed_option_accepts_loopback_http_only(string url, bool accepted)
+    public void The_update_feed_option_accepts_local_http_only(string url, bool accepted)
     {
         var options = LaunchOptions.Parse(["--update-feed", url]);
         Assert.Equal(accepted ? url : null, options.UpdateFeed);

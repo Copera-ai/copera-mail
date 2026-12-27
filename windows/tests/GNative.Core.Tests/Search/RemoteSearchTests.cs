@@ -10,19 +10,18 @@ namespace GNative.Core.Tests.Search;
 public sealed class RemoteSearchTests
 {
     [Fact]
-    public async Task ServerOnlyThreadsAreHydratedStoredAndMergedNewestFirst()
+    public async Task ServerOnlyMessagesAreStoredAndMergedNewestFirst()
     {
-        // The remote fake needs the harness dates, so build the harness first with a late-bound remote.
-        var probe = new Harness();
+        using var probe = new Harness();
         var remote = new FakeRemote
         {
-            ListIds = ["t-remote", "t-local", "t-cached"],
-            Threads = new Dictionary<string, RemoteThread>
-            {
-                ["t-remote"] = probe.RemoteThreadOf("t-remote", "zeppelin proposal", "sender@example.test", 0.5),
-            },
+            Results =
+            [
+                probe.RemoteMessage("t-remote", "zeppelin proposal", "sender@example.test", 0.5),
+                probe.RemoteMessage("t-local", "zeppelin local", "carol@example.test", 5),
+                probe.RemoteMessage("t-cached", "unrelated words", "carol@example.test", 2),
+            ],
         };
-        probe.Dispose();
         using var harness = new Harness(remote);
         await harness.PutAsync("t-local", daysAgo: 5, subject: "zeppelin local");
         await harness.PutAsync("t-cached", daysAgo: 2, subject: "unrelated words"); // cached, but the local index cannot find it
@@ -34,16 +33,11 @@ public sealed class RemoteSearchTests
             outcome.Results.Select(result => result.Source).ToList());
         Assert.Empty(outcome.RemoteFailures);
 
-        // Only the thread the cache lacked was fetched, and it is in the store now.
-        var fetched = remote.Fetches.Select(fetch => fetch.Id).ToList();
-        Assert.Equal(["t-remote"], fetched);
+        // The message the cache lacked is in the store now, with its headers only.
         var stored = await harness.Store.GetThreadAsync(harness.AccountA.Id, "t-remote");
         Assert.NotNull(stored);
-        Assert.True(stored.Subject == "zeppelin proposal" && stored.HasAttachments);
+        Assert.Equal("zeppelin proposal", stored.Subject);
         Assert.Equal("sender@example.test", stored.Participants[0].Email);
-
-        // Hydrated by headers only: the fetch names the row headers, and bodies are indexed when the thread is opened.
-        Assert.Contains("Subject", remote.Fetches[0].Headers);
         var hits = await harness.Store.SearchAsync(new SearchQuery([new SearchTerm("details")]));
         Assert.Empty(hits);
     }
@@ -51,14 +45,22 @@ public sealed class RemoteSearchTests
     [Fact]
     public async Task SameThreadFromBothSourcesAppearsOnce()
     {
-        var remote = new FakeRemote { ListIds = ["t1", "t1", "t2"] };
+        using var probe = new Harness();
+        var remote = new FakeRemote
+        {
+            Results =
+            [
+                probe.RemoteMessage("t1", "dup word", "carol@example.test", 1),
+                probe.RemoteMessage("t1", "dup word", "carol@example.test", 1),
+                probe.RemoteMessage("t2", "dup word", "carol@example.test", 2),
+            ],
+        };
         using var harness = new Harness(remote);
         await harness.PutAsync("t1", daysAgo: 1, subject: "dup word");
         await harness.PutAsync("t2", daysAgo: 2, subject: "dup word");
         var outcome = await harness.SearchAsync("dup");
         Assert.Equal(["t1", "t2"], outcome.Ids());
         Assert.All(outcome.Results, result => Assert.Equal(SearchResultSource.Local, result.Source));
-        Assert.Empty(remote.Fetches);
     }
 
     [Fact]
@@ -76,7 +78,7 @@ public sealed class RemoteSearchTests
     [Fact]
     public async Task ServerFailureKeepsTheLocalAnswer()
     {
-        var remote = new FakeRemote { ListFailure = new InvalidOperationException("denied") };
+        var remote = new FakeRemote { Failure = new InvalidOperationException("denied") };
         using var harness = new Harness(remote);
         await harness.PutAsync("t1", daysAgo: 1, subject: "survivor");
         var outcome = await harness.SearchAsync("survivor");
@@ -85,36 +87,20 @@ public sealed class RemoteSearchTests
     }
 
     [Fact]
-    public async Task UnifiedSearchAsksEachAccountAndSkipsAccountsWithoutClient()
+    public async Task UnifiedSearchAsksEachAccountAndSkipsAccountsWithoutServer()
     {
         using var probe = new Harness();
         var remoteB = new FakeRemote
         {
-            ListIds = ["b-remote"],
-            Threads = new Dictionary<string, RemoteThread> { ["b-remote"] = RemoteForB(probe) },
+            Results = [probe.RemoteMessage("b-remote", "shared topic", "x@example.test", 0.2)],
         };
-        var remoteA = new FakeRemote { ListIds = ["a-remote"] }; // a-remote cannot be fetched: it is dropped, the rest stands
+        var remoteA = new FakeRemote { Results = [probe.RemoteMessage("a-remote", "shared elsewhere", "y@example.test", 1)] };
         using var harness = new Harness(remoteA, remoteB);
         await harness.PutAsync("a1", daysAgo: 3, subject: "shared topic");
         var outcome = await harness.SearchAsync("shared", accounts: AccountSelection.All);
-        Assert.Equal(["b-remote", "a1"], outcome.Ids());
-        Assert.Equal([harness.AccountB.Id, harness.AccountA.Id], outcome.Results.Select(result => result.Thread.AccountId).ToList());
+        Assert.Equal(["b-remote", "a-remote", "a1"], outcome.Ids());
         Assert.True(remoteA.WasAsked);
         Assert.True(remoteB.WasAsked);
-    }
-
-    private static RemoteThread RemoteForB(Harness harness)
-    {
-        var message = new Message(
-            "m-b-remote",
-            harness.AccountB.Id,
-            "b-remote",
-            harness.Date(0.2),
-            snippet: "s",
-            subject: "shared topic",
-            from: new EmailAddress("x@example.test"),
-            labelIds: [SystemLabel.Inbox]);
-        return new RemoteThread(9, [message]);
     }
 
     [Fact]
@@ -131,7 +117,8 @@ public sealed class RemoteSearchTests
     [Fact]
     public async Task EmptyQueryAsksNobody()
     {
-        var remote = new FakeRemote { ListIds = ["x"] };
+        using var probe = new Harness();
+        var remote = new FakeRemote { Results = [probe.RemoteMessage("x", "anything", "x@example.test")] };
         using var harness = new Harness(remote);
         var outcome = await harness.SearchAsync("   ");
         Assert.True(outcome.Results.Count == 0 && !remote.WasAsked);

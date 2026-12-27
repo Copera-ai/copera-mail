@@ -1,22 +1,20 @@
+using GNative.Core.Accounts;
 using GNative.Desktop.Shell;
 using GNative.Desktop.ViewModels;
 
 namespace GNative.Desktop.Onboarding;
 
-/// <summary>What the first-run screens ask of the app (OnboardingModel.swift): sign in, notifications, the default mail app.</summary>
+/// <summary>What the first-run screens ask of the app (OnboardingModel.swift): connect an inbox, notifications, the default mail app.</summary>
 public interface IOnboardingEffects
 {
-    /// <summary>Opens Google in the browser and waits. Returns the new account's address, or null when the user cancelled.</summary>
-    Task<string?> AddAccountAsync();
+    /// <summary>
+    /// Verifies the app password and adds the account; returns its address. Throws <see cref="AccountConnectorException"/>, or
+    /// <see cref="OperationCanceledException"/> when cancelled.
+    /// </summary>
+    Task<string> ConnectAsync(string email, string password, CancellationToken cancellationToken);
 
-    void CancelSignIn();
-
-    /// <summary>The Google page being waited on, for "Copy Link" and "Open Again".</summary>
-    Uri? SignInLink { get; }
-
-    void OpenLink(Uri address);
-
-    void CopyText(string text);
+    /// <summary>Opens Google's App passwords page in the browser.</summary>
+    void OpenAppPasswordsPage();
 
     /// <summary>Windows asks nothing for notifications: this makes sure they are on and posts nothing. False when they are unavailable.</summary>
     Task<bool> EnableNotificationsAsync();
@@ -28,166 +26,322 @@ public interface IOnboardingEffects
     void MarkCompleted();
 }
 
+/// <summary>The pieces of the "Add your inboxes" step.</summary>
+public enum InboxEntry
+{
+    Email,
+    Password,
+    Connecting,
+    Connected,
+}
+
+/// <summary>What the window is for: the whole first-run flow, or only the inbox step (the rail's +, the menu, the No Accounts screen).</summary>
+public enum OnboardingMode
+{
+    FirstRun,
+    AddInbox,
+}
+
+/// <summary>The words for each reason a connection can fail.</summary>
+public static class AccountConnectorMessages
+{
+    public static string Onboarding(AccountConnectorError error) => error switch
+    {
+        AccountConnectorError.WrongPassword =>
+            "Google didn't accept that password. It is most likely not an app password, or it was revoked. Create a new one and try again.",
+        AccountConnectorError.ImapDisabled =>
+            "IMAP is turned off for this account, or your Workspace admin doesn't allow it. Ask your admin to turn IMAP on, then try again.",
+        AccountConnectorError.Network => "Couldn't reach Google. Check your connection and try again.",
+        AccountConnectorError.NotReady => "The password works, but gnative couldn't add the account. Try again in a moment.",
+        _ => "Something went wrong while connecting. Try again.",
+    };
+}
+
 /// <summary>
 /// The first-run window's state: the step machine of the shell (<see cref="OnboardingFlow"/>) plus what each button does. No XAML types.
+/// The model is used from the UI thread.
 /// </summary>
 public sealed class OnboardingModel : ObservableObject
 {
     private readonly IOnboardingEffects _effects;
-    private string _message = string.Empty;
+    private readonly List<string> _accounts = [];
+    private CancellationTokenSource? _connection;
+    private InboxEntry _entry = InboxEntry.Email;
+    private string? _problem;
+    private bool? _notificationsAllowed;
+    private string _email = string.Empty;
+    private string _password = string.Empty;
+    private bool _notified;
 
-    public OnboardingModel(IOnboardingEffects effects, OnboardingFlow? flow = null)
+    public OnboardingModel(IOnboardingEffects effects, OnboardingMode mode = OnboardingMode.FirstRun, OnboardingFlow? flow = null)
     {
         ArgumentNullException.ThrowIfNull(effects);
         _effects = effects;
+        Mode = mode;
         Flow = flow ?? new OnboardingFlow();
+        if (mode == OnboardingMode.AddInbox)
+        {
+            Flow.Start();
+        }
     }
+
+    public OnboardingMode Mode { get; }
 
     public OnboardingFlow Flow { get; }
 
-    /// <summary>Raised when the flow ends and the window closes.</summary>
-    public event EventHandler? Finished;
+    public OnboardingStep Step => Flow.Step;
 
-    /// <summary>A problem to show under the step ("Sign-in timed out"), or empty.</summary>
-    public string Message
+    public bool IsWaiting => Flow.IsConnecting;
+
+    public InboxEntry Entry
     {
-        get => _message;
-        private set => Set(ref _message, value);
+        get => _entry;
+        private set => Set(ref _entry, value);
     }
 
-    public string Title => Flow.Step switch
-    {
-        OnboardingStep.Welcome => "Welcome to gnative",
-        OnboardingStep.Account => Flow.IsWaitingForBrowser ? "Waiting for browser\u2026" : "Add Your Google Account",
-        OnboardingStep.Notifications => "Stay in the Loop",
-        OnboardingStep.DefaultMail => "Make gnative Your Mail App",
-        _ => "You're All Set",
-    };
+    /// <summary>Every inbox connected in this session, in order.</summary>
+    public IReadOnlyList<string> Accounts => _accounts;
 
-    public string Body => Flow.Step switch
-    {
-        OnboardingStep.Welcome => "A fast, native Gmail client. Your mail stays on this PC and goes only to Google.",
-        OnboardingStep.Account => Flow.IsWaitingForBrowser
-            ? "Finish signing in with Google in your browser. gnative never sees your password."
-            : "You sign in with Google in your browser. Nothing is stored outside this PC.",
-        OnboardingStep.Notifications => "Get a notification for each account's new mail, with Archive and Trash right in the banner.",
-        OnboardingStep.DefaultMail => "Open mailto links in gnative. Windows asks you to choose the app yourself.",
-        _ => Flow.AccountEmail is { } email ? $"{email} is syncing. Your mail will appear in a moment." : "Add an account any time from the rail.",
-    };
+    public string? Account => _accounts.Count == 0 ? null : _accounts[^1];
 
-    public string PrimaryText => Flow.Step switch
+    /// <summary>A problem to show under the step, or null.</summary>
+    public string? Problem
     {
-        OnboardingStep.Welcome => "Continue",
-        OnboardingStep.Account => Flow.IsWaitingForBrowser ? "Open Again" : "Add Account",
-        OnboardingStep.Notifications => "Allow Notifications",
-        OnboardingStep.DefaultMail => "Make Default",
-        _ => "Open Mailbox",
-    };
+        get => _problem;
+        private set => Set(ref _problem, value);
+    }
 
-    public string? SecondaryText => Flow.Step switch
+    public bool? NotificationsAllowed
     {
-        OnboardingStep.Welcome => null,
-        OnboardingStep.Account => Flow.IsWaitingForBrowser ? "Cancel" : "Not Now",
-        OnboardingStep.Ready => null,
-        _ => "Not Now",
-    };
+        get => _notificationsAllowed;
+        private set => Set(ref _notificationsAllowed, value);
+    }
 
-    public bool ShowsCopyLink => Flow.Step == OnboardingStep.Account && Flow.IsWaitingForBrowser;
-
-    public async Task PrimaryAsync()
+    public string Email
     {
-        Message = string.Empty;
-        switch (Flow.Step)
+        get => _email;
+        set => Set(ref _email, value);
+    }
+
+    public string Password
+    {
+        get => _password;
+        set => Set(ref _password, value);
+    }
+
+    public bool EmailIsValid => AppPasswordInput.IsPlausibleEmail(Email);
+
+    public bool IsWorkspace => AppPasswordInput.IsWorkspace(Email);
+
+    public bool PasswordIsComplete => AppPasswordInput.IsComplete(Password);
+
+    /// <summary>Raised once, when the flow ends (any way out); the argument says whether an inbox was added.</summary>
+    public event Action<bool>? Finished;
+
+    public OnboardingProgress ProgressOf(OnboardingStep step) => Flow.ProgressOf(step);
+
+    public void Start()
+    {
+        Flow.Start();
+        Changed();
+    }
+
+    // Inboxes
+
+    /// <summary>"Continue" on the address.</summary>
+    public void ContinueWithEmail()
+    {
+        if (Entry != InboxEntry.Email || !EmailIsValid)
         {
-            case OnboardingStep.Welcome:
-                Flow.Start();
-                break;
-            case OnboardingStep.Account when Flow.IsWaitingForBrowser:
-                if (_effects.SignInLink is { } link)
-                {
-                    _effects.OpenLink(link);
-                }
+            return;
+        }
 
-                break;
-            case OnboardingStep.Account:
-                Flow.BeginSignIn();
-                Changed();
-                try
-                {
-                    if (await _effects.AddAccountAsync().ConfigureAwait(true) is { } email)
-                    {
-                        Flow.AccountAdded(email);
-                    }
-                    else
-                    {
-                        Flow.CancelSignIn();
-                    }
-                }
-                catch (Exception error) when (error is InvalidOperationException or IOException or HttpRequestException or TimeoutException)
-                {
-                    Flow.CancelSignIn();
-                    Message = "Couldn't add the account. Try again.";
-                }
+        Problem = null;
+        Entry = InboxEntry.Password;
+    }
 
-                break;
-            case OnboardingStep.Notifications:
-                _ = await _effects.EnableNotificationsAsync().ConfigureAwait(true);
-                Flow.CompleteStep();
-                break;
-            case OnboardingStep.DefaultMail:
-                _effects.OpenDefaultApps();
-                Flow.CompleteStep();
-                break;
-            default:
-                Flow.Finish();
-                break;
+    /// <summary>"Back" from the password to the address.</summary>
+    public void BackToEmail()
+    {
+        if (Entry != InboxEntry.Password)
+        {
+            return;
+        }
+
+        Problem = null;
+        Entry = InboxEntry.Email;
+    }
+
+    public void OpenAppPasswordsPage() => _effects.OpenAppPasswordsPage();
+
+    /// <summary>"Connect": verifies the app password and adds the account. Completes when the attempt is over.</summary>
+    public async Task ConnectAsync()
+    {
+        if (Entry != InboxEntry.Password || !PasswordIsComplete || Flow.IsConnecting)
+        {
+            return;
+        }
+
+        Problem = null;
+        Entry = InboxEntry.Connecting;
+        Flow.BeginConnecting();
+        var address = AppPasswordInput.NormalizedEmail(Email);
+        var secret = AppPasswordInput.Normalized(Password);
+        _connection?.Cancel();
+        _connection?.Dispose();
+        var source = new CancellationTokenSource();
+        _connection = source;
+        try
+        {
+            var added = await _effects.ConnectAsync(address, secret, source.Token).ConfigureAwait(true);
+            if (source.IsCancellationRequested || Entry != InboxEntry.Connecting)
+            {
+                return;
+            }
+
+            _ = _accounts.RemoveAll(existing => string.Equals(existing, added, StringComparison.Ordinal));
+            _accounts.Add(added);
+            Password = string.Empty;
+            Entry = InboxEntry.Connected;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (AccountConnectorException error)
+        {
+            if (source.IsCancellationRequested || Entry != InboxEntry.Connecting)
+            {
+                return;
+            }
+
+            Problem = AccountConnectorMessages.Onboarding(error.Error);
+            Entry = InboxEntry.Password;
+        }
+        finally
+        {
+            Flow.CancelConnecting();
+            Changed();
+        }
+    }
+
+    /// <summary>"Cancel" while connecting.</summary>
+    public void CancelConnect()
+    {
+        _connection?.Cancel();
+        Flow.CancelConnecting();
+        if (Entry == InboxEntry.Connecting)
+        {
+            Entry = InboxEntry.Password;
         }
 
         Changed();
-        CompleteIfFinished();
     }
 
-    public void Secondary()
+    /// <summary>"Add another inbox" after a connection.</summary>
+    public void AddAnother()
     {
-        Message = string.Empty;
-        if (Flow is { Step: OnboardingStep.Account, IsWaitingForBrowser: true })
+        if (Entry != InboxEntry.Connected)
         {
-            _effects.CancelSignIn();
-            Flow.CancelSignIn();
+            return;
         }
-        else
+
+        Email = string.Empty;
+        Password = string.Empty;
+        Problem = null;
+        Entry = InboxEntry.Email;
+    }
+
+    /// <summary>"Continue" after a connection: on to the next step.</summary>
+    public void FinishInboxes()
+    {
+        if (Entry != InboxEntry.Connected || Account is not { } account)
         {
+            return;
+        }
+
+        if (Mode == OnboardingMode.AddInbox)
+        {
+            // Nothing follows the inbox step here: the window closes and the new accounts are already syncing.
             Flow.Skip();
+            FinishIfNeeded();
+            return;
         }
 
+        Flow.AccountAdded(account);
         Changed();
-        CompleteIfFinished();
     }
 
-    public void CopyLink()
+    // Other steps
+
+    public async Task AllowNotificationsAsync()
     {
-        if (_effects.SignInLink is { } link)
-        {
-            _effects.CopyText(link.AbsoluteUri);
-        }
+        NotificationsAllowed = await _effects.EnableNotificationsAsync().ConfigureAwait(true);
+        Flow.CompleteStep();
+        Changed();
     }
 
-    private void CompleteIfFinished()
+    public void MakeDefault()
     {
+        _effects.OpenDefaultApps();
+        Flow.CompleteStep();
+        Changed();
+    }
+
+    /// <summary>"Not Now" on any step.</summary>
+    public void Skip()
+    {
+        _connection?.Cancel();
+        Flow.Skip();
+        FinishIfNeeded();
+        Changed();
+    }
+
+    public void OpenMailbox()
+    {
+        Flow.Finish();
+        FinishIfNeeded();
+        Changed();
+    }
+
+    /// <summary>The window was closed: the flow is over.</summary>
+    public void WindowClosed()
+    {
+        _connection?.Cancel();
         if (Flow.IsFinished)
         {
-            _effects.MarkCompleted();
-            Finished?.Invoke(this, EventArgs.Empty);
+            return;
         }
+
+        Flow.Skip();
+        if (!Flow.IsFinished)
+        {
+            Flow.Finish();
+        }
+
+        FinishIfNeeded();
+    }
+
+    private void FinishIfNeeded()
+    {
+        if (!Flow.IsFinished || _notified)
+        {
+            return;
+        }
+
+        _notified = true;
+        _effects.MarkCompleted();
+        Finished?.Invoke(_accounts.Count > 0);
     }
 
     private void Changed()
     {
-        Raise(nameof(Title));
-        Raise(nameof(Body));
-        Raise(nameof(PrimaryText));
-        Raise(nameof(SecondaryText));
-        Raise(nameof(ShowsCopyLink));
+        Raise(nameof(Step));
+        Raise(nameof(IsWaiting));
+        Raise(nameof(Account));
+        Raise(nameof(EmailIsValid));
+        Raise(nameof(IsWorkspace));
+        Raise(nameof(PasswordIsComplete));
         Raise(string.Empty);
     }
 }

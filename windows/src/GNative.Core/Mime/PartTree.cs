@@ -33,8 +33,6 @@ internal sealed class Part
 
     public PartData Data { get; set; }
 
-    public string? AttachmentId { get; set; }
-
     public List<Part> Children { get; } = [];
 
     /// <summary>Raw reader only: where the body is in the source (start and end offsets).</summary>
@@ -190,30 +188,16 @@ internal static class PartClassifier
         {
             if (part.ContentId is { } cid && referenced.Contains(cid.ToLowerInvariant()))
             {
-                ImageData data;
-                if (part.Data.Bytes is { } bytes)
-                {
-                    data = ImageData.Embedded(bytes);
-                }
-                else if (part.Data.Text is { } text)
-                {
-                    data = ImageData.Embedded(System.Text.Encoding.UTF8.GetBytes(text));
-                }
-                else if (part.AttachmentId is { } id)
-                {
-                    data = ImageData.Remote(id);
-                }
-                else
-                {
-                    data = ImageData.Embedded([]);
-                }
+                var data = part.Data.Bytes is { } bytes
+                    ? bytes
+                    : part.Data.Text is { } text ? System.Text.Encoding.UTF8.GetBytes(text) : [];
 
                 result.InlineImages.Add(new InlineImage(cid, part.ContentType, part.Filename, part.Size, part.Id, data));
             }
             else
             {
                 result.Attachments.Add(new Attachment(
-                    part.Id, part.Filename, part.ContentType, part.Size, part.Disposition, part.ContentId, part.AttachmentId));
+                    part.Id, part.Filename, part.ContentType, part.Size, part.Disposition, part.ContentId));
             }
         }
 

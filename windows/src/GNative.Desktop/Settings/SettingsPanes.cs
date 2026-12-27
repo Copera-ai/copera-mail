@@ -18,7 +18,6 @@ public enum AppPane
 public enum AccountPage
 {
     Account,
-    Filters,
 }
 
 public static class SettingsPanes
@@ -74,7 +73,7 @@ public static class SettingsPanes
             || pane.Keywords().Any(word => word.Contains(needle, StringComparison.Ordinal));
     }
 
-    public static string Title(this AccountPage page) => page == AccountPage.Account ? "Account" : "Filters";
+    public static string Title(this AccountPage page) => page == AccountPage.Account ? "Account" : throw new ArgumentOutOfRangeException(nameof(page));
 
-    public static string Glyph(this AccountPage page) => page == AccountPage.Account ? "\uE715" : "\uE71C";
+    public static string Glyph(this AccountPage page) => page == AccountPage.Account ? "\uE715" : throw new ArgumentOutOfRangeException(nameof(page));
 }

@@ -1,19 +1,10 @@
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Store;
 using GNative.Core.Sync;
 
 namespace GNative.Core.Tests.Sync;
-
-internal sealed class SyncTokens : IAccessTokenProvider
-{
-    public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken) => Task.FromResult("token");
-
-    public void InvalidateAccessToken()
-    {
-    }
-}
 
 /// <summary>A clock the test moves by hand. <c>SleepAsync</c> waits for real, briefly, so loops under test do not spin.</summary>
 internal sealed class ManualClock
@@ -164,12 +155,13 @@ internal sealed class SyncEnv : IAsyncDisposable
 {
     private readonly bool _ownsStore;
 
-    private SyncEnv(MailStore store, bool ownsStore, Account account, FakeGmail gmail, ManualClock clock, AccountSync sync, EventLog log)
+    private SyncEnv(MailStore store, bool ownsStore, Account account, FakeGmailServer gmail, FakeSubmitter submitter, ManualClock clock, AccountSync sync, EventLog log)
     {
         Store = store;
         _ownsStore = ownsStore;
         Account = account;
         Gmail = gmail;
+        Submitter = submitter;
         Clock = clock;
         Sync = sync;
         Log = log;
@@ -179,7 +171,9 @@ internal sealed class SyncEnv : IAsyncDisposable
 
     public Account Account { get; }
 
-    public FakeGmail Gmail { get; }
+    public FakeGmailServer Gmail { get; }
+
+    public FakeSubmitter Submitter { get; }
 
     public ManualClock Clock { get; }
 
@@ -199,38 +193,33 @@ internal sealed class SyncEnv : IAsyncDisposable
         store ??= MailStore.InMemory();
         var account = new Account(new AccountId(id), email, "Alice Test");
         await store.SaveAccountAsync(account);
-        var gmail = new FakeGmail(email);
+        var gmail = new FakeGmailServer(email);
+        var submitter = new FakeSubmitter { OnSent = raw => gmail.SaveSentCopy(raw) };
         var clock = new ManualClock();
-        var config = configure?.Invoke(new SyncConfig()) ?? new SyncConfig();
-        var client = MakeClient(gmail);
-        var sync = new AccountSync(account.Id, client, store, config, clock.Clock);
-        return new SyncEnv(store, owned, account, gmail, clock, sync, new EventLog(sync.Events));
-    }
 
-    public static GmailClient MakeClient(FakeGmail gmail) =>
-        new(new SyncTokens(), new HttpClient(gmail) { Timeout = Timeout.InfiniteTimeSpan }, governor: QuotaGovernor.Unlimited(), retry: RetryPolicy.None);
+        // Idle and the background backfill are off unless a test asks: a cycle is then exactly what the test drove.
+        var config = configure?.Invoke(new SyncConfig { IdleEnabled = false, BackfillEnabled = false }) ?? new SyncConfig { IdleEnabled = false, BackfillEnabled = false };
+        var sync = new AccountSync(account.Id, gmail, submitter, store, config, clock.Clock, avatars: null);
+        return new SyncEnv(store, owned, account, gmail, submitter, clock, sync, new EventLog(sync.Events));
+    }
 
     public async Task<IReadOnlyList<MailThread>> InboxAsync(int limit = 500) =>
         (await Store.GetThreadsAsync(StoreMailbox.ForLabel(Id, "INBOX"), limit)).Threads;
 
-    public async Task<HashSet<string>> LabelsOfAsync(string messageId) =>
-        [.. (await Store.GetMessageAsync(Id, messageId))?.LabelIds ?? []];
+    public async Task<HashSet<string>> LabelsOfAsync(ulong messageId) =>
+        [.. (await Store.GetMessageAsync(Id, FakeGmailServer.Hex(messageId)))?.LabelIds ?? []];
 
-    /// <summary>Seeds <paramref name="count"/> Inbox threads, newest first by index.</summary>
-    public List<string> Seed(int count, string prefix = "t")
+    /// <summary>Seeds <paramref name="count"/> Inbox messages (one thread each), message 0 the newest and the highest UID.</summary>
+    public List<ulong> Seed(int count)
     {
-        var threads = new List<string>();
-        for (var index = 0; index < count; index++)
+        var ids = new List<ulong>();
+        for (var index = count - 1; index >= 0; index--)
         {
-            var thread = $"{prefix}{index}";
-            Gmail.AddMessage(thread, $"m-{thread}", ageSeconds: index * 10L);
-            threads.Add(thread);
+            ids.Insert(0, Gmail.Add($"Subject {index}", ageSeconds: index * 10L));
         }
 
-        return threads;
+        return ids;
     }
-
-    public int RequestCount(string pathSuffix) => Gmail.Requests.Count(request => request.Path.EndsWith(pathSuffix, StringComparison.Ordinal));
 
     public async ValueTask DisposeAsync()
     {

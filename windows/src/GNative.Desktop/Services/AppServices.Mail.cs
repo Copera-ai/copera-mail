@@ -1,4 +1,3 @@
-using GNative.Core.Gmail;
 using GNative.Core.Mail;
 using GNative.Core.Mime;
 using GNative.Core.Model;
@@ -7,7 +6,7 @@ using GNative.Core.Store;
 namespace GNative.Desktop.Services;
 
 /// <summary>
-/// What the reader and the composer need from the store and Gmail, behind the account boundary: every call names its account
+/// What the reader and the composer need from the store and the account's server, behind the account boundary: every call names its account
 /// (AppServices+Mail.swift, +Sending.swift).
 /// </summary>
 public sealed partial class AppServices
@@ -23,7 +22,7 @@ public sealed partial class AppServices
 
         try
         {
-            return MessageReader.ParseFull(data);
+            return MessageReader.ParseRaw(data);
         }
         catch (MimeException)
         {
@@ -44,81 +43,35 @@ public sealed partial class AppServices
         }
     }
 
-    /// <summary>The bytes of an inline (cid:) image of a message: embedded in the message, or fetched like an attachment. Null when it cannot be had.</summary>
-    public async Task<byte[]?> InlineImageDataAsync(AccountId account, string messageId, InlineImage image, CancellationToken cancellationToken = default)
+    /// <summary>The bytes of an inline (cid:) image of a message: they travel inside the message.</summary>
+    public static Task<byte[]?> InlineImageDataAsync(InlineImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
-        if (image.Data.EmbeddedBytes is { } embedded)
-        {
-            return embedded;
-        }
-
-        if (image.Data.RemoteAttachmentId is not { } attachmentId)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await AttachmentDataAsync(account, messageId, image.PartId, attachmentId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) when (error is GmailException or AppServicesException or HttpRequestException or IOException)
-        {
-            return null;
-        }
+        return Task.FromResult<byte[]?>(image.Data);
     }
 
-    /// <summary>An attachment's bytes: the cached copy, or <c>attachments.get</c> (then cached).</summary>
-    public async Task<byte[]> AttachmentDataAsync(AccountId account, string messageId, string partId, string attachmentId, CancellationToken cancellationToken = default)
+    /// <summary>An attachment's bytes: the cached copy, or cut out of the message (downloaded first when needed) and cached.</summary>
+    public async Task<byte[]> AttachmentDataAsync(AccountId account, string messageId, string partId, CancellationToken cancellationToken = default)
     {
-        if (await BestEffort(() => _store.GetAttachmentDataAsync(account, messageId, partId, cancellationToken)).ConfigureAwait(false) is { } cached)
-        {
-            return cached;
-        }
-
-        var client = ClientOf(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
-        var body = await client.GetAttachmentAsync(messageId, attachmentId, cancellationToken).ConfigureAwait(false);
-        var bytes = body.DecodedData ?? [];
-        _ = await BestEffort(async () =>
-        {
-            await _store.StoreAttachmentDataAsync(account, messageId, partId, bytes, cancellationToken).ConfigureAwait(false);
-            return true;
-        }).ConfigureAwait(false);
-        return bytes;
+        var sync = Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        return await sync.AttachmentBytesAsync(messageId, partId, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>The message as Gmail sent it (RFC 822 source, <c>format=raw</c>): for "Raw Source" and "Forward as Attachment".</summary>
+    /// <summary>The message as Gmail holds it (RFC 822 source): for "Raw Source" and "Forward as Attachment".</summary>
     public async Task<byte[]> RawMessageAsync(AccountId account, string messageId, CancellationToken cancellationToken = default)
     {
-        var client = ClientOf(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
-        var message = await client.GetMessageAsync(messageId, MessageFormat.Raw, cancellationToken).ConfigureAwait(false);
-        return message.RawData ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        var sync = Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        return await sync.RawMessageAsync(messageId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The addresses the account can send from: its own address first, then Gmail's <c>sendAs</c> aliases. A failure (offline) leaves just
-    /// the account address, so composing never waits for the network.
+    /// The addresses the account can send from: its own address. Gmail's IMAP cannot list the "Send mail as" addresses, so there are no others
+    /// yet (the Mac keeps the ones the user types in; the Windows store does not have that table yet).
     /// </summary>
-    public async Task<IReadOnlyList<SenderAddress>> SenderAddressesAsync(AccountId id, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<SenderAddress>> SenderAddressesAsync(AccountId id, CancellationToken cancellationToken = default)
     {
-        if (Account(id) is not { } account)
-        {
-            return [];
-        }
-
-        var result = new List<SenderAddress> { new(account.Email, null, false) };
-        if (ClientOf(id) is { } client && await BestEffort(() => client.ListSendAsAsync(cancellationToken)).ConfigureAwait(false) is { } aliases)
-        {
-            foreach (var alias in aliases)
-            {
-                if (!string.Equals(alias.SendAsEmail, account.Email, StringComparison.OrdinalIgnoreCase) && alias.VerificationStatus != "pending")
-                {
-                    result.Add(new SenderAddress(alias.SendAsEmail, alias.DisplayName, true));
-                }
-            }
-        }
-
-        return result;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<SenderAddress>>(Account(id) is { } account ? [new SenderAddress(account.Email, null, false)] : []);
     }
 
     // Sending

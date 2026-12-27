@@ -94,7 +94,7 @@ public class FetchTests
         Assert.Equal(FetchError.Insecure, await ErrorOf(Call("http://example.com/x.png", FetchScope.AnyHttps)));
         Assert.Equal(FetchError.HostNotAllowed, await ErrorOf(Call("https://127.0.0.1/x.png", FetchScope.AnyHttps)));
         Assert.Equal(FetchError.HostNotAllowed, await ErrorOf(Call("https://[::1]/x.png", FetchScope.AnyHttps)));
-        // Other spellings of the loopback address are literals too.
+        // Other spellings of the local address are literals too.
         Assert.Equal(FetchError.HostNotAllowed, await ErrorOf(Call("https://2130706433/x.png", FetchScope.AnyHttps)));
         Assert.Equal(FetchError.HostNotAllowed, await ErrorOf(Call("https://0x7f.1/x.png", FetchScope.AnyHttps)));
         var scope = FetchScope.SameOrg("example.com");
@@ -123,7 +123,7 @@ public class FetchTests
     [Fact]
     public async Task ProductionClientNeverConnectsToANonPublicAddress()
     {
-        // The connect-time check refuses before any socket is opened, whatever the name resolves to ("localhost" is loopback).
+        // The connect-time check refuses before any socket is opened, whatever the name resolves to ("localhost" is this machine).
         using var client = HttpClientFetcher.CreateClient();
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetAsync(new Uri("https://localhost:9/")));
     }

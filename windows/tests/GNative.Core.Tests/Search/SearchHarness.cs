@@ -5,18 +5,15 @@ using GNative.Core.Store;
 
 namespace GNative.Core.Tests.Search;
 
-/// <summary>A fake server side of one account: records requests, answers canned ids and threads, can fail or be slow.</summary>
-internal sealed class FakeRemote : IRemoteThreadSearch
+/// <summary>A fake server side of one account: records requests, answers canned header records, can fail or be slow.</summary>
+internal sealed class FakeRemote : IRemoteMessageSearching
 {
     private readonly List<string> _queries = [];
-    private readonly List<(string Id, IReadOnlyList<string> Headers)> _fetches = [];
     private readonly List<int> _limits = [];
 
-    public IReadOnlyList<string> ListIds { get; init; } = [];
+    public IReadOnlyList<MessageHeaderRecord> Results { get; init; } = [];
 
-    public IReadOnlyDictionary<string, RemoteThread> Threads { get; init; } = new Dictionary<string, RemoteThread>();
-
-    public Exception? ListFailure { get; init; }
+    public Exception? Failure { get; init; }
 
     public TimeSpan Delay { get; init; }
 
@@ -27,17 +24,6 @@ internal sealed class FakeRemote : IRemoteThreadSearch
             lock (_queries)
             {
                 return [.. _queries];
-            }
-        }
-    }
-
-    public IReadOnlyList<(string Id, IReadOnlyList<string> Headers)> Fetches
-    {
-        get
-        {
-            lock (_queries)
-            {
-                return [.. _fetches];
             }
         }
     }
@@ -55,12 +41,12 @@ internal sealed class FakeRemote : IRemoteThreadSearch
 
     public bool WasAsked => Queries.Count > 0;
 
-    public async Task<IReadOnlyList<string>> ListThreadIdsAsync(string query, int maxResults, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MessageHeaderRecord>> SearchRemoteAsync(string query, int limit, CancellationToken cancellationToken = default)
     {
         lock (_queries)
         {
             _queries.Add(query);
-            _limits.Add(maxResults);
+            _limits.Add(limit);
         }
 
         if (Delay > TimeSpan.Zero)
@@ -68,17 +54,7 @@ internal sealed class FakeRemote : IRemoteThreadSearch
             await Task.Delay(Delay, cancellationToken);
         }
 
-        return ListFailure is not null ? throw ListFailure : ListIds;
-    }
-
-    public Task<RemoteThread?> GetThreadHeadersAsync(string threadId, IReadOnlyList<string> headers, CancellationToken cancellationToken)
-    {
-        lock (_queries)
-        {
-            _fetches.Add((threadId, headers));
-        }
-
-        return Task.FromResult(Threads.TryGetValue(threadId, out var thread) ? thread : null);
+        return Failure is not null ? throw Failure : Results;
     }
 }
 
@@ -90,7 +66,7 @@ internal sealed class Harness : IDisposable
         Store = MailStore.InMemory();
         Store.SaveAccountAsync(AccountA).GetAwaiter().GetResult();
         Store.SaveAccountAsync(AccountB).GetAwaiter().GetResult();
-        var clients = new Dictionary<AccountId, IRemoteThreadSearch>();
+        var clients = new Dictionary<AccountId, IRemoteMessageSearching>();
         if (remoteA is not null)
         {
             clients[AccountA.Id] = remoteA;
@@ -154,23 +130,19 @@ internal sealed class Harness : IDisposable
     public Task<SearchOutcome> SearchAsync(string text, SearchMailbox mailbox = SearchMailbox.AllMail, AccountSelection? accounts = null) =>
         Service.SearchAsync(text, new SearchScope(mailbox, accounts ?? AccountSelection.ForAccount(AccountA.Id)));
 
-    /// <summary>A server-side thread as <c>threads.get</c> in metadata format would map to the domain model.</summary>
-    public RemoteThread RemoteThreadOf(string id, string subject, string from, double daysAgo = 0.5, string[]? labels = null)
+    /// <summary>A server-side message as the header fetch of <c>UID SEARCH X-GM-RAW</c> would map it.</summary>
+    public MessageHeaderRecord RemoteMessage(string thread, string subject, string from, double daysAgo = 0.5, string[]? labels = null) => new()
     {
-        var message = new Message(
-            $"m-{id}",
-            AccountA.Id,
-            id,
-            Date(daysAgo),
-            sizeEstimate: 500,
-            snippet: "s",
-            subject: subject,
-            from: new EmailAddress(from, "Remote Sender"),
-            to: [new EmailAddress("alice@example.test")],
-            labelIds: (labels ?? [SystemLabel.Inbox]).ToValueList(),
-            attachments: [new Attachment("1", "att-1", "report.pdf", "application/pdf", 10)]);
-        return new RemoteThread(9, [message]);
-    }
+        MessageId = $"m-{thread}",
+        ThreadId = thread,
+        AllMailUid = 9,
+        InternalDate = Date(daysAgo),
+        SizeEstimate = 500,
+        Subject = subject,
+        From = new EmailAddress(from, "Remote Sender"),
+        To = new[] { new EmailAddress("alice@example.test") }.ToValueList(),
+        LabelIds = (labels ?? [SystemLabel.Inbox]).ToValueList(),
+    };
 
     public void Dispose() => Store.Dispose();
 }

@@ -60,11 +60,7 @@ public sealed record OutgoingMessage(Mailbox From)
 /// <summary>A message built for sending.</summary>
 /// <param name="Raw">The RFC 5322 bytes.</param>
 /// <param name="MessageId">Message-ID in the header, without brackets.</param>
-public sealed record BuiltMessage(byte[] Raw, string MessageId)
-{
-    /// <summary>The <c>raw</c> field of <c>messages.send</c> and <c>drafts.create</c>.</summary>
-    public string Base64Url => MessageReader.EncodeBase64Url(Raw);
-}
+public sealed record BuiltMessage(byte[] Raw, string MessageId);
 
 /// <summary>Builds RFC 5322 messages: multipart/mixed &gt; multipart/alternative &gt; (text/plain, multipart/related &gt; (text/html, images)).</summary>
 public static partial class MessageBuilder

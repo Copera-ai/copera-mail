@@ -5,11 +5,8 @@ using GNative.Updates;
 
 namespace GNative.Desktop.Settings;
 
-/// <summary>A user label of an account, as the filter editor offers it.</summary>
+/// <summary>A user label of an account.</summary>
 public sealed record LabelItem(string Id, string Name);
-
-/// <summary>A Gmail filter of an account: its id and what the editor shows.</summary>
-public sealed record FilterItem(string Id, FilterDraft Draft);
 
 /// <summary>What one account takes on this computer.</summary>
 public sealed record CacheUsageItem(AccountId Account, long Bytes);
@@ -31,18 +28,12 @@ public interface ISettingsLibrary
 }
 
 /// <summary>
-/// What Settings asks of the accounts: Gmail filters and labels, the cache, maintenance, sign-in. The live implementation sits over the
-/// Gmail client and the store; <see cref="FixtureAccountAdmin"/> answers the screenshots and <c>--fixtures</c>.
+/// What Settings asks of the accounts: labels, the cache, maintenance, the app password. The live implementation sits over the
+/// sync engine and the store; <see cref="FixtureAccountAdmin"/> answers the screenshots and <c>--fixtures</c>.
 /// </summary>
 public interface IAccountAdmin
 {
-    Task<IReadOnlyList<FilterItem>> FiltersAsync(AccountId account);
-
     Task<IReadOnlyList<LabelItem>> LabelsAsync(AccountId account);
-
-    Task<FilterItem> SaveFilterAsync(FilterDraft draft, string? replacing, AccountId account);
-
-    Task DeleteFilterAsync(string id, AccountId account);
 
     Task<IReadOnlyList<CacheUsageItem>> CacheUsageAsync();
 
@@ -54,9 +45,11 @@ public interface IAccountAdmin
 
     Task TestPushAsync();
 
-    Task RemoveAccountAsync(AccountId account, bool revokeAccess);
+    /// <summary>Removes the account from this computer only: nothing changes on Google or on the user's other devices.</summary>
+    Task RemoveAccountAsync(AccountId account);
 
-    Task ReauthenticateAsync(AccountId account);
+    /// <summary>Verifies a new app password, stores it and restarts the account's sync. Throws <see cref="GNative.Core.Accounts.AccountConnectorException"/>.</summary>
+    Task UpdateAppPasswordAsync(AccountId account, string password);
 }
 
 public enum CliTool

@@ -14,10 +14,11 @@ public sealed partial class MailStore
         return WriteAsync(
             db => db.Execute(
                 """
-                INSERT INTO accounts (id, email, name, position, created_at) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, position = excluded.position
+                INSERT INTO accounts (id, email, name, provider, position, created_at) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, provider = excluded.provider,
+                    position = excluded.position
                 """,
-                account.Id.Value, account.Email, account.Name, account.Position, Ms(account.CreatedAt)),
+                account.Id.Value, account.Email, account.Name, account.Provider.Wire(), account.Position, Ms(account.CreatedAt)),
             cancellationToken);
     }
 
@@ -41,11 +42,17 @@ public sealed partial class MailStore
         [.. db.Query("SELECT * FROM accounts ORDER BY position, created_at, id").Select(AccountFrom)];
 
     private static Account AccountFrom(Row row) =>
-        new(new AccountId(row.String("id")), row.String("email"), row.String("name"), row.Int("position"), Date(row.Int64("created_at")));
+        new(
+            new AccountId(row.String("id")),
+            row.String("email"),
+            row.String("name"),
+            row.Int("position"),
+            Date(row.Int64("created_at")),
+            AccountProviderWire.Parse(row.StringOrNull("provider")));
 
-    // MARK: Sync state
+    // MARK: Mailbox sync state
 
-    public Task SetSyncStateAsync(SyncState state, CancellationToken cancellationToken = default)
+    public Task SetMailboxSyncStateAsync(MailboxSyncState state, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(state);
         return WriteAsync(
@@ -54,24 +61,49 @@ public sealed partial class MailStore
                 RequireAccount(db, state.AccountId);
                 db.Execute(
                     """
-                    INSERT INTO sync_state (account_id, history_id, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(account_id) DO UPDATE SET history_id = excluded.history_id, updated_at = excluded.updated_at
+                    INSERT INTO mailbox_sync_state (account_id, mailbox, uidvalidity, uidnext, highestmodseq, backfill_low_uid, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(account_id, mailbox) DO UPDATE SET uidvalidity = excluded.uidvalidity, uidnext = excluded.uidnext,
+                        highestmodseq = excluded.highestmodseq, backfill_low_uid = excluded.backfill_low_uid, updated_at = excluded.updated_at
                     """,
-                    state.AccountId.Value, state.HistoryId is { } history ? BitPattern(history) : null, Ms(state.UpdatedAt));
+                    state.AccountId.Value, state.Mailbox, (long?)state.UidValidity, (long?)state.UidNext,
+                    state.HighestModSeq is { } modSeq ? BitPattern(modSeq) : null, (long?)state.BackfillLowUid, Ms(state.UpdatedAt));
             },
             cancellationToken);
     }
 
-    public Task<SyncState?> GetSyncStateAsync(AccountId accountId, CancellationToken cancellationToken = default) =>
+    public Task<MailboxSyncState?> GetMailboxSyncStateAsync(AccountId accountId, string mailbox, CancellationToken cancellationToken = default) =>
         ReadAsync(
-            db => db.QueryOne("SELECT * FROM sync_state WHERE account_id = ?", accountId.Value) is { } row
-                ? new SyncState(accountId, FromBitPattern(row.Int64OrNull("history_id")), Date(row.Int64("updated_at")))
+            db => db.QueryOne("SELECT * FROM mailbox_sync_state WHERE account_id = ? AND mailbox = ?", accountId.Value, mailbox) is { } row
+                ? MailboxSyncStateFrom(row, accountId)
                 : null,
             cancellationToken);
 
+    public Task<IReadOnlyList<MailboxSyncState>> GetMailboxSyncStatesAsync(AccountId accountId, CancellationToken cancellationToken = default) =>
+        ReadAsync<IReadOnlyList<MailboxSyncState>>(
+            db => [.. db.Query("SELECT * FROM mailbox_sync_state WHERE account_id = ? ORDER BY mailbox", accountId.Value)
+                .Select(row => MailboxSyncStateFrom(row, accountId))],
+            cancellationToken);
+
+    /// <summary>Forgets a mailbox's cursor (UIDVALIDITY changed: the mailbox is synced again from scratch).</summary>
+    public Task RemoveMailboxSyncStateAsync(AccountId accountId, string mailbox, CancellationToken cancellationToken = default) =>
+        WriteAsync(
+            db => db.Execute("DELETE FROM mailbox_sync_state WHERE account_id = ? AND mailbox = ?", accountId.Value, mailbox),
+            cancellationToken);
+
+    private static MailboxSyncState MailboxSyncStateFrom(Row row, AccountId accountId) =>
+        new(
+            accountId,
+            row.String("mailbox"),
+            (uint?)row.Int64OrNull("uidvalidity"),
+            (uint?)row.Int64OrNull("uidnext"),
+            FromBitPattern(row.Int64OrNull("highestmodseq")),
+            (uint?)row.Int64OrNull("backfill_low_uid"),
+            Date(row.Int64("updated_at")));
+
     // MARK: Labels
 
-    /// <summary>Replaces the account's label list with <paramref name="labels"/> (what <c>labels.list</c> returned).</summary>
+    /// <summary>Replaces the account's label list with <paramref name="labels"/> (what the IMAP LIST returned: system roles plus user labels by name).</summary>
     public Task ReplaceLabelsAsync(AccountId accountId, IReadOnlyList<Label> labels, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(labels);
@@ -84,10 +116,12 @@ public sealed partial class MailStore
                 {
                     db.Execute(
                         """
-                        INSERT OR REPLACE INTO labels (account_id, id, name, kind, color_background, color_text, list_visibility, message_list_visibility)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT OR REPLACE INTO labels
+                            (account_id, id, name, kind, system_role, color_background, color_text, list_visibility, message_list_visibility)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        accountId.Value, label.Id, label.Name, label.Kind.Wire(), label.ColorBackground, label.ColorText,
+                        accountId.Value, label.Id, label.Name, label.Kind.Wire(),
+                        label.Kind == LabelKind.System ? SystemRole(label.Id) : null, label.ColorBackground, label.ColorText,
                         label.ListVisibility.Wire(), label.MessageListVisibility.Wire());
                 }
             },
@@ -110,55 +144,17 @@ public sealed partial class MailStore
                 LabelWire.ParseMessageListVisibility(row.String("message_list_visibility")))),
         ];
 
-    // MARK: Filters (cache)
-
-    public Task ReplaceFiltersAsync(AccountId accountId, IReadOnlyList<MailFilter> filters, CancellationToken cancellationToken = default)
+    /// <summary>The IMAP special-use role of a system label id (<c>null</c> for ids that have none, such as UNREAD).</summary>
+    internal static string? SystemRole(string id) => id switch
     {
-        ArgumentNullException.ThrowIfNull(filters);
-        return WriteAsync(
-            db =>
-            {
-                RequireAccount(db, accountId);
-                db.Execute("DELETE FROM filters WHERE account_id = ?", accountId.Value);
-                foreach (var filter in filters)
-                {
-                    db.Execute(
-                        "INSERT OR REPLACE INTO filters (account_id, id, criteria_json, action_json) VALUES (?, ?, ?, ?)",
-                        accountId.Value, filter.Id, filter.CriteriaJson, filter.ActionJson);
-                }
-            },
-            cancellationToken);
-    }
-
-    public Task<IReadOnlyList<MailFilter>> GetFiltersAsync(AccountId accountId, CancellationToken cancellationToken = default) =>
-        ReadAsync<IReadOnlyList<MailFilter>>(
-            db => [.. db.Query("SELECT * FROM filters WHERE account_id = ? ORDER BY id", accountId.Value)
-                .Select(row => new MailFilter(row.String("id"), accountId, row.String("criteria_json"), row.String("action_json")))],
-            cancellationToken);
-
-    // MARK: Mailbox pages
-
-    public Task SetMailboxPageAsync(MailboxSyncPage page, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-        return WriteAsync(
-            db =>
-            {
-                RequireAccount(db, page.AccountId);
-                db.Execute(
-                    """
-                    INSERT INTO mailbox_pages (account_id, label_id, next_page_token, updated_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(account_id, label_id) DO UPDATE SET next_page_token = excluded.next_page_token, updated_at = excluded.updated_at
-                    """,
-                    page.AccountId.Value, page.LabelId, page.NextPageToken, Ms(page.UpdatedAt));
-            },
-            cancellationToken);
-    }
-
-    public Task<MailboxSyncPage?> GetMailboxPageAsync(AccountId accountId, string labelId, CancellationToken cancellationToken = default) =>
-        ReadAsync(
-            db => db.QueryOne("SELECT * FROM mailbox_pages WHERE account_id = ? AND label_id = ?", accountId.Value, labelId) is { } row
-                ? new MailboxSyncPage(accountId, labelId, row.StringOrNull("next_page_token"), Date(row.Int64("updated_at")))
-                : null,
-            cancellationToken);
+        SystemLabel.Inbox => "inbox",
+        SystemLabel.Sent => "sent",
+        SystemLabel.Draft => "drafts",
+        SystemLabel.Trash => "trash",
+        SystemLabel.Spam => "spam",
+        SystemLabel.Starred => "starred",
+        SystemLabel.Important => "important",
+        "ALL" => "all",
+        _ => null,
+    };
 }

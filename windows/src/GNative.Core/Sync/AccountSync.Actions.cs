@@ -1,4 +1,4 @@
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Model;
 
 namespace GNative.Core.Sync;
@@ -72,7 +72,7 @@ public sealed partial class AccountSync
     // MARK: Undo
 
     /// <summary>
-    /// Undoes a journal entry. One still waiting never reaches Gmail; one already sent gets an inverse entry that is queued. Undoing a
+    /// Undoes a journal entry. One still waiting never reaches the server; one already sent gets an inverse entry that is queued. Undoing a
     /// snooze cancels it. Returns the entry the undo produced (<c>null</c> if nothing was left to change).
     /// </summary>
     public async Task<MailOperation?> UndoAsync(long operationId, CancellationToken cancellationToken = default)
@@ -123,7 +123,7 @@ public sealed partial class AccountSync
     // MARK: Upload
 
     /// <summary>
-    /// Replays queued actions to Gmail in order, one <c>batchModify</c> per distinct label change. Entries younger than the flush delay
+    /// Replays queued actions to Gmail in order, one set of IMAP commands per distinct label change. Entries younger than the flush delay
     /// wait (unless <paramref name="force"/>). A transient failure keeps the entry and stops the pass (order matters); a definitive one
     /// reverts it locally and emits <see cref="SyncEventKind.ActionFailed"/>.
     /// </summary>
@@ -177,13 +177,13 @@ public sealed partial class AccountSync
     private async Task UploadAsync(MailOperation operation, CancellationToken cancellationToken)
     {
         var order = new List<string>();
-        var groups = new Dictionary<string, (ModifyLabels Change, List<string> Ids)>();
+        var groups = new Dictionary<string, (IReadOnlyList<string> Add, IReadOnlyList<string> Remove, List<string> Ids)>();
         foreach (var change in operation.Changes.Where(change => !change.IsEmpty))
         {
-            var key = string.Join('\u0001', change.Add.Order(StringComparer.Ordinal)) + "|" + string.Join('\u0001', change.Remove.Order(StringComparer.Ordinal));
+            var key = string.Join(',', change.Add.Order(StringComparer.Ordinal)) + "|" + string.Join(',', change.Remove.Order(StringComparer.Ordinal));
             if (!groups.TryGetValue(key, out var group))
             {
-                group = (ModifyLabels.Of(change.Add, change.Remove), []);
+                group = (change.Add, change.Remove, []);
                 groups[key] = group;
                 order.Add(key);
             }
@@ -193,11 +193,106 @@ public sealed partial class AccountSync
 
         foreach (var key in order)
         {
-            var (change, ids) = groups[key];
-            for (var start = 0; start < ids.Count; start += 1_000)
+            var (add, remove, ids) = groups[key];
+            await ApplyAsync(add, remove, ids, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// One label change on the server: read/unread and star are flags, the Inbox and user labels are X-GM-LABELS, Trash and Spam are
+    /// moves. A message that is gone from the server is skipped (the next sweep removes it here).
+    /// </summary>
+    internal async Task ApplyAsync(
+        IReadOnlyList<string> addLabels, IReadOnlyList<string> removeLabels, IReadOnlyList<string> messageIds, CancellationToken cancellationToken)
+    {
+        var names = Names;
+        var locations = await LocateAsync(messageIds, cancellationToken).ConfigureAwait(false);
+        foreach (var group in locations.GroupBy(location => location.Mailbox, StringComparer.Ordinal))
+        {
+            var mailbox = group.Key;
+            var add = addLabels.ToList();
+            var remove = removeLabels.ToList();
+            var target = mailbox;
+            var uids = group.Select(location => location.Uid).ToList();
+            string? source = new[] { SystemLabel.Trash, SystemLabel.Spam }.FirstOrDefault(label => names.Bin(label) == mailbox);
+            if (source is not null && remove.Contains(source))
             {
-                await Client.BatchModifyMessagesAsync(ids.GetRange(start, Math.Min(1_000, ids.Count - start)), change, cancellationToken).ConfigureAwait(false);
+                // Out of Trash or Spam: back to the Inbox when asked to be there, to All Mail otherwise.
+                var destination = add.Contains(SystemLabel.Inbox) ? names.Inbox : names.AllMail;
+                var moved = await Server.MoveAsync(mailbox, uids, destination, cancellationToken).ConfigureAwait(false);
+                target = destination;
+                uids = [.. moved.DestinationUids];
+                add.RemoveAll(label => label == SystemLabel.Inbox);
+                remove.RemoveAll(label => label == source);
             }
+            else if (new[] { SystemLabel.Trash, SystemLabel.Spam }.FirstOrDefault(add.Contains) is { } bin
+                && names.Bin(bin) is { } binMailbox
+                && binMailbox != mailbox)
+            {
+                await UpdateFlagsAndLabelsAsync(mailbox, uids, add, remove, cancellationToken).ConfigureAwait(false);
+                await Server.MoveAsync(mailbox, uids, binMailbox, cancellationToken).ConfigureAwait(false);
+                if (mailbox == names.AllMail)
+                {
+                    await Store.ClearAllMailUidsAsync(AccountId, [.. group.Select(location => location.MessageId)], cancellationToken).ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            if (uids.Count > 0)
+            {
+                await UpdateFlagsAndLabelsAsync(target, uids, add, remove, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task UpdateFlagsAndLabelsAsync(
+        string mailbox, IReadOnlyList<uint> uids, IReadOnlyList<string> add, IReadOnlyList<string> remove, CancellationToken cancellationToken)
+    {
+        var flagsOn = new List<string>();
+        var flagsOff = new List<string>();
+
+        // UNREAD is the absence of \Seen.
+        if (remove.Contains(SystemLabel.Unread))
+        {
+            flagsOn.Add("\\Seen");
+        }
+
+        if (add.Contains(SystemLabel.Unread))
+        {
+            flagsOff.Add("\\Seen");
+        }
+
+        if (add.Contains(SystemLabel.Starred))
+        {
+            flagsOn.Add("\\Flagged");
+        }
+
+        if (remove.Contains(SystemLabel.Starred))
+        {
+            flagsOff.Add("\\Flagged");
+        }
+
+        if (flagsOn.Count > 0)
+        {
+            await Server.UpdateFlagsAsync(mailbox, uids, ImapStoreMode.Add, flagsOn, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (flagsOff.Count > 0)
+        {
+            await Server.UpdateFlagsAsync(mailbox, uids, ImapStoreMode.Remove, flagsOff, cancellationToken).ConfigureAwait(false);
+        }
+
+        var labelsOn = add.Select(LabelMapping.GmailLabel).OfType<string>().ToList();
+        var labelsOff = remove.Select(LabelMapping.GmailLabel).OfType<string>().ToList();
+        if (labelsOn.Count > 0)
+        {
+            await Server.UpdateLabelsAsync(mailbox, uids, ImapStoreMode.Add, labelsOn, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (labelsOff.Count > 0)
+        {
+            await Server.UpdateLabelsAsync(mailbox, uids, ImapStoreMode.Remove, labelsOff, cancellationToken).ConfigureAwait(false);
         }
     }
 

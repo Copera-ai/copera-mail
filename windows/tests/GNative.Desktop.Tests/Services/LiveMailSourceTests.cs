@@ -247,7 +247,7 @@ public class LiveViewModelTests
         using var source = await LiveMailSource.CreateAsync(rig.Services, pump.Post);
         var model = Make(rig, source);
         Assert.True(await pump.UntilAsync(() => model.Entries.Any(entry => entry.IsThread)));
-        rig.Gmail.With(state => state.Offline = true);
+        rig.Gmail.Fault = _ => new GNative.Core.Imap.ImapException(GNative.Core.Imap.ImapErrorKind.Connection);
         model.SetSearch("zzzz-no-such-word");
         Assert.True(await pump.UntilAsync(() => model.ListState == ListViewState.NoResults));
         model.SelectMailbox(MailboxSelection.System(SystemMailbox.Sent));

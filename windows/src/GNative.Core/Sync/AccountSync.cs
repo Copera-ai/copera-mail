@@ -1,5 +1,5 @@
 using System.Threading.Channels;
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Store;
@@ -7,8 +7,8 @@ using GNative.Core.Store;
 namespace GNative.Core.Sync;
 
 /// <summary>
-/// Keeps one account's rows in the store up to date with Gmail, and replays the user's actions to it.
-/// One worker per account (the equivalent of the Swift <c>actor</c>): the store and the API client are scoped to the account, so two
+/// Keeps one account's rows in the store up to date with Gmail over IMAP, and replays the user's actions (and sends) to it.
+/// One worker per account (the equivalent of the Swift <c>actor</c>): the store and the server are scoped to the account, so two
 /// workers never touch each other's rows. Every event it emits carries its <see cref="AccountId"/>. It never touches the UI: the app
 /// reads <see cref="Events"/> and decides what to show.
 /// </summary>
@@ -44,24 +44,36 @@ public sealed partial class AccountSync : IAsyncDisposable
     /// <summary>A timer-driven cycle that has not shown itself yet: it stays silent unless it finds something to do (see <see cref="RevealCycle"/>).</summary>
     private bool _quietCycle;
     private DateTimeOffset? _lastJournalPrune;
-    private DateTimeOffset? _lastContactsSync;
     private DateTimeOffset? _lastDraftsSync;
-    private DateTimeOffset? _lastWatchAttempt;
-    private DateTimeOffset? _lastWatch;
-    private bool _pushConnected;
+    private DateTimeOffset? _lastSweep;
+    private MailboxNames _names = new();
+
+    /// <summary>Messages in All Mail as of the last SELECT (the total of the backfill's progress).</summary>
+    private int _allMailCount;
+    private Task? _backfillTask;
+    private Task? _idleTask;
+
+    /// <summary>The wake that ended the wait came from IDLE: the cycle stays quiet unless it finds something.</summary>
+    private bool _wakeIsQuiet;
+
+    /// <summary>The next sweep must run (a UIDVALIDITY change, an action that moved messages out of All Mail).</summary>
+    private bool _sweepRequested;
 
     public AccountSync(
         AccountId accountId,
-        GmailClient client,
+        IGmailServer server,
+        IMailSubmitting submitter,
         MailStore store,
         SyncConfig? config = null,
         SyncClock? clock = null,
         IAvatarIngest? avatars = null)
     {
-        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(server);
+        ArgumentNullException.ThrowIfNull(submitter);
         ArgumentNullException.ThrowIfNull(store);
         AccountId = accountId;
-        Client = client;
+        Server = server;
+        Submitter = submitter;
         Store = store;
         Config = config ?? new SyncConfig();
         Clock = clock ?? SyncClock.System;
@@ -74,7 +86,21 @@ public sealed partial class AccountSync : IAsyncDisposable
     /// <summary>What the account reports to the UI, in order. One reader only; it completes after <see cref="StopAsync"/>.</summary>
     public ChannelReader<SyncEvent> Events => _events.Reader;
 
-    internal GmailClient Client { get; }
+    internal IGmailServer Server { get; }
+
+    internal IMailSubmitting Submitter { get; }
+
+    /// <summary>The special-use mailboxes (from LIST; Gmail's English names until the first LIST).</summary>
+    internal MailboxNames Names
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _names;
+            }
+        }
+    }
 
     internal MailStore Store { get; }
 
@@ -100,17 +126,6 @@ public sealed partial class AccountSync : IAsyncDisposable
             lock (_gate)
             {
                 return _lastSync;
-            }
-        }
-    }
-
-    public bool PushConnected
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _pushConnected;
             }
         }
     }
@@ -153,25 +168,24 @@ public sealed partial class AccountSync : IAsyncDisposable
                 return;
             }
 
-            Client.SetQuotaObserver(QuotaChanged);
             _runner = Task.Run(() => RunAsync(_stop.Token), CancellationToken.None);
         }
     }
 
-    /// <summary>
-    /// Stops the loop and finishes <see cref="Events"/>. <paramref name="stopWatch"/>: also tell Gmail to stop pushing for the whole
-    /// mailbox (<c>users.stop</c>, which reaches the user's other devices too). Only the user removing the account may ask for it;
-    /// quitting the app never does.
-    /// </summary>
-    public async Task StopAsync(bool stopWatch = false, CancellationToken cancellationToken = default)
+    /// <summary>Stops the loop and finishes <see cref="Events"/>. The server connections are closed (nothing is told to the other devices).</summary>
+    public async Task StopAsync(CancellationToken cancellationToken = default)
     {
         Task? runner;
         Task? prefetch;
+        Task? backfill;
+        Task? idle;
         lock (_gate)
         {
             _stopped = true;
             runner = _runner;
             prefetch = _prefetchTask;
+            backfill = _backfillTask;
+            idle = _idleTask;
             _runner = null;
         }
 
@@ -179,15 +193,10 @@ public sealed partial class AccountSync : IAsyncDisposable
         ResumeWaiter(woken: false);
         await WaitBoundedAsync(runner, cancellationToken).ConfigureAwait(false);
         await WaitBoundedAsync(prefetch, cancellationToken).ConfigureAwait(false);
+        await WaitBoundedAsync(backfill, cancellationToken).ConfigureAwait(false);
+        await WaitBoundedAsync(idle, cancellationToken).ConfigureAwait(false);
         await WaitBoundedAsync(AvatarChain(), cancellationToken).ConfigureAwait(false);
-        Client.SetQuotaObserver(null);
-        if (stopWatch && Config.WatchTopic is not null)
-        {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(StopWait);
-            await BestEffort.TryAsync(() => Client.StopWatchAsync(limit.Token)).ConfigureAwait(false);
-        }
-
+        await BestEffort.TryAsync(() => Server.CloseAsync()).ConfigureAwait(false);
         _events.Writer.TryComplete();
     }
 
@@ -198,6 +207,7 @@ public sealed partial class AccountSync : IAsyncDisposable
     {
         lock (_gate)
         {
+            _wakeIsQuiet = false;
             if (_waiter is null)
             {
                 _wakePending = true;
@@ -208,26 +218,34 @@ public sealed partial class AccountSync : IAsyncDisposable
         ResumeWaiter(woken: true);
     }
 
-    /// <summary>The relay accepted the push connection: notices sent while it was down are lost, so recover now.</summary>
-    public void PushReady()
+    /// <summary>IDLE saw the mailbox change: a quiet cycle (it shows itself only when it finds something).</summary>
+    internal void IdleChanged()
     {
         lock (_gate)
         {
-            _pushConnected = true;
+            if (_waiter is null)
+            {
+                if (!_wakePending)
+                {
+                    _wakeIsQuiet = true;
+                    _wakePending = true;
+                }
+
+                return;
+            }
+
+            _wakeIsQuiet = true;
         }
 
-        Wake();
+        ResumeWaiter(woken: true);
     }
 
-    /// <summary>The relay says the mailbox changed.</summary>
-    public void PushChanged() => Wake();
-
-    public void PushDisconnected()
+    /// <summary>The network changed or the PC woke: the connections are probably dead, so they are reopened, and a cycle runs now.</summary>
+    public async Task ReconnectAsync(CancellationToken cancellationToken = default)
     {
-        lock (_gate)
-        {
-            _pushConnected = false;
-        }
+        await BestEffort.TryAsync(() => Server.CloseAsync()).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        Wake();
     }
 
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(10);
@@ -252,14 +270,6 @@ public sealed partial class AccountSync : IAsyncDisposable
             // The caller gave up waiting.
         }
     }
-
-    /// <summary>The quota governor's state changed: told to the footer.</summary>
-    private void QuotaChanged(QuotaWait state) => Emit(state.Kind switch
-    {
-        QuotaWaitKind.Slow => new SyncEventKind.Waiting(new SyncWaiting.Slow()),
-        QuotaWaitKind.Cooldown => new SyncEventKind.Waiting(new SyncWaiting.Cooldown(Clock.Now().AddSeconds(state.Remaining))),
-        _ => new SyncEventKind.Waiting(new SyncWaiting.None()),
-    });
 
     internal void Emit(SyncEventKind kind) => _events.Writer.TryWrite(new SyncEvent(AccountId, kind));
 
@@ -292,10 +302,19 @@ public sealed partial class AccountSync : IAsyncDisposable
             {
                 await SyncNowAsync(quiet, cancellationToken).ConfigureAwait(false);
                 StartPrefetch();
+                StartIdle();
                 var timeout = await NextTimeoutAsync(cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    _wakeIsQuiet = false;
+                }
 
-                // Only the poll timer makes the next cycle quiet; a wake (an action, push, a refresh) is something the UI should see.
-                quiet = !await WaitForWakeAsync(timeout, cancellationToken).ConfigureAwait(false);
+                // Only the poll timer and IDLE make the next cycle quiet; a wake (an action, a refresh) is something the UI should see.
+                var woken = await WaitForWakeAsync(timeout, cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    quiet = !woken || _wakeIsQuiet;
+                }
             }
         }
         catch (OperationCanceledException)

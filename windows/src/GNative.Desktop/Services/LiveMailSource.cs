@@ -376,7 +376,7 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
                     _services.Hub.Publish([account]);
                 }
             }
-            catch (Exception error) when (error is Core.Gmail.GmailException or Core.Sync.SyncException or OperationCanceledException)
+            catch (Exception error) when (error is Core.Imap.ImapException or Core.Sync.SyncException or OperationCanceledException)
             {
                 // The failure shows in the account's footer; opening it again later tries again.
                 lock (_gate)
@@ -445,7 +445,7 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
                             _services.Hub.Publish([account]);
                         }
                     }
-                    catch (Exception error) when (error is Core.Gmail.GmailException or Core.Sync.SyncException or OperationCanceledException)
+                    catch (Exception error) when (error is Core.Imap.ImapException or Core.Sync.SyncException or OperationCanceledException)
                     {
                         more = true;
                     }

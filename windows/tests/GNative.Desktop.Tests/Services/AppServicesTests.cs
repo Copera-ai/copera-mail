@@ -1,4 +1,4 @@
-using GNative.Core.Auth;
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Store;
@@ -30,18 +30,18 @@ public class AppServicesTests
         var item = Assert.Single(await rig.Services.RailAccountsAsync());
         Assert.Equal(AccountConnection.SignInExpired, item.Connection);
         await Task.Delay(150);
-        Assert.Empty(rig.Gmail.Requests);
+        Assert.Empty(rig.Gmail.Calls);
     }
 
     [Fact]
-    public async Task RemovingAnAccountIsLocalAndNeverStopsPushOnTheMailbox()
+    public async Task RemovingAnAccountIsLocalAndLeavesTheMailboxAlone()
     {
         await using var rig = await ServiceRig.CreateAsync();
         Assert.True(await rig.InboxHasAsync(3));
         await rig.Services.RemoveAccountAsync(rig.Id);
         Assert.Empty(await rig.Store.GetAccountsAsync());
-        Assert.Null(rig.Tokens.Load(AccountKey.Normalize(rig.Account.Email)));
-        Assert.Equal(0, rig.Gmail.With(state => state.Stops));
+        Assert.Null(rig.Credentials.Load(rig.Account.Email));
+        Assert.True(rig.Gmail.Exists(rig.Messages[0]));
         Assert.Empty(rig.Services.OrderedAccounts());
     }
 
@@ -60,7 +60,7 @@ public class AppServicesTests
     public async Task ANewMessageNotifiesWithTheAccountInThePayload()
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);
-        var message = new NewMessage("m1", "t1", "Carol Test", "carol@example.test", "Lunch?", "Noon works.", DateTimeOffset.UtcNow);
+        var message = new NewMessage("m1", "t1", "Carol Test", "carol@example.test", "Lunch?", "Noon works.", "Noon works.", DateTimeOffset.UtcNow);
         await rig.Services.HandleAsync(new SyncEvent(rig.Id, new SyncEventKind.NewMessages([message])));
         var posted = Assert.Single(rig.Center.Posted);
         Assert.Equal(rig.Id, posted.Payload.Account);
@@ -73,7 +73,7 @@ public class AppServicesTests
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);
         rig.Services.Preferences.SetNotificationsEnabled(false, rig.Id);
-        var message = new NewMessage("m1", "t1", "Carol Test", "carol@example.test", "Lunch?", "Noon works.", DateTimeOffset.UtcNow);
+        var message = new NewMessage("m1", "t1", "Carol Test", "carol@example.test", "Lunch?", "Noon works.", "Noon works.", DateTimeOffset.UtcNow);
         await rig.Services.HandleAsync(new SyncEvent(rig.Id, new SyncEventKind.NewMessages([message])));
         Assert.Empty(rig.Center.Posted);
     }
@@ -112,22 +112,54 @@ public class AppServicesTests
     }
 
     [Fact]
-    public async Task CancellingTheSignInEndsItAndFreesTheNextOne()
+    public async Task ConnectingANewInboxStoresTheCredentialAndAddsTheAccount()
     {
-        var started = new TaskCompletionSource();
-        await using var rig = await ServiceRig.CreateAsync(
-            signIn: async token =>
-            {
-                started.TrySetResult();
-                await Task.Delay(Timeout.Infinite, token);
-                throw new InvalidOperationException("unreachable");
-            });
-        var attempt = rig.Services.AddAccountAsync();
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.True(rig.Services.IsSigningIn);
-        rig.Services.CancelSignIn();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => attempt);
-        Assert.False(rig.Services.IsSigningIn);
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        var account = await rig.Services.CreateConnector().ConnectAsync(" Bob@Example.test ", "abcd efgh ijkl mnop");
+        Assert.Equal("bob@example.test", account.Email);
+        Assert.Equal("abcdefghijklmnop", rig.Credentials.Load("bob@example.test"));
+        Assert.Equal(2, (await rig.Store.GetAccountsAsync()).Count);
+        Assert.Equal(2, rig.Services.OrderedAccounts().Count);
+    }
+
+    [Fact]
+    public async Task ConnectingAnAddressThatIsAlreadyHereReconnectsItInsteadOfAddingASecondAccount()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        var account = await rig.Services.CreateConnector().ConnectAsync(rig.Account.Email.ToUpperInvariant(), "abcd efgh ijkl mnop");
+        Assert.Equal(rig.Id, account.Id);
+        Assert.Single(await rig.Store.GetAccountsAsync());
+    }
+
+    [Fact]
+    public async Task AFailedVerificationStoresNothing()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        rig.Connector.Failure = AccountConnectorError.WrongPassword;
+        var failure = await Assert.ThrowsAsync<AccountConnectorException>(() => rig.Services.CreateConnector().ConnectAsync("bob@example.test", "abcd efgh ijkl mnop"));
+        Assert.Equal(AccountConnectorError.WrongPassword, failure.Error);
+        Assert.Null(rig.Credentials.Load("bob@example.test"));
+        Assert.Single(await rig.Store.GetAccountsAsync());
+    }
+
+    [Fact]
+    public async Task UpdatingThePasswordKeepsTheAccountAndSavesTheNewCredential()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 1);
+        Assert.True(await rig.InboxHasAsync(1));
+        await rig.Services.UpdateAppPasswordAsync(rig.Id, "wxyz wxyz wxyz wxyz");
+        Assert.Equal("wxyzwxyzwxyzwxyz", rig.Credentials.Load(rig.Account.Email));
+        Assert.Single(await rig.Store.GetAccountsAsync());
+        Assert.True(await rig.InboxHasAsync(1));
+    }
+
+    [Fact]
+    public async Task AWrongNewPasswordIsRefusedAndTheOldOneStays()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 1);
+        rig.Connector.Failure = AccountConnectorError.WrongPassword;
+        await Assert.ThrowsAsync<AccountConnectorException>(() => rig.Services.UpdateAppPasswordAsync(rig.Id, "wxyz wxyz wxyz wxyz"));
+        Assert.Equal("abcdefghijklmnop", rig.Credentials.Load(rig.Account.Email));
     }
 
     [Fact]
@@ -163,15 +195,4 @@ public class AppServicesTests
         Assert.Equal("Gmail refused", failed.Message);
     }
 
-    [Fact]
-    public async Task ARateLimitCooldownShowsWaitingUntilItEnds()
-    {
-        await using var rig = await ServiceRig.CreateAsync(threads: 0);
-        var until = DateTimeOffset.UtcNow.AddMinutes(1);
-        await rig.Services.HandleAsync(new SyncEvent(rig.Id, new SyncEventKind.Waiting(new SyncWaiting.Cooldown(until))));
-        var waiting = rig.Services.AggregateStatus();
-        Assert.Equal(SyncStatusKind.Waiting, waiting.Kind);
-        Assert.Equal(until, waiting.At);
-        Assert.NotEqual(SyncStatusKind.Waiting, rig.Services.AggregateStatus(until.AddSeconds(1)).Kind);
-    }
 }

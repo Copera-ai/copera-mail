@@ -4,7 +4,7 @@ using GNative.Core.Avatar;
 
 namespace GNative.Core.Tests.Avatar;
 
-// Ported from Tests/GNAvatarTests/DNSTransportTests.swift, plus loopback tests of the real socket transport.
+// Ported from Tests/GNAvatarTests/DNSTransportTests.swift, plus local-socket tests of the real socket transport.
 public class SystemDnsTests
 {
     /// <summary>A scripted transport: each server answers with the given function per transport (UDP or TCP), without sockets.</summary>
@@ -88,10 +88,10 @@ public class SystemDnsTests
     }
 
     [Fact]
-    public async Task SocketTransportExchangesOverUdpOnLoopback()
+    public async Task SocketTransportExchangesOverUdpOnThisMachine()
     {
         using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        server.Bind(new IPEndPoint(IPAddress.Parse("127.0.0.1"), 0));
         var port = (ushort)((IPEndPoint)server.LocalEndPoint!).Port;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var serving = Task.Run(async () =>
@@ -107,9 +107,9 @@ public class SystemDnsTests
     }
 
     [Fact]
-    public async Task SocketTransportExchangesOverTcpOnLoopback()
+    public async Task SocketTransportExchangesOverTcpOnThisMachine()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(IPAddress.Parse("127.0.0.1"), 0);
         listener.Start();
         var port = (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));

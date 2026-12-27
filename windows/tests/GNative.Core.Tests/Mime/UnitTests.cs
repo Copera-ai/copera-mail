@@ -98,7 +98,7 @@ public class ContentTests
     {
         var content = new MessageContent
         {
-            InlineImages = [new InlineImage("Logo@Example", "image/png", null, 3, "1", ImageData.Embedded([1, 2, 3]))],
+            InlineImages = [new InlineImage("Logo@Example", "image/png", null, 3, "1", new byte[] { 1, 2, 3 })],
         };
         Assert.NotNull(content.FindInlineImage("<logo@example>"));
         Assert.NotNull(content.FindInlineImage("LOGO@EXAMPLE"));
@@ -117,10 +117,10 @@ public class ContentTests
     [Fact]
     public void AttachmentDisplayHelpers()
     {
-        var named = new Attachment("1", "a.png", "image/png", 1, Disposition.Attachment, null, null);
+        var named = new Attachment("1", "a.png", "image/png", 1, Disposition.Attachment, null);
         Assert.Equal("a.png", named.DisplayName);
         Assert.True(named.IsImage);
-        var anonymous = new Attachment("2", null, "application/pdf", 1, Disposition.Unspecified, null, null);
+        var anonymous = new Attachment("2", null, "application/pdf", 1, Disposition.Unspecified, null);
         Assert.Equal("attachment.pdf", anonymous.DisplayName);
         Assert.False(anonymous.IsImage);
     }
@@ -223,7 +223,7 @@ public class TreeTests
             Text("0", "text/html", "<img src=\"cid:Logo@x\"> <img src=\"cid:missing\">"), Image("1", "logo@x"), Image("2", "unused@x")));
         var inline = Assert.Single(classified.InlineImages);
         Assert.Equal("logo@x", inline.ContentId);
-        Assert.Equal(ImageData.Embedded([1, 2, 3]), inline.Data);
+        Assert.Equal(new byte[] { 1, 2, 3 }, inline.Data);
         var attachment = Assert.Single(classified.Attachments);
         Assert.Equal("2", attachment.PartId);
         Assert.Equal("unused@x", attachment.ContentId);
@@ -235,17 +235,6 @@ public class TreeTests
         var classified = PartClassifier.Classify(Container("multipart/mixed", Text("0", "text/plain", "see image"), Image("1", "pic@x")));
         Assert.Empty(classified.InlineImages);
         Assert.Single(classified.Attachments);
-    }
-
-    [Fact]
-    public void RemoteInlineImageKeepsTheAttachmentId()
-    {
-        var remote = MakePart("1", "image/png");
-        remote.ContentId = "pic@x";
-        remote.AttachmentId = "ANGjdJ8";
-        remote.Size = 90_000;
-        var classified = PartClassifier.Classify(Container("multipart/related", Text("0", "text/html", "<img src=\"cid:pic@x\">"), remote));
-        Assert.Equal(ImageData.Remote("ANGjdJ8"), classified.InlineImages[0].Data);
     }
 
     [Fact]
@@ -280,16 +269,6 @@ public class TreeTests
             Text("0", "text/plain", "p"), Text("1", "text/x-amp-html", "<html amp4email>"), Text("2", "text/html", "<b>h</b>")));
         Assert.Empty(classified.Attachments);
         Assert.Equal("<b>h</b>", classified.Html);
-    }
-
-    [Fact]
-    public void BodiesWithoutDataStayVisibleAsAttachments()
-    {
-        var big = MakePart("0", "text/html");
-        big.AttachmentId = "ID";
-        var classified = PartClassifier.Classify(big);
-        Assert.Null(classified.Html);
-        Assert.Equal("ID", Assert.Single(classified.Attachments).AttachmentId);
     }
 
     [Fact]
@@ -352,20 +331,6 @@ public class ParserPieceTests
     }
 
     [Fact]
-    public void Base64UrlWithAndWithoutPadding()
-    {
-        var expected = Bytes("hello?>");
-        Assert.Equal(expected, MessageReader.DecodeBase64Url("aGVsbG8_Pg"));
-        Assert.Equal(expected, MessageReader.DecodeBase64Url("aGVsbG8_Pg=="));
-        Assert.Equal(expected, MessageReader.DecodeBase64Url("aGVsbG8/Pg=="));
-        Assert.Equal(expected, MessageReader.DecodeBase64Url("aGVs\r\nbG8_Pg"));
-        Assert.Empty(MessageReader.DecodeBase64Url(string.Empty));
-        var error = Assert.Throws<MimeException>(() => MessageReader.DecodeBase64Url("!!!"));
-        Assert.Equal(MimeErrorKind.InvalidBase64, error.Kind);
-        Assert.Equal("aGVsbG8_Pg", MessageReader.EncodeBase64Url(expected));
-    }
-
-    [Fact]
     public void TextCharsets()
     {
         Assert.Equal("plain", HeaderCodec.DecodeText(Bytes("plain"), null));
@@ -389,41 +354,6 @@ public class ParserPieceTests
         Assert.Equal("\u4f60\u597d", HeaderCodec.DecodeText([0xA7, 0x41, 0xA6, 0x6E], "big5"));
         Assert.Equal("\uc548\ub155", HeaderCodec.DecodeText([0xBE, 0xC8, 0xB3, 0xE7], "euc-kr"));
         Assert.Equal("\u3053\u3093\u306b\u3061\u306f", HeaderCodec.DecodeText(Bytes("\u001B$B$3$s$K$A$O\u001B(B"), "iso-2022-jp"));
-    }
-
-    [Fact]
-    public void GmailPayloadShape()
-    {
-        const string Json = """
-            {"partId": "", "mimeType": "multipart/mixed", "filename": "",
-             "headers": [{"name": "Subject", "value": "Hi"}], "body": {"size": 0},
-             "parts": [
-               {"partId": "0", "mimeType": "text/plain", "filename": "",
-                "headers": [{"name": "Content-Type", "value": "text/plain; charset=\"UTF-8\""}],
-                "body": {"size": 5, "data": "aGVsbG8"}},
-               {"partId": "1", "mimeType": "application/pdf", "filename": "a.pdf", "body": {"size": 1234, "attachmentId": "ANGjdJ"}}
-             ]}
-            """;
-        var message = MessageReader.ParseFull(Bytes(Json));
-        Assert.Equal("Hi", message.Subject);
-        Assert.Equal("hello", message.Text);
-        var attachment = Assert.Single(message.Attachments);
-        Assert.Equal("1", attachment.PartId);
-        Assert.Equal("ANGjdJ", attachment.AttachmentId);
-        Assert.Equal(1234, attachment.Size);
-    }
-
-    [Fact]
-    public void MissingFieldsDefault()
-    {
-        var message = MessageReader.ParseFull(Bytes("{}"));
-        Assert.Null(message.Headers.Subject);
-        Assert.Null(message.Headers.MessageId);
-        Assert.Empty(message.Headers.From);
-        Assert.Empty(message.Headers.References);
-        Assert.Null(message.Headers.Date);
-        Assert.Null(message.Text);
-        Assert.Null(message.Html);
     }
 
     [Fact]

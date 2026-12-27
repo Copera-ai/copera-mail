@@ -1,4 +1,4 @@
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Model;
 
 namespace GNative.Core.Sync;
@@ -9,7 +9,7 @@ public sealed partial class AccountSync
     private Task? _prefetchTask;
     private DateTimeOffset? _lastUserActivity;
 
-    /// <summary>Threads the prefetch gave up on this session (gone from Gmail, or failing for good); a relaunch tries them again.</summary>
+    /// <summary>Threads the prefetch gave up on this session (gone from the server, or failing for good); a relaunch tries them again.</summary>
     private readonly HashSet<string> _prefetchSkipped = [];
 
     internal IReadOnlyCollection<string> PrefetchSkipped
@@ -102,14 +102,6 @@ public sealed partial class AccountSync
                 return;
             }
 
-            // After Gmail's rate limit the prefetch stays away for minutes; the first call after the cooldown is the user's.
-            var pause = Client.BackgroundPauseRemaining;
-            if (pause > 0)
-            {
-                await SleepQuietlyAsync(TimeSpan.FromSeconds(Math.Min(pause, 30)), cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
             if (IsForegroundActive())
             {
                 await SleepQuietlyAsync(policy.PollInterval, cancellationToken).ConfigureAwait(false);
@@ -155,30 +147,13 @@ public sealed partial class AccountSync
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 Log("prefetch batch failed: " + SyncFailure.LogText(error));
-                if (error is not GmailException gmail)
+                switch (SyncFailure.From(error))
                 {
-                    lock (_gate)
-                    {
-                        _prefetchSkipped.UnionWith(ids);
-                    }
-
-                    continue;
-                }
-
-                // Turned away by the quota (a rate limit is on): not the threads' fault, so they are not skipped.
-                if (gmail.Kind == GmailErrorKind.QuotaTimeout)
-                {
-                    await SleepQuietlyAsync(policy.PollInterval, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-
-                switch (gmail.Failure)
-                {
-                    case Failure.RateLimited:
+                    case SyncFailure.RateLimited:
                         failures++;
                         await SleepQuietlyAsync(Backoff(policy.Backoff, policy.MaxBackoff, failures), cancellationToken).ConfigureAwait(false);
                         break;
-                    case Failure.NeverSent:
+                    case SyncFailure.Offline or SyncFailure.LoginExpired:
                         return;
                     default:
                         lock (_gate)
@@ -245,30 +220,25 @@ public sealed partial class AccountSync
     }
 
     /// <summary>
-    /// <c>threads.get</c> in full for each id, a few at a time, in the background quota lane; written to the store as they land.
-    /// Returns the ids stored.
+    /// Reads the bodies of the threads' messages that have none (<c>UID FETCH BODY.PEEK[]</c>, a few messages per command), writing each to
+    /// the store as it lands. Returns the ids of the threads that now have all they could get.
     /// </summary>
-    private async Task<IReadOnlyList<string>> FetchInBackgroundAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> FetchInBackgroundAsync(IReadOnlyList<string> threadIds, CancellationToken cancellationToken)
     {
-        var stored = new List<string>();
-        var senders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await Parallel.ForEachAsync(
-            ids,
-            new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Config.Prefetch.Concurrency, 1), CancellationToken = cancellationToken },
-            async (id, token) =>
+        var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var thread in threadIds)
+        {
+            foreach (var message in await Store.GetMessagesAsync(AccountId, thread, cancellationToken).ConfigureAwait(false))
             {
-                var thread = await QuotaLanes.RunAsync(QuotaLane.Background, () => FetchThreadAsync(Client, id, MessageFormat.Full, token)).ConfigureAwait(false);
-                if (thread is not null && await StoreThreadAsync(thread, full: true, token).ConfigureAwait(false) is { } messages)
+                if (await Store.GetBodyAsync(AccountId, message.Id, BodyFormat.Full, cancellationToken).ConfigureAwait(false) is null)
                 {
-                    lock (stored)
-                    {
-                        stored.Add(thread.Id);
-                        senders.UnionWith(messages.Where(message => message.From is not null).Select(message => message.From!.Email));
-                    }
+                    wanted[message.Id] = thread;
                 }
-            }).ConfigureAwait(false);
-        await ReapplyPendingOperationsAsync(null, cancellationToken).ConfigureAwait(false);
-        QueueSenderRefresh(senders);
-        return stored;
+            }
+        }
+
+        var stored = (await DownloadBodiesAsync([.. wanted.Keys], cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        var incomplete = wanted.Where(pair => !stored.Contains(pair.Key)).Select(pair => pair.Value).ToHashSet(StringComparer.Ordinal);
+        return [.. threadIds.Where(id => !incomplete.Contains(id))];
     }
 }

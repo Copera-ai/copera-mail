@@ -1,94 +1,59 @@
-using System.Text;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 
 namespace GNative.Core.Store;
 
+/// <summary>Contacts are addresses harvested from message headers: email, name, last time seen and how many times.</summary>
 public sealed partial class MailStore
 {
-    internal static int SourceRank(ContactSource source) => source switch
-    {
-        ContactSource.Contacts => 0,
-        ContactSource.Sent => 1,
-        ContactSource.OtherContacts => 2,
-        _ => 3,
-    };
-
     // MARK: Writing
 
-    /// <summary>Replaces all contacts of one source with <paramref name="contacts"/> (a full list sync) and stores the People API sync token.</summary>
-    public Task ReplaceContactsAsync(
-        AccountId accountId,
-        ContactSource source,
-        IReadOnlyList<Contact> contacts,
-        string? syncToken,
-        DateTimeOffset? now = null,
-        CancellationToken cancellationToken = default)
+    /// <summary>Counts each address once more (people who wrote to the account, or were written to). The newest non-empty name wins.</summary>
+    public Task HarvestContactsAsync(
+        AccountId accountId, IReadOnlyList<EmailAddress> addresses, DateTimeOffset? seenAt = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(contacts);
-        if (source == ContactSource.Sent)
-        {
-            throw StoreException.InvalidState("sent is not a People API source");
-        }
-
+        ArgumentNullException.ThrowIfNull(addresses);
         return WriteAsync(
             db =>
             {
                 RequireAccount(db, accountId);
-                db.Execute("DELETE FROM contacts WHERE account_id = ? AND source = ?", accountId.Value, source.Wire());
-                foreach (var contact in contacts)
+                var tally = new Dictionary<string, (EmailAddress Address, int Count)>(StringComparer.Ordinal);
+                foreach (var address in addresses.Where(address => address.Email.Length > 0))
                 {
-                    db.Execute(
-                        """
-                        INSERT INTO contacts (account_id, source, resource_name, display_name, given_name, family_name, photo_url)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        accountId.Value, source.Wire(), contact.ResourceName, contact.DisplayName, contact.GivenName,
-                        contact.FamilyName, contact.PhotoUrl);
-                    var pk = db.LastInsertRowId;
-                    foreach (var email in contact.Emails.Select(address => address.ToLowerInvariant()).Distinct(StringComparer.Ordinal))
-                    {
-                        db.Execute(
-                            "INSERT OR IGNORE INTO contact_emails (contact_pk, account_id, email) VALUES (?, ?, ?)", pk, accountId.Value, email);
-                    }
+                    TallyContact(tally, address);
                 }
 
-                db.Execute(
-                    """
-                    INSERT INTO contact_sync (account_id, source, sync_token, synced_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(account_id, source) DO UPDATE SET sync_token = excluded.sync_token, synced_at = excluded.synced_at
-                    """,
-                    accountId.Value, source.Wire(), syncToken, Ms(now ?? DateTimeOffset.UtcNow));
+                AddContacts(db, accountId, tally, Ms(seenAt ?? DateTimeOffset.UtcNow));
             },
             cancellationToken);
     }
 
-    public Task<string?> GetContactSyncTokenAsync(AccountId accountId, ContactSource source, CancellationToken cancellationToken = default) =>
-        ReadAsync(
-            db => db.Scalar<string>("SELECT sync_token FROM contact_sync WHERE account_id = ? AND source = ?", accountId.Value, source.Wire()),
-            cancellationToken);
-
     /// <summary>Counts people the user wrote to (recipients of sent messages): each call adds one to each address.</summary>
     public Task RecordSentRecipientsAsync(
-        AccountId accountId, IReadOnlyList<EmailAddress> recipients, DateTimeOffset? at = null, CancellationToken cancellationToken = default)
+        AccountId accountId, IReadOnlyList<EmailAddress> recipients, DateTimeOffset? at = null, CancellationToken cancellationToken = default) =>
+        HarvestContactsAsync(accountId, recipients, at, cancellationToken);
+
+    internal static void TallyContact(Dictionary<string, (EmailAddress Address, int Count)> tally, EmailAddress address)
     {
-        ArgumentNullException.ThrowIfNull(recipients);
-        return WriteAsync(
-            db =>
-            {
-                RequireAccount(db, accountId);
-                foreach (var recipient in recipients)
-                {
-                    db.Execute(
-                        """
-                        INSERT INTO sent_recipients (account_id, email, name, count, last_sent) VALUES (?, ?, ?, 1, ?)
-                        ON CONFLICT(account_id, email) DO UPDATE SET count = count + 1,
-                            name = COALESCE(excluded.name, name), last_sent = MAX(last_sent, excluded.last_sent)
-                        """,
-                        accountId.Value, recipient.Email, recipient.Name, Ms(at ?? DateTimeOffset.UtcNow));
-                }
-            },
-            cancellationToken);
+        var key = address.Email.ToLowerInvariant();
+        tally.TryGetValue(key, out var previous);
+        var keep = address.Name is null && previous.Address is not null ? previous.Address : address;
+        tally[key] = (keep, previous.Count + 1);
+    }
+
+    internal static void AddContacts(Db db, AccountId accountId, Dictionary<string, (EmailAddress Address, int Count)> tally, long seenAt)
+    {
+        foreach (var (email, entry) in tally)
+        {
+            var name = string.IsNullOrEmpty(entry.Address.Name) ? null : entry.Address.Name;
+            db.Execute(
+                """
+                INSERT INTO contacts (account_id, email, name, last_seen, count) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, email) DO UPDATE SET count = count + excluded.count,
+                    name = COALESCE(excluded.name, name), last_seen = MAX(last_seen, excluded.last_seen)
+                """,
+                accountId.Value, email, name, seenAt, entry.Count);
+        }
     }
 
     public Task BlockAsync(string email, AccountId accountId, CancellationToken cancellationToken = default) =>
@@ -107,8 +72,7 @@ public sealed partial class MailStore
 
     /// <summary>
     /// Autocomplete: every word typed must be the beginning of a word of the name or of the address (or the address as a whole).
-    /// Ranked by how often and how recently the user wrote to the address, then by source (contacts, sent, other contacts,
-    /// directory), then by name.
+    /// Ranked by how often and how recently the address was seen, then by name.
     /// </summary>
     public Task<IReadOnlyList<ContactSuggestion>> GetSuggestionsAsync(
         AccountId accountId, string prefix, int limit = 8, CancellationToken cancellationToken = default)
@@ -123,42 +87,13 @@ public sealed partial class MailStore
         return ReadAsync(db => RankSuggestions(db, accountId, words, limit), cancellationToken);
     }
 
-    private sealed class Candidate(string email, ContactSource source)
+    private sealed record Candidate(string Email, string? Name, long Count, long LastSeen)
     {
-        public string Email { get; } = email;
-
-        public List<string> Names { get; } = [];
-
-        public string? Name { get; private set; }
-
-        public ContactSource Source { get; private set; } = source;
-
-        public long SentCount { get; set; }
-
-        public long LastSent { get; set; }
-
-        public void Consider(ContactSource newSource, string? newName)
-        {
-            if (!string.IsNullOrEmpty(newName))
-            {
-                Names.Add(newName);
-                if (Name is null || SourceRank(newSource) < SourceRank(Source))
-                {
-                    Name = newName;
-                }
-            }
-
-            if (SourceRank(newSource) < SourceRank(Source))
-            {
-                Source = newSource;
-            }
-        }
-
         public bool Matches(IReadOnlyList<string> words)
         {
-            var local = Email.Split('@')[0];
-            var haystack = Names.Concat([Email, local]).SelectMany(text => Tokens(text.ToLowerInvariant())).ToList();
             var parts = Email.Split('@');
+            var local = parts[0];
+            var haystack = new[] { Name ?? string.Empty, Email, local }.SelectMany(text => Tokens(text.ToLowerInvariant())).ToList();
             var domain = parts.Length > 1 ? parts[1].ToLowerInvariant() : string.Empty;
             var lowered = Email.ToLowerInvariant();
             return words.All(word =>
@@ -174,7 +109,7 @@ public sealed partial class MailStore
             var index = 0;
             foreach (var rune in text.EnumerateRunes())
             {
-                var isWordPart = Rune.IsLetter(rune) || Rune.IsNumber(rune);
+                var isWordPart = System.Text.Rune.IsLetter(rune) || System.Text.Rune.IsNumber(rune);
                 if (isWordPart && start < 0)
                 {
                     start = index;
@@ -200,46 +135,11 @@ public sealed partial class MailStore
         var blocked = db.Strings("SELECT email FROM contact_blocklist WHERE account_id = ?", accountId.Value)
             .Select(email => email.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         var like = "%" + words[0].Replace("%", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal) + "%";
-        var found = new Dictionary<string, Candidate>(StringComparer.Ordinal);
-        var contacts = db.Query(
-            """
-            SELECT e.email, c.source, c.display_name, c.given_name, c.family_name FROM contact_emails e JOIN contacts c ON c.pk = e.contact_pk
-            WHERE e.account_id = ?1 AND (e.email LIKE ?2 OR c.display_name LIKE ?2 OR c.given_name LIKE ?2 OR c.family_name LIKE ?2)
-            LIMIT 2000
-            """,
+        var rows = db.Query(
+            "SELECT email, name, count, last_seen FROM contacts WHERE account_id = ?1 AND (email LIKE ?2 OR name LIKE ?2) LIMIT 2000",
             accountId.Value, like);
-        foreach (var row in contacts)
-        {
-            var email = row.String("email");
-            var source = ContactSourceWire.Parse(row.String("source"));
-            if (!found.TryGetValue(email, out var candidate))
-            {
-                candidate = new Candidate(email, source);
-                found[email] = candidate;
-            }
-
-            candidate.Consider(source, row.StringOrNull("display_name"));
-            candidate.Names.AddRange(new[] { row.StringOrNull("given_name"), row.StringOrNull("family_name") }.OfType<string>());
-        }
-
-        var sent = db.Query(
-            "SELECT email, name, count, last_sent FROM sent_recipients WHERE account_id = ?1 AND (email LIKE ?2 OR name LIKE ?2) LIMIT 2000",
-            accountId.Value, like);
-        foreach (var row in sent)
-        {
-            var email = row.String("email").ToLowerInvariant();
-            if (!found.TryGetValue(email, out var candidate))
-            {
-                candidate = new Candidate(email, ContactSource.Sent);
-                found[email] = candidate;
-            }
-
-            candidate.SentCount = row.Int64("count");
-            candidate.LastSent = row.Int64("last_sent");
-            candidate.Consider(ContactSource.Sent, row.StringOrNull("name"));
-        }
-
-        var ranked = found.Values
+        var ranked = rows
+            .Select(row => new Candidate(row.String("email"), row.StringOrNull("name"), row.Int64("count"), row.Int64("last_seen")))
             .Where(candidate => !blocked.Contains(candidate.Email.ToLowerInvariant()) && candidate.Matches(words))
             .ToList();
         ranked.Sort(CompareCandidates);
@@ -247,27 +147,21 @@ public sealed partial class MailStore
         [
             .. ranked.Take(limit).Select(candidate => new ContactSuggestion(
                 candidate.Name,
-                candidate.Email,
-                candidate.Source,
-                Score(candidate))),
+                candidate.Email.ToLowerInvariant(),
+                (Math.Min(candidate.Count, 1L << 20) << 40) | (Math.Max(candidate.LastSeen, 0) / (1000L << 8)))),
         ];
     }
 
     private static int CompareCandidates(Candidate left, Candidate right)
     {
-        if (left.SentCount != right.SentCount)
+        if (left.Count != right.Count)
         {
-            return right.SentCount.CompareTo(left.SentCount);
+            return right.Count.CompareTo(left.Count);
         }
 
-        if (left.LastSent != right.LastSent)
+        if (left.LastSeen != right.LastSeen)
         {
-            return right.LastSent.CompareTo(left.LastSent);
-        }
-
-        if (SourceRank(left.Source) != SourceRank(right.Source))
-        {
-            return SourceRank(left.Source).CompareTo(SourceRank(right.Source));
+            return right.LastSeen.CompareTo(left.LastSeen);
         }
 
         var (leftName, rightName) = ((left.Name ?? string.Empty).ToLowerInvariant(), (right.Name ?? string.Empty).ToLowerInvariant());
@@ -275,14 +169,4 @@ public sealed partial class MailStore
             ? string.CompareOrdinal(leftName, rightName)
             : string.CompareOrdinal(left.Email.ToLowerInvariant(), right.Email.ToLowerInvariant());
     }
-
-    /// <summary>
-    /// Sent count in the high bits, recency below, source in the lowest. The recency term reproduces the Swift expression
-    /// <c>max(lastSent, 0) / 1000 &lt;&lt; 8</c> as Swift evaluates it (a shift binds tighter than a division there, so it
-    /// divides by 256 000), so both apps rank the same.
-    /// </summary>
-    private static long Score(Candidate candidate) =>
-        (Math.Min(candidate.SentCount, 1L << 20) << 40)
-        | (Math.Max(candidate.LastSent, 0) / (1000L << 8))
-        | (long)(3 - SourceRank(candidate.Source));
 }

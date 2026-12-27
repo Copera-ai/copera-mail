@@ -78,7 +78,7 @@ public sealed class LiveSearchTests
     [Fact]
     public async Task AFailureBecomesAFailedEvent()
     {
-        var failing = new FakeRemote { ListFailure = new InvalidOperationException("boom") };
+        var failing = new FakeRemote { Failure = new InvalidOperationException("boom") };
         using var harness = new Harness(failing);
         await harness.PutAsync("t1", daysAgo: 1, subject: "needle");
         using var live = new LiveSearch(harness.Service, TimeSpan.Zero, (_, _) => Task.CompletedTask);

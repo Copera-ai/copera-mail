@@ -171,6 +171,16 @@ public enum AIProvider
     OpenAICompatible,
 }
 
+/// <summary>How a login code that arrives in the background is shown (Settings, General, Sign-in Codes).</summary>
+public enum LoginCodeDisplay
+{
+    /// <summary>The card at the configured screen position.</summary>
+    Hud,
+
+    /// <summary>Only the system notification of the message.</summary>
+    Notification,
+}
+
 /// <summary>Where the sign-in code pop-up sits on the screen (Settings, General, Sign-in Codes).</summary>
 public enum CodeHUDPosition
 {

@@ -3,17 +3,21 @@ using Microsoft.Data.Sqlite;
 namespace GNative.Core.Store;
 
 /// <summary>
-/// Migrations of <c>mail.sqlite</c>: the same SQL as the Mac app's <c>Schema.swift</c> (version <c>v1</c>), so a future cross-platform
-/// tool can read both files. The version is recorded the way GRDB does (a <c>grdb_migrations</c> row), which keeps the file
-/// readable by the Mac engine.
+/// The schema of <c>mail.sqlite</c>: the same SQL as the Mac app's <c>Schema.swift</c> (one fresh version, no migrations), so the
+/// two engines read each other's file. <see cref="Version"/> is stored in <c>PRAGMA user_version</c>; <c>MailStore.Open</c> deletes a
+/// database whose version differs (the file of an older build) and creates a new one. The GRDB <c>v1</c> migration row is kept so
+/// the Mac engine accepts the file.
 ///
-/// Conventions: dates are Unix milliseconds; Gmail ids are TEXT, unique only within an account; big tables have an integer
-/// <c>pk</c> (FTS uses <c>messages.pk</c> as rowid); everything hangs off <c>accounts</c> with ON DELETE CASCADE.
-/// <c>message_labels</c> has no FK to <c>labels</c> (history can cite a label <c>labels.list</c> has not returned yet).
-/// <c>thread_labels</c> is derived and rebuilt by the store.
+/// Conventions: dates are Unix milliseconds; <c>messages.id</c> / <c>threads.id</c> are the lowercase hex of Gmail's X-GM-MSGID /
+/// X-GM-THRID and are unique only within an account; big tables have an integer <c>pk</c> (FTS uses <c>messages.pk</c> as rowid);
+/// everything hangs off <c>accounts</c> with ON DELETE CASCADE. <c>message_labels</c> has no FK to <c>labels</c> (a message can cite
+/// an IMAP label the LIST has not returned yet). <c>thread_labels</c> is derived and rebuilt by the store.
 /// </summary>
 internal static class Schema
 {
+    /// <summary>Stored in <c>PRAGMA user_version</c>.</summary>
+    public const int Version = 2;
+
     public const string CurrentVersion = "v1";
 
     public static void Migrate(Db db)
@@ -33,6 +37,7 @@ internal static class Schema
             }
 
             db.Execute("INSERT INTO grdb_migrations (identifier) VALUES (?)", CurrentVersion);
+            db.Execute("PRAGMA user_version = " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
             db.Execute("COMMIT");
         }
         catch
@@ -54,21 +59,29 @@ internal static class Schema
             id         TEXT    PRIMARY KEY,
             email      TEXT    NOT NULL COLLATE NOCASE UNIQUE,
             name       TEXT    NOT NULL,
+            provider   TEXT    NOT NULL DEFAULT 'gmail_app_password' CHECK (provider IN ('gmail_app_password')),
             position   INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
 
-        CREATE TABLE sync_state (
-            account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-            history_id INTEGER,
-            updated_at INTEGER NOT NULL
-        );
+        -- IMAP cursor of each synced mailbox (INBOX, [Gmail]/All Mail, Trash, Spam...).
+        CREATE TABLE mailbox_sync_state (
+            account_id        TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            mailbox           TEXT    NOT NULL,
+            uidvalidity       INTEGER,
+            uidnext           INTEGER,
+            highestmodseq     INTEGER,
+            backfill_low_uid  INTEGER,
+            updated_at        INTEGER NOT NULL,
+            PRIMARY KEY (account_id, mailbox)
+        ) WITHOUT ROWID;
 
         CREATE TABLE labels (
             account_id              TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             id                      TEXT NOT NULL,
             name                    TEXT NOT NULL,
             kind                    TEXT NOT NULL CHECK (kind IN ('system', 'user')),
+            system_role             TEXT CHECK (system_role IN ('inbox', 'sent', 'drafts', 'trash', 'spam', 'starred', 'important', 'all')),
             color_background        TEXT,
             color_text              TEXT,
             list_visibility         TEXT NOT NULL DEFAULT 'show'
@@ -78,27 +91,10 @@ internal static class Schema
             PRIMARY KEY (account_id, id)
         ) WITHOUT ROWID;
 
-        CREATE TABLE filters (
-            account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-            id            TEXT NOT NULL,
-            criteria_json TEXT NOT NULL,
-            action_json   TEXT NOT NULL,
-            PRIMARY KEY (account_id, id)
-        ) WITHOUT ROWID;
-
-        CREATE TABLE mailbox_pages (
-            account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-            label_id        TEXT NOT NULL,
-            next_page_token TEXT,
-            updated_at      INTEGER NOT NULL,
-            PRIMARY KEY (account_id, label_id)
-        ) WITHOUT ROWID;
-
         CREATE TABLE threads (
             pk                INTEGER PRIMARY KEY,
             account_id        TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             id                TEXT    NOT NULL,
-            history_id        INTEGER,
             subject           TEXT    NOT NULL DEFAULT '',
             snippet           TEXT    NOT NULL DEFAULT '',
             first_date        INTEGER NOT NULL DEFAULT 0,
@@ -116,7 +112,7 @@ internal static class Schema
             id              TEXT    NOT NULL,
             thread_pk       INTEGER NOT NULL REFERENCES threads(pk) ON DELETE CASCADE,
             internal_date   INTEGER NOT NULL,
-            history_id      INTEGER,
+            allmail_uid     INTEGER,
             size_estimate   INTEGER NOT NULL DEFAULT 0,
             snippet         TEXT    NOT NULL DEFAULT '',
             subject         TEXT    NOT NULL DEFAULT '',
@@ -135,6 +131,7 @@ internal static class Schema
         );
         CREATE INDEX messages_by_thread ON messages (thread_pk, internal_date, pk);
         CREATE INDEX messages_by_date ON messages (account_id, internal_date DESC, pk DESC);
+        CREATE UNIQUE INDEX messages_by_allmail_uid ON messages (account_id, allmail_uid) WHERE allmail_uid IS NOT NULL;
         CREATE INDEX messages_by_rfc_id ON messages (account_id, rfc_message_id) WHERE rfc_message_id IS NOT NULL;
 
         CREATE TABLE message_labels (
@@ -196,8 +193,7 @@ internal static class Schema
         CREATE TABLE attachments (
             pk            INTEGER PRIMARY KEY,
             message_pk    INTEGER NOT NULL REFERENCES messages(pk) ON DELETE CASCADE,
-            part_id       TEXT    NOT NULL,
-            attachment_id TEXT,
+            part_id       TEXT    NOT NULL, -- MIME part path inside the message, as IMAP addresses it (for example "1.2")
             filename      TEXT    NOT NULL DEFAULT '',
             mime_type     TEXT    NOT NULL DEFAULT 'application/octet-stream',
             size          INTEGER NOT NULL DEFAULT 0,
@@ -287,39 +283,16 @@ internal static class Schema
         """;
 
     private const string Contacts = """
+        -- Addresses harvested from headers (people who wrote or were written to), with how often and when last.
         CREATE TABLE contacts (
-            pk            INTEGER PRIMARY KEY,
-            account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-            source        TEXT NOT NULL CHECK (source IN ('contacts', 'other_contacts', 'directory')),
-            resource_name TEXT NOT NULL,
-            display_name  TEXT,
-            given_name    TEXT,
-            family_name   TEXT,
-            photo_url     TEXT,
-            UNIQUE (account_id, source, resource_name)
-        );
-        CREATE TABLE contact_emails (
-            contact_pk INTEGER NOT NULL REFERENCES contacts(pk) ON DELETE CASCADE,
-            account_id TEXT    NOT NULL,
-            email      TEXT    NOT NULL COLLATE NOCASE,
-            PRIMARY KEY (contact_pk, email)
-        ) WITHOUT ROWID;
-        CREATE INDEX contact_emails_by_email ON contact_emails (account_id, email);
-        CREATE TABLE contact_sync (
-            account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-            source     TEXT    NOT NULL,
-            sync_token TEXT,
-            synced_at  INTEGER NOT NULL,
-            PRIMARY KEY (account_id, source)
-        ) WITHOUT ROWID;
-        CREATE TABLE sent_recipients (
             account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             email      TEXT    NOT NULL COLLATE NOCASE,
             name       TEXT,
-            count      INTEGER NOT NULL,
-            last_sent  INTEGER NOT NULL,
+            last_seen  INTEGER NOT NULL,
+            count      INTEGER NOT NULL DEFAULT 1,
             PRIMARY KEY (account_id, email)
         ) WITHOUT ROWID;
+        CREATE INDEX contacts_by_rank ON contacts (account_id, count DESC, last_seen DESC);
         CREATE TABLE contact_blocklist (
             account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             email      TEXT NOT NULL COLLATE NOCASE,

@@ -221,15 +221,16 @@ public class AccountPageModelTests
     }
 
     [Fact]
-    public async Task OnlyAnExpiredAccountAsksToSignInAgain()
+    public async Task OnlyAnExpiredAccountAsksForANewAppPassword()
     {
         var harness = new SettingsHarness();
         Assert.False(new AccountPageModel(harness.Model, harness.Accounts[0]).NeedsSignIn);
         var expired = new AccountPageModel(harness.Model, harness.Accounts[2]);
         Assert.True(expired.NeedsSignIn);
-        await expired.ReauthenticateAsync();
-        Assert.False(expired.Reauthenticating);
-        Assert.Equal(["reauthenticate"], harness.Admin.Log);
+        await expired.UpdateAppPasswordAsync("abcd efgh ijkl mnop");
+        Assert.False(expired.Updating);
+        Assert.Null(expired.Problem);
+        Assert.Equal([(harness.Accounts[2].Id, "abcd efgh ijkl mnop")], harness.Admin.PasswordUpdates);
     }
 
     [Fact]

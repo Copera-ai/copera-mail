@@ -1,4 +1,4 @@
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
 using GNative.Core.Mime;
 using GNative.Core.Model;
 
@@ -145,8 +145,21 @@ public sealed partial class AccountSync
                 return;
             }
 
-            var sent = await Client.SendMessageAsync(item.Mime.ToArray(), item.ThreadId, cancellationToken).ConfigureAwait(false);
-            await FinishSentAsync(item, sent.Id, sent.ThreadId ?? item.ThreadId ?? sent.Id, cancellationToken).ConfigureAwait(false);
+            if (await Store.GetAccountAsync(AccountId, cancellationToken).ConfigureAwait(false) is not { } account)
+            {
+                throw SyncException.AccountNotFound();
+            }
+
+            var mime = item.Mime.ToArray();
+
+            // Gmail files the copy in Sent by itself. Bcc stays in the envelope, never in the message the recipients get.
+            await Submitter.SendAsync(account.Email, Recipients(mime), MessageHeaderEditor.Removing(mime, "Bcc"), cancellationToken).ConfigureAwait(false);
+            var sent = await WaitForSentAsync(item, cancellationToken).ConfigureAwait(false);
+            await FinishSentAsync(
+                item,
+                sent?.Id ?? item.MessageIdHeader,
+                sent?.ThreadId ?? item.ThreadId ?? item.MessageIdHeader,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -174,10 +187,9 @@ public sealed partial class AccountSync
                         break;
                     }
 
-                case SyncFailure.RateLimited limited:
+                case SyncFailure.RateLimited:
                     {
-                        var wait = TimeSpan.FromSeconds(limited.RetryAfter ?? 0);
-                        var retry = now + (wait > Config.SendBackoff ? wait : Config.SendBackoff);
+                        var retry = now + Config.SendBackoff;
                         await Store.RequeueSendAsync(item.Id, retry, failure.Message, item.IsUncertain, refundAttempt: true, now, cancellationToken).ConfigureAwait(false);
                         EmitSend(item, new SendPhase.Waiting(retry));
                         break;
@@ -185,7 +197,7 @@ public sealed partial class AccountSync
 
                 case SyncFailure.Transient when attempts < Config.MaxSendAttempts:
                     {
-                        // The request may have reached Gmail: the next attempt checks Sent first.
+                        // The request may have reached the server: the next attempt checks Sent first.
                         var retry = now + Backoff(Config.SendBackoff, TimeSpan.FromSeconds(300), attempts);
                         await Store.RequeueSendAsync(item.Id, retry, failure.Message, uncertain: true, refundAttempt: false, now, cancellationToken).ConfigureAwait(false);
                         EmitSend(item, new SendPhase.Waiting(retry));
@@ -228,8 +240,6 @@ public sealed partial class AccountSync
             await Store.RemoveScheduledAsync(AccountId, item.DraftId, cancellationToken).ConfigureAwait(false);
         }
 
-        // The sent message enters the store (Sent, and its thread); a failure here is repaired by the next history pass.
-        await BestEffort.TryAsync(() => DownloadAsync([threadId], forceFull: false, cancellationToken)).ConfigureAwait(false);
         await DropDraftAsync(item.DraftId, cancellationToken).ConfigureAwait(false);
         var mime = item.Mime.ToArray();
         var recipients = new List<EmailAddress>();
@@ -256,7 +266,7 @@ public sealed partial class AccountSync
 
         if (draft.RemoteId is { } remote)
         {
-            await BestEffort.TryAsync(() => Client.DeleteDraftAsync(remote, cancellationToken)).ConfigureAwait(false);
+            await BestEffort.TryAsync(() => DeleteRemoteDraftAsync(remote, cancellationToken)).ConfigureAwait(false);
         }
 
         await BestEffort.TryAsync(() => Store.DeleteDraftAsync(AccountId, draftId, cancellationToken)).ConfigureAwait(false);
@@ -265,53 +275,54 @@ public sealed partial class AccountSync
     // MARK: Looking in Sent
 
     /// <summary>
-    /// Finds an earlier attempt of this send in Sent: by <c>rfc822msgid:</c>, then by the <c>X-Gnative-Send-Id</c> or Message-ID header of
-    /// the messages sent since a minute before the first attempt, and last by equal subject and recipients (better not to duplicate).
+    /// The Sent copy Gmail made of a message: Gmail files it a moment after SMTP accepts it, so the search is repeated a few times.
+    /// Whatever is found is stored at once, so the conversation shows the sent message without waiting for a cycle.
     /// </summary>
-    private async Task<SentRef?> FindSentAsync(OutboxSend item, CancellationToken cancellationToken)
+    private async Task<SentRef?> WaitForSentAsync(OutboxSend item, CancellationToken cancellationToken)
     {
-        var byId = await Client.ListMessagesAsync(
-            new ListParams { Query = "rfc822msgid:" + item.MessageIdHeader, LabelIds = [SystemLabel.Sent], MaxResults = 1 },
-            cancellationToken).ConfigureAwait(false);
-        if (byId.Messages.Count > 0)
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            return new SentRef(byId.Messages[0].Id, byId.Messages[0].ThreadId);
+            if (attempt > 0)
+            {
+                await Clock.SleepAsync(TimeSpan.FromSeconds(1.5), cancellationToken).ConfigureAwait(false);
+            }
+
+            if (await BestEffort.TryAsync(() => FindSentAsync(item, cancellationToken)).ConfigureAwait(false) is { } found)
+            {
+                return found;
+            }
         }
 
-        var since = Math.Max((item.FirstAttemptAt ?? Clock.Now()).ToUnixTimeSeconds() - 60, 0);
-        var list = await Client.ListMessagesAsync(
-            new ListParams { Query = "in:sent after:" + since.ToString(System.Globalization.CultureInfo.InvariantCulture), MaxResults = 100 },
-            cancellationToken).ConfigureAwait(false);
-        if (list.Messages.Count == 0)
+        return null;
+    }
+
+    /// <summary>Finds an earlier attempt of this send in All Mail by its Message-ID header (<c>rfc822msgid:</c>); stores it when found.</summary>
+    private async Task<SentRef?> FindSentAsync(OutboxSend item, CancellationToken cancellationToken)
+    {
+        var uids = await Server.SearchRawAsync(Names.AllMail, "rfc822msgid:" + item.MessageIdHeader, cancellationToken).ConfigureAwait(false);
+        if (uids.Count == 0)
         {
             return null;
         }
 
-        var candidates = await Client.BatchGetMessagesAsync([.. list.Messages.Select(message => message.Id)], MessageFormat.Metadata, cancellationToken).ConfigureAwait(false);
-        var mime = item.Mime.ToArray();
-        var subject = MessageHeaderEditor.Value(mime, "Subject") ?? string.Empty;
-        var to = Addresses(MessageHeaderEditor.Value(mime, "To") ?? string.Empty);
-        SentRef? fallback = null;
-        foreach (var result in candidates.Where(result => result.IsSuccess))
+        var uid = uids[^1];
+        var data = await Server.FetchHeadersAsync(Names.AllMail, [new ImapUidRange(uid, uid)], cancellationToken).ConfigureAwait(false);
+        if (data.Select(item => HeaderMapping.Record(item, inAllMail: true)).OfType<Store.MessageHeaderRecord>().FirstOrDefault() is not { } record)
         {
-            var message = result.Value!;
-            var reference = new SentRef(message.Id, message.ThreadId);
-            var payload = message.Payload;
-            if (payload?.Header(MessageHeaderEditor.SendIdHeader)?.Trim() == item.Token
-                || payload?.Header("Message-ID")?.Trim('<', '>', ' ') == item.MessageIdHeader)
-            {
-                return reference;
-            }
-
-            if (fallback is null && payload?.Header("Subject") == subject && Addresses(payload?.Header("To") ?? string.Empty).SetEquals(to))
-            {
-                fallback = reference;
-            }
+            return null;
         }
 
-        return fallback;
+        await Store.UpsertHeadersAsync(AccountId, [record], cancellationToken).ConfigureAwait(false);
+        return new SentRef(record.MessageId, record.ThreadId);
     }
 
-    private static HashSet<string> Addresses(string header) =>
-        Mailbox.ParseList(header).Select(mailbox => mailbox.Address.ToLowerInvariant()).ToHashSet();
+    private static readonly string[] AddressHeaders = ["To", "Cc", "Bcc"];
+
+    /// <summary>Every To, Cc and Bcc address of a message, for the SMTP envelope.</summary>
+    internal static IReadOnlyList<string> Recipients(byte[] mime) =>
+        [.. AddressHeaders
+            .Select(header => MessageHeaderEditor.Value(mime, header))
+            .OfType<string>()
+            .SelectMany(Mailbox.ParseList)
+            .Select(mailbox => mailbox.Address)];
 }

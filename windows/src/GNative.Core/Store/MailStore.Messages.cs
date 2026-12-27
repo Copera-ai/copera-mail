@@ -15,7 +15,6 @@ public sealed partial class MailStore
         AccountId accountId,
         string threadId,
         IReadOnlyList<Message> messages,
-        ulong? historyId = null,
         bool replacing = true,
         CancellationToken cancellationToken = default)
     {
@@ -24,7 +23,7 @@ public sealed partial class MailStore
             db =>
             {
                 RequireAccount(db, accountId);
-                var pk = EnsureThread(db, accountId, threadId, historyId);
+                var pk = EnsureThread(db, accountId, threadId);
                 var touched = new HashSet<long> { pk };
                 foreach (var message in messages)
                 {
@@ -67,14 +66,9 @@ public sealed partial class MailStore
         }
     }
 
-    internal static long EnsureThread(Db db, AccountId accountId, string threadId, ulong? historyId)
+    internal static long EnsureThread(Db db, AccountId accountId, string threadId)
     {
-        db.Execute(
-            """
-            INSERT INTO threads (account_id, id, history_id) VALUES (?, ?, ?)
-            ON CONFLICT(account_id, id) DO UPDATE SET history_id = COALESCE(excluded.history_id, history_id)
-            """,
-            accountId.Value, threadId, historyId is { } history ? BitPattern(history) : null);
+        db.Execute("INSERT INTO threads (account_id, id) VALUES (?, ?) ON CONFLICT(account_id, id) DO NOTHING", accountId.Value, threadId);
         return db.Scalar<long?>("SELECT pk FROM threads WHERE account_id = ? AND id = ?", accountId.Value, threadId)
             ?? throw StoreException.NotFound($"thread {threadId}");
     }
@@ -86,11 +80,11 @@ public sealed partial class MailStore
             "SELECT thread_pk FROM messages WHERE account_id = ? AND id = ?", message.AccountId.Value, message.Id);
         db.Execute(
             """
-            INSERT INTO messages (account_id, id, thread_pk, internal_date, history_id, size_estimate, snippet, subject, from_name, from_email,
+            INSERT INTO messages (account_id, id, thread_pk, internal_date, size_estimate, snippet, subject, from_name, from_email,
                 to_json, cc_json, bcc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_id, id) DO UPDATE SET
-                thread_pk = excluded.thread_pk, internal_date = excluded.internal_date, history_id = excluded.history_id,
+                thread_pk = excluded.thread_pk, internal_date = excluded.internal_date,
                 size_estimate = excluded.size_estimate, snippet = excluded.snippet, subject = excluded.subject,
                 from_name = excluded.from_name, from_email = excluded.from_email, to_json = excluded.to_json,
                 cc_json = excluded.cc_json, bcc_json = excluded.bcc_json, reply_to_json = excluded.reply_to_json,
@@ -98,7 +92,6 @@ public sealed partial class MailStore
                 references_json = excluded.references_json, list_id = excluded.list_id
             """,
             message.AccountId.Value, message.Id, threadPk, Ms(message.InternalDate),
-            message.HistoryId is { } history ? BitPattern(history) : null,
             message.SizeEstimate, message.Snippet, message.Subject, message.From?.Name, message.From?.Email,
             StoreJson.Encode(message.To), StoreJson.Encode(message.Cc), StoreJson.Encode(message.Bcc), StoreJson.Encode(message.ReplyTo),
             Ms(message.DateHeader), message.RfcMessageId, message.InReplyTo, StoreJson.Encode(message.References), message.ListId);
@@ -118,7 +111,7 @@ public sealed partial class MailStore
         return previousThread;
     }
 
-    private static void StoreAttachments(Db db, long messagePk, IReadOnlyList<Attachment> attachments)
+    internal static void StoreAttachments(Db db, long messagePk, IReadOnlyList<Attachment> attachments)
     {
         var keep = attachments.Select(item => item.PartId).ToHashSet(StringComparer.Ordinal);
         foreach (var part in db.Strings("SELECT part_id FROM attachments WHERE message_pk = ?", messagePk).Where(part => !keep.Contains(part)))
@@ -130,12 +123,12 @@ public sealed partial class MailStore
         {
             db.Execute(
                 """
-                INSERT INTO attachments (message_pk, part_id, attachment_id, filename, mime_type, size, content_id, inline)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(message_pk, part_id) DO UPDATE SET attachment_id = excluded.attachment_id, filename = excluded.filename,
+                INSERT INTO attachments (message_pk, part_id, filename, mime_type, size, content_id, inline)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_pk, part_id) DO UPDATE SET filename = excluded.filename,
                     mime_type = excluded.mime_type, size = excluded.size, content_id = excluded.content_id, inline = excluded.inline
                 """,
-                messagePk, item.PartId, item.AttachmentId, item.Filename, item.MimeType, item.Size, item.ContentId, item.IsInline);
+                messagePk, item.PartId, item.Filename, item.MimeType, item.Size, item.ContentId, item.IsInline);
         }
     }
 
@@ -191,7 +184,7 @@ public sealed partial class MailStore
     // MARK: Label mutations
 
     /// <summary>
-    /// Applies a label delta to the given messages (what history or a local action says). Returns the deltas that actually
+    /// Applies a label delta to the given messages (a server change or a local action). Returns the deltas that actually
     /// changed something.
     /// </summary>
     public Task<IReadOnlyList<OperationChange>> ModifyLabelsAsync(
@@ -342,7 +335,6 @@ public sealed partial class MailStore
         var labels = db.Strings("SELECT label_id FROM message_labels WHERE message_pk = ? ORDER BY label_id", pk);
         var attachments = db.Query("SELECT * FROM attachments WHERE message_pk = ? ORDER BY pk", pk).Select(item => new Attachment(
             item.String("part_id"),
-            item.StringOrNull("attachment_id"),
             item.String("filename"),
             item.String("mime_type"),
             item.Int("size"),
@@ -354,7 +346,6 @@ public sealed partial class MailStore
             accountId,
             threadId,
             Date(row.Int64("internal_date")),
-            FromBitPattern(row.Int64OrNull("history_id")),
             row.Int("size_estimate"),
             row.String("snippet"),
             row.String("subject"),

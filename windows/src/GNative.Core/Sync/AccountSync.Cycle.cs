@@ -1,5 +1,4 @@
 using System.Threading.Channels;
-using GNative.Core.Gmail;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Store;
@@ -11,7 +10,7 @@ public sealed partial class AccountSync
     // MARK: Cycle
 
     /// <summary>
-    /// One full round: upload queued actions, pull from Gmail, send what is due, wake snoozes, refresh contacts and the watch.
+    /// One full round: upload queued actions, pull from Gmail, send what is due, wake snoozes, refresh drafts.
     /// A call that arrives during a cycle makes it run again once. Returns whether the round finished without a failure.
     /// </summary>
     public Task<bool> SyncNowAsync(CancellationToken cancellationToken = default) => SyncNowAsync(quiet: false, cancellationToken);
@@ -258,30 +257,18 @@ public sealed partial class AccountSync
         }
     }
 
-    /// <summary>Contacts, drafts and the push watch: slower rhythms that never fail the mail cycle.</summary>
+    /// <summary>Drafts: a slower rhythm that never fails the mail cycle.</summary>
     private async Task RefreshSecondaryAsync(CancellationToken cancellationToken)
     {
         var now = Clock.Now();
-        bool contactsDue;
         bool draftsDue;
         lock (_gate)
         {
-            contactsDue = _lastContactsSync is not { } contacts || now - contacts >= Config.ContactsInterval;
             draftsDue = _lastDraftsSync is not { } drafts || now - drafts >= Config.DraftsInterval;
-            if (contactsDue)
-            {
-                _lastContactsSync = now;
-            }
-
             if (draftsDue)
             {
                 _lastDraftsSync = now;
             }
-        }
-
-        if (contactsDue)
-        {
-            await SyncContactsAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (draftsDue)
@@ -290,6 +277,5 @@ public sealed partial class AccountSync
         }
 
         await BestEffort.TryAsync(() => PushDraftsAsync(cancellationToken)).ConfigureAwait(false);
-        await RenewWatchIfNeededAsync(cancellationToken).ConfigureAwait(false);
     }
 }

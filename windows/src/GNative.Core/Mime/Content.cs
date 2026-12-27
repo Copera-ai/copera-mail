@@ -37,41 +37,14 @@ public sealed record MessageHeaders
     public string? ListUnsubscribePost { get; init; }
 }
 
-/// <summary>Where the bytes of an inline image are: embedded, or to be downloaded with Gmail's <c>attachments.get</c>.</summary>
-public sealed record ImageData
-{
-    private ImageData()
-    {
-    }
-
-    /// <summary>The bytes, when embedded.</summary>
-    public byte[]? EmbeddedBytes { get; private init; }
-
-    /// <summary>Gmail's attachment id, when remote.</summary>
-    public string? RemoteAttachmentId { get; private init; }
-
-    public bool IsEmbedded => EmbeddedBytes is not null;
-
-    public static ImageData Embedded(byte[] bytes) => new() { EmbeddedBytes = bytes };
-
-    public static ImageData Remote(string attachmentId) => new() { RemoteAttachmentId = attachmentId };
-
-    public bool Equals(ImageData? other) =>
-        other is not null
-        && RemoteAttachmentId == other.RemoteAttachmentId
-        && (EmbeddedBytes is null ? other.EmbeddedBytes is null : other.EmbeddedBytes is not null && EmbeddedBytes.AsSpan().SequenceEqual(other.EmbeddedBytes));
-
-    public override int GetHashCode() => HashCode.Combine(RemoteAttachmentId, EmbeddedBytes?.Length);
-}
-
 /// <summary>An image the HTML references with <c>cid:</c>.</summary>
 /// <param name="ContentId"><c>Content-ID</c> without brackets: what follows <c>cid:</c> in the HTML.</param>
 /// <param name="ContentType">The part's media type.</param>
 /// <param name="Filename">The file name, when named.</param>
 /// <param name="Size">Decoded size in bytes.</param>
-/// <param name="PartId">Gmail-style part id.</param>
-/// <param name="Data">Where the bytes are.</param>
-public sealed record InlineImage(string ContentId, string ContentType, string? Filename, int Size, string PartId, ImageData Data);
+/// <param name="PartId">Part path inside the message.</param>
+/// <param name="Data">The decoded bytes of the image.</param>
+public sealed record InlineImage(string ContentId, string ContentType, string? Filename, int Size, string PartId, byte[] Data);
 
 public enum Disposition
 {
@@ -81,15 +54,14 @@ public enum Disposition
 }
 
 /// <summary>Attachment metadata (the content stays out, so 25 MB files are not duplicated in memory).</summary>
-/// <param name="PartId">Gmail's scheme: <c>""</c> is the root, <c>"0"</c> its first child, <c>"1.0"</c> the first child of the second child. Feeds <c>ExtractPart</c>.</param>
+/// <param name="PartId">Part path: <c>""</c> is the root, <c>"0"</c> its first child, <c>"1.0"</c> the first child of the second child. Feeds <c>ExtractPart</c>.</param>
 /// <param name="Filename">The file name, when named.</param>
 /// <param name="ContentType">The part's media type.</param>
 /// <param name="Size">Decoded size in bytes.</param>
 /// <param name="Disposition">How the sender marked the part.</param>
 /// <param name="ContentId">The Content-ID, without brackets.</param>
-/// <param name="AttachmentId">Gmail's <c>attachmentId</c> (only on messages read from the <c>full</c> format).</param>
 public sealed record Attachment(
-    string PartId, string? Filename, string ContentType, int Size, Disposition Disposition, string? ContentId, string? AttachmentId)
+    string PartId, string? Filename, string ContentType, int Size, Disposition Disposition, string? ContentId)
 {
     /// <summary>Name to show: the file name, or one made from the type.</summary>
     public string DisplayName

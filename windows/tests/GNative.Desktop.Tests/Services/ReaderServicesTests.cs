@@ -17,7 +17,7 @@ public class ReaderServicesTests
         await using var rig = await ServiceRig.CreateAsync(threads: 1);
         Assert.True(await rig.InboxHasAsync(1));
         var provider = new LiveConversationProvider(rig.Services);
-        var content = await provider.GetConversationAsync(new ThreadKey(rig.Id, "t0"), CancellationToken.None);
+        var content = await provider.GetConversationAsync(new ThreadKey(rig.Id, rig.ThreadOf(0)), CancellationToken.None);
         Assert.Equal("Subject 0", content.Subject);
         Assert.Equal("Inbox", content.Mailbox);
         Assert.Equal(rig.Account.Email, content.MeEmail);
@@ -25,7 +25,7 @@ public class ReaderServicesTests
         Assert.Equal("carol@example.test", message.Sender.Email);
         Assert.False(message.Sender.IsMe);
         Assert.True(message.IsUnread);
-        Assert.Contains("plain body text", message.PlainText, StringComparison.Ordinal);
+        Assert.Contains("fictitious sender", message.PlainText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -72,11 +72,11 @@ public class ReaderServicesTests
         var ticket = await backend.SendAsync(draft, TimeSpan.FromMinutes(5));
         Assert.Equal(rig.Id, ticket.AccountId);
         Assert.True(await backend.CancelAsync(ticket));
-        Assert.Empty(rig.Gmail.With(state => state.SentRaw));
+        Assert.Empty(rig.Submitter.Sent);
     }
 
     [Fact]
-    public async Task SendingWithNoUndoWindowGoesOutThroughGmail()
+    public async Task SendingWithNoUndoWindowGoesOutThroughSmtp()
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);
         var backend = new LiveComposerBackend(rig.Services);
@@ -90,7 +90,7 @@ public class ReaderServicesTests
             PlainText = "Noon works.",
         };
         _ = await backend.SendAsync(draft, TimeSpan.Zero);
-        Assert.True(await ServiceRig.UntilAsync(() => Task.FromResult(rig.Gmail.With(state => state.SentRaw.Count) == 1)));
+        Assert.True(await ServiceRig.UntilAsync(() => Task.FromResult(rig.Submitter.Sent.Count == 1)));
     }
 
     [Fact]
@@ -136,12 +136,13 @@ public class ReaderServicesTests
     public async Task WithAiOffNothingIsConfiguredAndNothingIsSent()
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);
-        var ai = new LiveAiCompose(rig.Preferences, new GNative.Core.AI.InMemoryApiKeyStore(), new GNative.Core.AI.AgentSearch(), new HttpClient(rig.Gmail));
+        var requests = new CountingHandler();
+        var ai = new LiveAiCompose(rig.Preferences, new GNative.Core.AI.InMemoryApiKeyStore(), new GNative.Core.AI.AgentSearch(), new HttpClient(requests));
         Assert.Equal(AiAvailability.NotConfigured, await ai.AvailabilityAsync());
         Assert.Empty(await ai.SuggestionsAsync("thread text", []));
         var outcome = await ai.SummaryAsync("thread text", _ => { });
         Assert.True(outcome.NotConfigured);
-        Assert.DoesNotContain(rig.Gmail.Requests, request => request.ToString()!.Contains("anthropic", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(requests.Seen);
     }
 
     [Theory]
@@ -249,6 +250,17 @@ public class ReaderServicesTests
         var own = Assert.Single(senders);
         Assert.Equal(rig.Account.Email, own.Email);
         Assert.False(own.IsAlias);
+    }
+
+    private sealed class CountingHandler : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Seen { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Seen.Add(request);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+        }
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply) : HttpMessageHandler

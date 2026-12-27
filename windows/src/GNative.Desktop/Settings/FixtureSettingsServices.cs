@@ -76,71 +76,13 @@ public sealed class FixtureSettingsLibrary : ISettingsLibrary
 public sealed class FixtureAccountAdmin : IAccountAdmin
 {
     private static readonly string[] LabelNames = ["Incidents", "Invoices", "Receipts", "Travel"];
-    private readonly Dictionary<AccountId, List<FilterItem>> _filters;
-
-    public FixtureAccountAdmin(IReadOnlyDictionary<AccountId, IReadOnlyList<FilterItem>>? filters = null)
-    {
-        _filters = filters?.ToDictionary(pair => pair.Key, pair => pair.Value.ToList()) ?? [];
-    }
 
     public List<AccountId> Removed { get; } = [];
 
-    /// <summary>The <c>revokeAccess</c> choice of each removal, in order.</summary>
-    public List<bool> RevokedOnRemove { get; } = [];
-
     public List<string> Log { get; } = [];
-
-    /// <summary>When set, saving and deleting a filter throw (the failure messages of the page).</summary>
-    public bool FailWrites { get; set; }
-
-    public Task<IReadOnlyList<FilterItem>> FiltersAsync(AccountId account) =>
-        Task.FromResult<IReadOnlyList<FilterItem>>(_filters.TryGetValue(account, out var list) ? [.. list] : []);
 
     public Task<IReadOnlyList<LabelItem>> LabelsAsync(AccountId account) =>
         Task.FromResult<IReadOnlyList<LabelItem>>([.. LabelNames.Select(name => new LabelItem("label-" + name.ToLowerInvariant(), name))]);
-
-    public Task<FilterItem> SaveFilterAsync(FilterDraft draft, string? replacing, AccountId account)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        if (FailWrites)
-        {
-            throw new InvalidOperationException("The filter could not be saved.");
-        }
-
-        var item = new FilterItem(replacing ?? Guid.NewGuid().ToString("D"), draft);
-        if (!_filters.TryGetValue(account, out var list))
-        {
-            list = [];
-            _filters[account] = list;
-        }
-
-        var index = list.FindIndex(existing => existing.Id == replacing);
-        if (index >= 0)
-        {
-            list[index] = item;
-        }
-        else
-        {
-            list.Add(item);
-        }
-
-        return Task.FromResult(item);
-    }
-
-    public Task DeleteFilterAsync(string id, AccountId account)
-    {
-        if (FailWrites)
-        {
-            throw new InvalidOperationException("The filter could not be deleted.");
-        }
-
-        if (_filters.TryGetValue(account, out var list))
-        {
-            list.RemoveAll(item => item.Id == id);
-        }
-
-        return Task.CompletedTask;
-    }
 
     public Task<IReadOnlyList<CacheUsageItem>> CacheUsageAsync() => Task.FromResult<IReadOnlyList<CacheUsageItem>>(
     [
@@ -157,14 +99,20 @@ public sealed class FixtureAccountAdmin : IAccountAdmin
 
     public Task TestPushAsync() => Record("testPush");
 
-    public Task RemoveAccountAsync(AccountId account, bool revokeAccess)
+    public Task RemoveAccountAsync(AccountId account)
     {
         Removed.Add(account);
-        RevokedOnRemove.Add(revokeAccess);
         return Task.CompletedTask;
     }
 
-    public Task ReauthenticateAsync(AccountId account) => Record("reauthenticate");
+    /// <summary>The password of each update, in order (fictitious values in tests).</summary>
+    public List<(AccountId Account, string Password)> PasswordUpdates { get; } = [];
+
+    public Task UpdateAppPasswordAsync(AccountId account, string password)
+    {
+        PasswordUpdates.Add((account, password));
+        return Record("updateAppPassword");
+    }
 
     private Task Record(string entry)
     {

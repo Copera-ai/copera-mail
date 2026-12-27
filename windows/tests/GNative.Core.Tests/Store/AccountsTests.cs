@@ -18,13 +18,18 @@ public sealed class AccountsTests
     }
 
     [Fact]
-    public async Task SyncStateRoundTripsLargeHistoryIds()
+    public async Task MailboxSyncStateRoundTripsLargeModSeqsPerMailbox()
     {
         using var fixture = new Fixture();
-        var history = (ulong)long.MaxValue + 5;
-        await fixture.Store.SetSyncStateAsync(new SyncState(fixture.AccountA.Id, history));
-        Assert.Equal(history, (await fixture.Store.GetSyncStateAsync(fixture.AccountA.Id))?.HistoryId);
-        Assert.Null(await fixture.Store.GetSyncStateAsync(fixture.AccountB.Id));
+        var modSeq = (ulong)long.MaxValue + 5;
+        await fixture.Store.SetMailboxSyncStateAsync(new MailboxSyncState(fixture.AccountA.Id, "INBOX", 7, 42, modSeq, 3, Fixture.Day(2)));
+        var state = await fixture.Store.GetMailboxSyncStateAsync(fixture.AccountA.Id, "INBOX");
+        Assert.Equal((7u, 42u, modSeq, 3u), (state?.UidValidity, state?.UidNext, state?.HighestModSeq, state?.BackfillLowUid));
+        Assert.Null(await fixture.Store.GetMailboxSyncStateAsync(fixture.AccountB.Id, "INBOX"));
+        Assert.Null(await fixture.Store.GetMailboxSyncStateAsync(fixture.AccountA.Id, "[Gmail]/All Mail"));
+        Assert.Single(await fixture.Store.GetMailboxSyncStatesAsync(fixture.AccountA.Id));
+        await fixture.Store.RemoveMailboxSyncStateAsync(fixture.AccountA.Id, "INBOX");
+        Assert.Null(await fixture.Store.GetMailboxSyncStateAsync(fixture.AccountA.Id, "INBOX"));
     }
 
     [Fact]
@@ -46,21 +51,7 @@ public sealed class AccountsTests
     {
         using var fixture = new Fixture();
         await Fixture.AssertStoreErrorAsync(
-            StoreErrorKind.AccountNotFound, "ghost", () => fixture.Store.SetSyncStateAsync(new SyncState(new AccountId("ghost"), 1)));
-    }
-
-    [Fact]
-    public async Task FiltersAndMailboxPagesAreCachedPerAccount()
-    {
-        using var fixture = new Fixture();
-        var filter = new MailFilter("f1", fixture.AccountA.Id, "{\"from\":\"x\"}", "{}");
-        await fixture.Store.ReplaceFiltersAsync(fixture.AccountA.Id, [filter]);
-        Assert.Equal([filter], await fixture.Store.GetFiltersAsync(fixture.AccountA.Id));
-        Assert.Empty(await fixture.Store.GetFiltersAsync(fixture.AccountB.Id));
-        var page = new MailboxSyncPage(fixture.AccountA.Id, "INBOX", "tok", Fixture.Day(3));
-        await fixture.Store.SetMailboxPageAsync(page);
-        Assert.Equal(page, await fixture.Store.GetMailboxPageAsync(fixture.AccountA.Id, "INBOX"));
-        Assert.Null(await fixture.Store.GetMailboxPageAsync(fixture.AccountB.Id, "INBOX"));
+            StoreErrorKind.AccountNotFound, "ghost", () => fixture.Store.SetMailboxSyncStateAsync(new MailboxSyncState(new AccountId("ghost"), "INBOX", 1)));
     }
 
     [Fact]

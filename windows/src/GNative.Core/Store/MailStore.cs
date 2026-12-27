@@ -56,6 +56,7 @@ public sealed partial class MailStore : IDisposable
             Pooling = false,
             ForeignKeys = true,
         }.ToString();
+        DiscardOutdatedDatabase(path, blobDirectory ?? Path.Combine(directory, "blobs"));
         var writer = OpenConnection(connectionString);
         try
         {
@@ -68,6 +69,45 @@ public sealed partial class MailStore : IDisposable
         {
             writer.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Big-bang reset: a database file made by an older build (its <c>user_version</c> is not <see cref="Schema.Version"/>) is deleted with
+    /// its WAL files and blob cache; <see cref="Open"/> then creates the current schema. There is no migration code.
+    /// </summary>
+    private static void DiscardOutdatedDatabase(string path, string blobDirectory)
+    {
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        int version;
+        using (var probe = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        {
+            probe.Open();
+            using var command = probe.CreateCommand();
+            command.CommandText = "PRAGMA user_version";
+            version = Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (version == Schema.Version)
+        {
+            return;
+        }
+
+        foreach (var suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
+        {
+            if (File.Exists(path + suffix))
+            {
+                File.Delete(path + suffix);
+            }
+        }
+
+        if (Directory.Exists(blobDirectory))
+        {
+            Directory.Delete(blobDirectory, recursive: true);
         }
     }
 

@@ -7,9 +7,9 @@ namespace GNative.Desktop.Launch;
 /// <summary>
 /// Command line of the app: <c>--theme light|dark</c> forces the theme (screenshots; default follows the system),
 /// <c>--fixtures</c> uses the fictitious mailbox (without it the app reads the real accounts), <c>--data-dir PATH</c> keeps all data
-/// (database, tokens, preferences) in that folder instead of <c>%LOCALAPPDATA%\gnative Data</c> (rehearsals and screenshots never touch the real data),
+/// (database, passwords, preferences) in that folder instead of <c>%LOCALAPPDATA%\gnative Data</c> (rehearsals and screenshots never touch the real data),
 /// <c>--size WIDTHxHEIGHT</c> sizes the window, <c>--update-feed http://127.0.0.1:PORT/</c> reads updates from a server on this machine
-/// for this run only (rehearsals; loopback <c>http</c> only), <c>--threads N</c> fills the fixture mailbox with N generated conversations
+/// for this run only (rehearsals; local <c>http</c> only), <c>--threads N</c> fills the fixture mailbox with N generated conversations
 /// (list stress runs; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
 /// </summary>
 public sealed record LaunchOptions
@@ -30,7 +30,7 @@ public sealed record LaunchOptions
     /// <summary>Number of generated fictitious conversations (1 to 1,000,000), or null for the hand-written fixtures.</summary>
     public int? ThreadCount { get; init; }
 
-    /// <summary>A feed on this machine (loopback <c>http</c> only), or null for the real one.</summary>
+    /// <summary>A feed on this machine (local <c>http</c> only), or null for the real one.</summary>
     public string? UpdateFeed { get; init; }
 
     /// <summary>Arguments that were not understood; the app ignores them but tests can see them.</summary>
@@ -84,7 +84,16 @@ public sealed record LaunchOptions
     /// </summary>
     internal static bool IsLocalServer(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp && uri.UserInfo.Length == 0
-        && IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address);
+        && IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IsThisMachine(address);
+
+    /// <summary>127.0.0.0/8 and ::1 (an IPv4 address inside an IPv6 one counts as the IPv4 one).</summary>
+    private static bool IsThisMachine(IPAddress address)
+    {
+        var plain = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return plain.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            ? plain.GetAddressBytes()[0] == 127
+            : plain.Equals(IPAddress.Parse("::1"));
+    }
 
     private static bool TryTheme(string text, out GnTheme theme)
     {

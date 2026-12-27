@@ -1,5 +1,5 @@
-using System.Globalization;
-using GNative.Core.Gmail;
+using GNative.Core.Imap;
+using GNative.Core.Smtp;
 
 namespace GNative.Core.Sync;
 
@@ -25,72 +25,68 @@ internal abstract record SyncFailure
     public static SyncFailure From(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        if (error is SyncException { Kind: SyncErrorKind.TimedOut })
+        switch (error)
         {
-            return new Transient("Timed out. Try again.");
+            case ImapException imap:
+                return Classify(imap);
+            case SmtpException smtp:
+                return Classify(smtp);
+            case SyncException { Kind: SyncErrorKind.TimedOut }:
+                return new Transient("Timed out. Try again.");
+            case SyncException sync:
+                return new Permanent("sync: " + sync.Kind);
+            default:
+                return new Permanent(error.GetType().Name);
         }
+    }
 
-        if (error is not GmailException gmail)
+    private static SyncFailure Classify(ImapException error)
+    {
+        switch (error.Kind)
         {
-            return new Permanent(error.GetType().Name);
-        }
-
-        switch (gmail.Kind)
-        {
-            case GmailErrorKind.Auth:
-                return gmail.IsTransient ? new Offline() : new LoginExpired();
-            case GmailErrorKind.Transport:
-                return gmail.Transport switch
+            case ImapErrorKind.AuthenticationFailed:
+                return new LoginExpired();
+            case ImapErrorKind.Connection:
+                return new Offline();
+            case ImapErrorKind.Timeout:
+                return new Transient("Timed out. Try again.");
+            case ImapErrorKind.ProtocolViolation:
+                return new Transient("Unexpected answer from the server.");
+            default:
+                var text = error.ServerText.ToLowerInvariant();
+                if (error.Code == ImapFailureCode.Unavailable || text.Contains("too many", StringComparison.Ordinal) || text.Contains("throttl", StringComparison.Ordinal))
                 {
-                    TransportKind.Connect => new Offline(),
-                    TransportKind.Timeout => new Transient("Timed out. Try again."),
-                    _ => new Transient(ErrorText(gmail)),
-                };
-            case GmailErrorKind.QuotaTimeout:
-                return new Transient("Busy. Try again.");
-            case GmailErrorKind.Api:
-                if (gmail.Status == 401)
+                    return new RateLimited();
+                }
+
+                if (error.Code is ImapFailureCode.AuthenticationFailed or ImapFailureCode.AuthorizationFailed)
                 {
                     return new LoginExpired();
                 }
 
-                return gmail.Failure switch
-                {
-                    Failure.RateLimited => new RateLimited(gmail.RetryAfter),
-                    Failure.Ambiguous or Failure.NeverSent => new Transient(ErrorText(gmail)),
-                    _ => new Permanent(ErrorText(gmail)),
-                };
-            default:
-                return new Permanent(ErrorText(gmail));
+                return new Permanent("The server refused a command.");
         }
     }
 
-    /// <summary>The error text without anything from the mailbox: operation, status and Google's reason.</summary>
-    public static string ErrorText(GmailException error)
+    private static SyncFailure Classify(SmtpException error) => error.Kind switch
     {
-        ArgumentNullException.ThrowIfNull(error);
-        return error.Kind switch
-        {
-            GmailErrorKind.Api when error.Api is { } api =>
-                string.Create(CultureInfo.InvariantCulture, $"{api.Operation}: HTTP {api.Status}{(api.Reason is null ? string.Empty : $" ({api.Reason})")}"),
-            GmailErrorKind.Transport => $"{error.Operation}: network error",
-            GmailErrorKind.Auth => error.Message,
-            GmailErrorKind.HistoryExpired => "history expired",
-            GmailErrorKind.QuotaTimeout => "quota wait timed out",
-            GmailErrorKind.InvalidArgument => error.Message,
-            GmailErrorKind.Decoding => $"{error.Operation}: unexpected answer",
-            GmailErrorKind.Batch => error.Message,
-            _ => "gmail error",
-        };
-    }
+        SmtpErrorKind.AuthenticationFailed or SmtpErrorKind.AuthenticationUnsupported => new LoginExpired(),
+        SmtpErrorKind.Connection => new Offline(),
+        SmtpErrorKind.Timeout => new Transient("Timed out. Try again."),
+        SmtpErrorKind.TransientFailure => new Transient("The mail server asked to try again later."),
+        SmtpErrorKind.MessageTooLarge => new Permanent("The message is too large."),
+        SmtpErrorKind.RejectedRecipient => new Permanent("A recipient was refused."),
+        _ => new Permanent("The message was refused."),
+    };
 
-    /// <summary>An error as the log may carry it: operation, status and reason for Gmail's, the type name otherwise. Never a message that could quote the mailbox.</summary>
+    /// <summary>An error as the log may carry it: the type and, for the typed ones, the kind. Never a message that could quote the mailbox.</summary>
     public static string LogText(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
         return error switch
         {
-            GmailException gmail => ErrorText(gmail),
+            ImapException imap => "imap: " + imap.Kind,
+            SmtpException smtp => "smtp: " + smtp.Kind,
             SyncException sync => "sync: " + sync.Kind,
             _ => error.GetType().Name,
         };
@@ -100,7 +96,7 @@ internal abstract record SyncFailure
 
     public sealed record LoginExpired : SyncFailure;
 
-    public sealed record RateLimited(double? RetryAfter) : SyncFailure;
+    public sealed record RateLimited : SyncFailure;
 
     public sealed record Transient(string Text) : SyncFailure;
 

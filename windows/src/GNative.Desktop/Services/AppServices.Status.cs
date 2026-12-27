@@ -52,44 +52,6 @@ public sealed partial class AppServices
         }
     }
 
-    private void OnWaiting(AccountId account, SyncWaiting wait)
-    {
-        lock (_gate)
-        {
-            if (wait is SyncWaiting.None)
-            {
-                _ = _quotaWaits.Remove(account);
-            }
-            else
-            {
-                _quotaWaits[account] = (wait, _time.GetUtcNow());
-            }
-        }
-
-        // The cooldown ends without an event of its own: the window is asked to look at the footer again when it does.
-        if (wait is SyncWaiting.Cooldown cooldown)
-        {
-            _ = RepublishLaterAsync(account, cooldown.Until);
-        }
-
-        Hub.Publish([account]);
-    }
-
-    private async Task RepublishLaterAsync(AccountId account, DateTimeOffset at)
-    {
-        var delay = at - _time.GetUtcNow();
-        try
-        {
-            await Task.Delay((delay > TimeSpan.Zero ? delay : TimeSpan.Zero) + TimeSpan.FromMilliseconds(100), _time).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-
-        Hub.Publish([account]);
-    }
-
     internal AccountConnection ConnectionOf(AccountId id)
     {
         lock (_gate)
@@ -105,7 +67,7 @@ public sealed partial class AppServices
                 AccountSyncStatus.LoginExpired => AccountConnection.SignInExpired,
                 AccountSyncStatus.Offline => AccountConnection.Offline,
                 AccountSyncStatus.Syncing when !_lastSync.ContainsKey(id) => AccountConnection.Syncing,
-                _ => !_lastSync.ContainsKey(id) && status is null && _authenticators.ContainsKey(id) ? AccountConnection.Syncing : AccountConnection.Normal,
+                _ => !_lastSync.ContainsKey(id) && status is null && _coordinator.SyncFor(id) is not null ? AccountConnection.Syncing : AccountConnection.Normal,
             };
         }
     }
@@ -142,37 +104,6 @@ public sealed partial class AppServices
         var at = now ?? _time.GetUtcNow();
         lock (_gate)
         {
-            // Gmail's rate limit, or a long wait for the quota, tells the user why nothing moves. Both end by themselves; a wait whose
-            // end was lost is dropped after the stale limit like any other "working" state.
-            DateTimeOffset? cooldown = null;
-            var slow = false;
-            foreach (var account in _accounts)
-            {
-                if (!_quotaWaits.TryGetValue(account.Id, out var entry))
-                {
-                    continue;
-                }
-
-                if (entry.Wait is SyncWaiting.Cooldown { Until: var until } && until > at)
-                {
-                    cooldown = cooldown is { } existing && existing > until ? existing : until;
-                }
-                else if (entry.Wait is SyncWaiting.Slow && at - entry.Since < _configuration.SyncStaleAfter)
-                {
-                    slow = true;
-                }
-            }
-
-            if (cooldown is { } release)
-            {
-                return SyncStatus.Waiting(release);
-            }
-
-            if (slow)
-            {
-                return SyncStatus.Waiting(null);
-            }
-
             // A page load (LoadMore) reports progress without a cycle, so an account with a count in flight is working too.
             var working = _accounts.Where(account =>
                 (_statuses.GetValueOrDefault(account.Id) is AccountSyncStatus.Syncing || _progress.ContainsKey(account.Id))

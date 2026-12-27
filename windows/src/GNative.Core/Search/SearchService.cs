@@ -4,59 +4,44 @@ using GNative.Core.Store;
 
 namespace GNative.Core.Search;
 
-/// <summary>A thread fetched from the server for a result row: its history id and the messages mapped to the domain model.</summary>
-public sealed record RemoteThread(ulong? HistoryId, IReadOnlyList<Message> Messages);
-
 /// <summary>
-/// The server half of a search for one account (Gmail <c>threads.list?q=</c> and <c>threads.get</c> in metadata format). The Gmail
-/// client's adapter implements it; tests use a fake. No network lives in this assembly's search layer.
+/// What the search needs from an account's IMAP side: <c>UID SEARCH X-GM-RAW</c> on All Mail, answered as header records. The sync
+/// engine implements it; tests use a fake. No network lives in this assembly's search layer.
 /// </summary>
-public interface IRemoteThreadSearch
+public interface IRemoteMessageSearching
 {
-    /// <summary>The ids of the threads matching the Gmail query <paramref name="query"/>, up to <paramref name="maxResults"/>.</summary>
-    Task<IReadOnlyList<string>> ListThreadIdsAsync(string query, int maxResults, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// One thread with only the given header names, snippet and labels (<c>format=metadata</c>: a result row needs nothing more,
-    /// and it costs a third of the full format). Null when the thread cannot be read.
-    /// </summary>
-    Task<RemoteThread?> GetThreadHeadersAsync(string threadId, IReadOnlyList<string> headers, CancellationToken cancellationToken);
+    /// <summary>The messages matching the Gmail-syntax <paramref name="query"/>, newest first, at most <paramref name="limit"/>.</summary>
+    Task<IReadOnlyList<MessageHeaderRecord>> SearchRemoteAsync(string query, int limit, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Runs a search: parses the Gmail syntax, answers from the local index at once, asks Gmail for every account in scope, hydrates the
-/// server-only threads into the store and merges everything.
+/// Runs a search: parses the Gmail syntax, answers from the local index at once, asks Gmail (<c>X-GM-RAW</c>) for every account in scope,
+/// stores the server-only messages and merges everything.
 /// </summary>
 public sealed class SearchService
 {
-    /// <summary>The headers a result row shows.</summary>
-    public static IReadOnlyList<string> RowHeaders { get; } =
-    [
-        "From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "List-Id", "Content-Type",
-    ];
-
     private readonly MailStore _store;
-    private readonly IReadOnlyDictionary<AccountId, IRemoteThreadSearch> _clients;
+    private readonly IReadOnlyDictionary<AccountId, IRemoteMessageSearching> _remotes;
     private readonly int _remoteLimit;
     private readonly Func<DateTimeOffset> _now;
     private readonly TimeZoneInfo _timeZone;
 
     /// <param name="store">The local store.</param>
-    /// <param name="clients">The server side of each account. An account without one is searched locally only.</param>
-    /// <param name="remoteLimit">Threads asked from the server per account.</param>
+    /// <param name="remotes">The server search of each account. An account without one is searched locally only.</param>
+    /// <param name="remoteLimit">Messages asked from the server per account.</param>
     /// <param name="now">The clock (relative dates).</param>
     /// <param name="timeZone">The zone absolute and relative dates are read in (the local one by default).</param>
     public SearchService(
         MailStore store,
-        IReadOnlyDictionary<AccountId, IRemoteThreadSearch> clients,
+        IReadOnlyDictionary<AccountId, IRemoteMessageSearching> remotes,
         int remoteLimit = 25,
         Func<DateTimeOffset>? now = null,
         TimeZoneInfo? timeZone = null)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(remotes);
         _store = store;
-        _clients = clients;
+        _remotes = remotes;
         _remoteLimit = remoteLimit;
         _now = now ?? (() => DateTimeOffset.UtcNow);
         _timeZone = timeZone ?? TimeZoneInfo.Local;
@@ -108,10 +93,10 @@ public sealed class SearchService
         cancellationToken.ThrowIfCancellationRequested();
 
         // 2. Server, then hydrate what the cache does not have.
-        var (remoteHits, failures) = await RemoteHitsAsync(remoteQuery, accounts, cancellationToken).ConfigureAwait(false);
+        var (remoteHits, failures, records) = await RemoteHitsAsync(remoteQuery, accounts, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var fresh = remoteHits.Where(hit => !localKeys.Contains((hit.AccountId, hit.ThreadId))).ToList();
-        var hydrated = await HydrateAsync(fresh, cancellationToken).ConfigureAwait(false);
+        var hydrated = await HydrateAsync(fresh, records, cancellationToken).ConfigureAwait(false);
         var remoteResults = await ResultsAsync(hydrated, SearchResultSource.Remote, cancellationToken).ConfigureAwait(false);
 
         // 3. Merge: one per (account, thread), local first, newest first (stable).
@@ -172,32 +157,32 @@ public sealed class SearchService
     }
 
     /// <summary>Asks every account's server at once. A failure only marks that account (the local answer stands).</summary>
-    private async Task<(List<SearchHit> Hits, Dictionary<AccountId, string> Failures)> RemoteHitsAsync(
+    private async Task<(List<SearchHit> Hits, Dictionary<AccountId, string> Failures, Dictionary<AccountId, IReadOnlyList<MessageHeaderRecord>> Records)> RemoteHitsAsync(
         string remoteQuery, IReadOnlyList<AccountId> accounts, CancellationToken cancellationToken)
     {
-        var targets = accounts.Where(_clients.ContainsKey).ToList();
+        var targets = accounts.Where(_remotes.ContainsKey).ToList();
         var answers = await Task.WhenAll(targets.Select(async id =>
         {
             try
             {
-                var ids = await _clients[id].ListThreadIdsAsync(remoteQuery, _remoteLimit, cancellationToken).ConfigureAwait(false);
-                return (Id: id, Ids: ids, Error: (string?)null);
+                var found = await _remotes[id].SearchRemoteAsync(remoteQuery, _remoteLimit, cancellationToken).ConfigureAwait(false);
+                return (Id: id, Records: found, Error: (string?)null);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return (Id: id, Ids: (IReadOnlyList<string>)[], Error: null);
+                return (Id: id, Records: (IReadOnlyList<MessageHeaderRecord>)[], Error: null);
             }
 #pragma warning disable CA1031 // Any server failure only marks this account: the local answer stands.
             catch (Exception exception)
 #pragma warning restore CA1031
             {
-                return (Id: id, Ids: (IReadOnlyList<string>)[], Error: exception.Message);
+                return (Id: id, Records: (IReadOnlyList<MessageHeaderRecord>)[], Error: exception.GetType().Name);
             }
         })).ConfigureAwait(false);
 
         var failures = new Dictionary<AccountId, string>();
-        var byAccount = new Dictionary<AccountId, IReadOnlyList<string>>();
-        foreach (var (id, ids, error) in answers)
+        var byAccount = new Dictionary<AccountId, IReadOnlyList<MessageHeaderRecord>>();
+        foreach (var (id, found, error) in answers)
         {
             if (error is not null)
             {
@@ -205,72 +190,57 @@ public sealed class SearchService
             }
             else
             {
-                byAccount[id] = ids;
+                byAccount[id] = found;
             }
         }
 
         var hits = new List<SearchHit>();
+        var records = new Dictionary<AccountId, IReadOnlyList<MessageHeaderRecord>>();
         foreach (var id in accounts)
         {
-            if (byAccount.TryGetValue(id, out var ids))
+            var list = byAccount.TryGetValue(id, out var found) ? found : [];
+            records[id] = list;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var record in list.Where(record => seen.Add(record.ThreadId)))
             {
-                hits.AddRange(ids.Select(threadId => new SearchHit(id, threadId, DateTimeOffset.MinValue)));
+                hits.Add(new SearchHit(id, record.ThreadId, record.InternalDate));
             }
         }
 
-        return (hits, failures);
+        return (hits, failures, records);
     }
 
-    /// <summary>Fetches and stores the threads the cache lacks; returns the ones that are in the store afterwards.</summary>
-    private async Task<List<SearchHit>> HydrateAsync(List<SearchHit> hits, CancellationToken cancellationToken)
+    /// <summary>Stores the messages the cache lacks (headers only); returns the hits whose thread is in the store afterwards.</summary>
+    private async Task<List<SearchHit>> HydrateAsync(
+        List<SearchHit> hits, Dictionary<AccountId, IReadOnlyList<MessageHeaderRecord>> records, CancellationToken cancellationToken)
     {
-        var ready = new HashSet<(AccountId, string)>();
-        var missing = new List<SearchHit>();
+        foreach (var (account, list) in records)
+        {
+            var fresh = new List<MessageHeaderRecord>();
+            foreach (var record in list)
+            {
+                if (await _store.GetMessageAsync(account, record.MessageId, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    fresh.Add(record);
+                }
+            }
+
+            if (fresh.Count > 0)
+            {
+                await _store.UpsertHeadersAsync(account, fresh, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var ready = new List<SearchHit>();
         foreach (var hit in hits)
         {
             if (await _store.GetThreadAsync(hit.AccountId, hit.ThreadId, cancellationToken).ConfigureAwait(false) is not null)
             {
-                ready.Add((hit.AccountId, hit.ThreadId));
-            }
-            else
-            {
-                missing.Add(hit);
+                ready.Add(hit);
             }
         }
 
-        var fetched = await Task.WhenAll(missing.Where(hit => _clients.ContainsKey(hit.AccountId)).Select(async hit =>
-        {
-            try
-            {
-                // Headers, snippet and labels are all a result row shows; the bodies come when the thread is opened.
-                var thread = await _clients[hit.AccountId].GetThreadHeadersAsync(hit.ThreadId, RowHeaders, cancellationToken).ConfigureAwait(false);
-                if (thread is null || thread.Messages.Count == 0)
-                {
-                    return ((AccountId, string)?)null;
-                }
-
-                await _store.UpsertThreadAsync(hit.AccountId, hit.ThreadId, thread.Messages, thread.HistoryId, cancellationToken: cancellationToken)
-                    .ConfigureAwait(false);
-                return (hit.AccountId, hit.ThreadId);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return null;
-            }
-#pragma warning disable CA1031 // A thread that cannot be fetched or stored is simply left out of the results.
-            catch (Exception)
-#pragma warning restore CA1031
-            {
-                return null;
-            }
-        })).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        foreach (var key in fetched.OfType<(AccountId, string)>())
-        {
-            ready.Add(key);
-        }
-
-        return [.. hits.Where(hit => ready.Contains((hit.AccountId, hit.ThreadId)))];
+        return ready;
     }
 
     private async Task<List<SearchResult>> ResultsAsync(

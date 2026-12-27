@@ -15,7 +15,7 @@ public static class OnboardingSteps
     public static string Title(this OnboardingStep step) => step switch
     {
         OnboardingStep.Welcome => "Welcome",
-        OnboardingStep.Account => "Google account",
+        OnboardingStep.Account => "Inboxes",
         OnboardingStep.Notifications => "Notifications",
         OnboardingStep.DefaultMail => "Default mail app",
         OnboardingStep.Ready => "Ready",
@@ -31,14 +31,13 @@ public enum OnboardingProgress
 }
 
 /// <summary>
-/// The first-run flow as a state machine: no views, no system calls (OnboardingFlow.swift). "Waiting for browser…" is a state of the
-/// account step. Ported with the shell because the system tests share it; the screens come with the onboarding part.
+/// The first-run flow as a state machine: no views, no system calls (OnboardingFlow.swift). "Connecting…" is a state of the account step. Ported with the shell because the system tests share it; the screens come with the onboarding part.
 /// </summary>
 public sealed class OnboardingFlow
 {
     public OnboardingStep Step { get; private set; } = OnboardingStep.Welcome;
 
-    public bool IsWaitingForBrowser { get; private set; }
+    public bool IsConnecting { get; private set; }
 
     public bool IsFinished { get; private set; }
 
@@ -66,19 +65,19 @@ public sealed class OnboardingFlow
         }
     }
 
-    /// <summary>"Add Account": the browser opens and the step waits.</summary>
-    public void BeginSignIn()
+    /// <summary>"Connect": the app password is being verified and the step waits.</summary>
+    public void BeginConnecting()
     {
         if (Step == OnboardingStep.Account)
         {
-            IsWaitingForBrowser = true;
+            IsConnecting = true;
         }
     }
 
-    /// <summary>"Cancel" while waiting.</summary>
-    public void CancelSignIn() => IsWaitingForBrowser = false;
+    /// <summary>"Cancel" while connecting.</summary>
+    public void CancelConnecting() => IsConnecting = false;
 
-    /// <summary>The sign-in finished: the account is here and the flow moves on.</summary>
+    /// <summary>The account is connected and the flow moves on.</summary>
     public void AccountAdded(string email)
     {
         if (Step != OnboardingStep.Account)
@@ -87,14 +86,14 @@ public sealed class OnboardingFlow
         }
 
         AccountEmail = email;
-        IsWaitingForBrowser = false;
+        IsConnecting = false;
         Step = OnboardingStep.Notifications;
     }
 
     /// <summary>"Not Now" on the account step leaves the flow without an account; on the next steps it skips that step.</summary>
     public void Skip()
     {
-        IsWaitingForBrowser = false;
+        IsConnecting = false;
         switch (Step)
         {
             case OnboardingStep.Welcome:

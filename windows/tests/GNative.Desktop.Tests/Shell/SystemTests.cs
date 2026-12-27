@@ -21,17 +21,6 @@ public class FocusFilterTests
         Assert.False(filtered.AllowsNotifications(Home));
     }
 
-    [Fact]
-    public void ThePrefillHandsADraftOverOnceAndOnlyToItsAccount()
-    {
-        var prefill = new FilterPrefill<string>();
-        Assert.Equal(0, prefill.Revision);
-        prefill.Set("from:news.example", Work);
-        Assert.Equal(1, prefill.Revision);
-        Assert.Null(prefill.Take(Home));
-        Assert.Equal("from:news.example", prefill.Take(Work));
-        Assert.Null(prefill.Take(Work));
-    }
 }
 
 /// <summary>Ported from OnboardingFlowTests in SystemExtrasTests.swift.</summary>
@@ -41,18 +30,18 @@ public class OnboardingFlowTests
     public void TheStepsRunInTheDesignedOrder()
     {
         Assert.Equal(
-            ["Welcome", "Google account", "Notifications", "Default mail app", "Ready"],
+            ["Welcome", "Inboxes", "Notifications", "Default mail app", "Ready"],
             Enum.GetValues<OnboardingStep>().Select(OnboardingSteps.Title));
         var flow = new OnboardingFlow();
         Assert.Equal(OnboardingStep.Welcome, flow.Step);
         flow.Start();
         Assert.Equal(OnboardingStep.Account, flow.Step);
-        flow.BeginSignIn();
-        Assert.True(flow.IsWaitingForBrowser);
+        flow.BeginConnecting();
+        Assert.True(flow.IsConnecting);
         Assert.Equal(OnboardingStep.Account, flow.Step);
         flow.AccountAdded("lia@example.com");
         Assert.Equal(OnboardingStep.Notifications, flow.Step);
-        Assert.False(flow.IsWaitingForBrowser);
+        Assert.False(flow.IsConnecting);
         Assert.Equal("lia@example.com", flow.AccountEmail);
         flow.CompleteStep();
         Assert.Equal(OnboardingStep.DefaultMail, flow.Step);
@@ -63,14 +52,14 @@ public class OnboardingFlowTests
     }
 
     [Fact]
-    public void CancellingTheBrowserStaysOnTheAccountStep()
+    public void CancellingTheConnectionStaysOnTheAccountStep()
     {
         var flow = new OnboardingFlow();
         flow.Start();
-        flow.BeginSignIn();
-        flow.CancelSignIn();
+        flow.BeginConnecting();
+        flow.CancelConnecting();
         Assert.Equal(OnboardingStep.Account, flow.Step);
-        Assert.False(flow.IsWaitingForBrowser);
+        Assert.False(flow.IsConnecting);
         Assert.False(flow.IsFinished);
     }
 

@@ -1,5 +1,4 @@
 using System.Globalization;
-using GNative.Core.Gmail;
 using GNative.Core.Preferences;
 
 namespace GNative.Desktop.Services;
@@ -122,102 +121,5 @@ public static class LabelNameRules
         }
 
         return renamed;
-    }
-}
-
-/// <summary>How a Gmail filter maps to the editor's fields and back (FilterMapping in AppServices+Settings.swift).</summary>
-public static class FilterMapping
-{
-    private const string Inbox = "INBOX";
-    private const string Unread = "UNREAD";
-    private const string Starred = "STARRED";
-    private const string Trash = "TRASH";
-
-    public static FilterDraft Draft(GmailFilter filter, IReadOnlyDictionary<string, string> labels)
-    {
-        ArgumentNullException.ThrowIfNull(filter);
-        ArgumentNullException.ThrowIfNull(labels);
-        var criteria = filter.Criteria;
-        var added = filter.Action?.AddLabelIds ?? [];
-        var removed = filter.Action?.RemoveLabelIds ?? [];
-        var draft = new FilterDraft
-        {
-            From = criteria?.From ?? string.Empty,
-            To = criteria?.To ?? string.Empty,
-            Subject = criteria?.Subject ?? string.Empty,
-            HasWords = criteria?.Query ?? string.Empty,
-            DoesntHave = criteria?.NegatedQuery ?? string.Empty,
-            HasAttachment = criteria?.HasAttachment ?? false,
-            SkipInbox = removed.Contains(Inbox),
-            MarkRead = removed.Contains(Unread),
-            Star = added.Contains(Starred),
-            MoveToTrash = added.Contains(Trash),
-        };
-        var custom = added.FirstOrDefault(id => labels.ContainsKey(id));
-        if (custom is not null)
-        {
-            draft = draft with { ApplyLabel = true, LabelId = custom, LabelName = labels[custom] };
-        }
-
-        if (filter.Action?.Forward is { Length: > 0 } address)
-        {
-            draft = draft with { ForwardEnabled = true, ForwardTo = address };
-        }
-
-        return draft;
-    }
-
-    public static GmailFilter Gmail(FilterDraft draft)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        var criteria = new FilterCriteria
-        {
-            From = Text(draft.From),
-            To = Text(draft.To),
-            Subject = Text(draft.Subject),
-            Query = Text(draft.HasWords),
-            NegatedQuery = Text(draft.DoesntHave),
-            HasAttachment = draft.HasAttachment ? true : null,
-        };
-        var added = new List<string>();
-        var removed = new List<string>();
-        if (draft.SkipInbox)
-        {
-            removed.Add(Inbox);
-        }
-
-        if (draft.MarkRead)
-        {
-            removed.Add(Unread);
-        }
-
-        if (draft.Star)
-        {
-            added.Add(Starred);
-        }
-
-        if (draft.MoveToTrash)
-        {
-            added.Add(Trash);
-        }
-
-        if (draft.ApplyLabel && draft.LabelId is { } label)
-        {
-            added.Add(label);
-        }
-
-        var action = new FilterAction
-        {
-            AddLabelIds = added.Count == 0 ? null : added,
-            RemoveLabelIds = removed.Count == 0 ? null : removed,
-            Forward = draft.ForwardEnabled ? Text(draft.ForwardTo) : null,
-        };
-        return new GmailFilter { Criteria = criteria, Action = action };
-    }
-
-    private static string? Text(string value)
-    {
-        var trimmed = value.Trim();
-        return trimmed.Length == 0 ? null : trimmed;
     }
 }

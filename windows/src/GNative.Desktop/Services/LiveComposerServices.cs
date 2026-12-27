@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using GNative.Core.AI;
-using GNative.Core.Auth;
 using GNative.Core.Mail;
 using GNative.Core.Mime;
 using GNative.Core.Model;

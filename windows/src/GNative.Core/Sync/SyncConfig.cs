@@ -29,7 +29,7 @@ public sealed record PrefetchPolicy
     /// <summary>How often a paused prefetch looks again.</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>First wait after Google answers 403 or 429; doubles up to <see cref="MaxBackoff"/>.</summary>
+    /// <summary>First wait after the server throttles; doubles up to <see cref="MaxBackoff"/>.</summary>
     public TimeSpan Backoff { get; init; } = TimeSpan.FromSeconds(30);
 
     public TimeSpan MaxBackoff { get; init; } = TimeSpan.FromSeconds(900);
@@ -41,16 +41,7 @@ public sealed record PrefetchPolicy
 /// <summary>The knobs of one account's sync engine.</summary>
 public sealed record SyncConfig
 {
-    /// <summary>Threads per page, for every mailbox (the initial sync and each "load more").</summary>
-    public int PageSize { get; init; } = 50;
-
-    /// <summary>
-    /// Threads in the first page of a mailbox (the first sync, a resync); <c>null</c> means <see cref="PageSize"/>. A smaller first page
-    /// puts rows on screen within the quota's burst; the next pages are the usual size and load as the list scrolls.
-    /// </summary>
-    public int? FirstPageSize { get; init; }
-
-    /// <summary>Polling interval. 60 s with or without push (the Mac's value): push brings changes in seconds, polling is the net.</summary>
+    /// <summary>Polling interval: the safety net under IDLE, which brings changes in seconds while the connection lives.</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Wait between a user action and its upload: consecutive actions share a batch and Undo inside it never touches the network.</summary>
@@ -71,20 +62,28 @@ public sealed record SyncConfig
     /// <summary>A scheduled send that goes out this long after its time is reported as late.</summary>
     public TimeSpan LateSendThreshold { get; init; } = TimeSpan.FromSeconds(300);
 
-    public TimeSpan ContactsInterval { get; init; } = TimeSpan.FromMinutes(30);
-
     public TimeSpan DraftsInterval { get; init; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>Pub/Sub topic for <c>users.watch</c>; <c>null</c> keeps push off.</summary>
-    public string? WatchTopic { get; init; }
+    /// <summary>Newest Inbox messages whose headers the first sync stores before anything else (first paint).</summary>
+    public int FirstPaintCount { get; init; } = 100;
 
-    public TimeSpan WatchRenewInterval { get; init; } = TimeSpan.FromHours(24);
+    /// <summary>UIDs per UID FETCH of the All Mail backfill.</summary>
+    public int BackfillBatch { get; init; } = 500;
 
-    /// <summary>Mailboxes the first sync downloads (the others load when first opened).</summary>
-    public IReadOnlyList<string> InitialMailboxes { get; init; } = [SystemLabel.Inbox];
+    /// <summary>FETCH commands pipelined in one backfill step; between steps the connection is free for the user's own requests.</summary>
+    public int BackfillWindows { get; init; } = 4;
 
-    /// <summary>Threads downloaded at the same time.</summary>
-    public int DownloadConcurrency { get; init; } = 8;
+    /// <summary>Whether the All Mail backfill runs after the first paint (tests turn it off to look at the first paint alone).</summary>
+    public bool BackfillEnabled { get; init; } = true;
+
+    /// <summary>How often the local UIDs are compared with the server's to find expunged messages (and Trash and Spam are diffed).</summary>
+    public TimeSpan SweepInterval { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Keep an IDLE connection on the Inbox (off in tests that do not exercise it).</summary>
+    public bool IdleEnabled { get; init; } = true;
+
+    /// <summary>Bytes of a new message read to find a login code (the whole message when it is smaller).</summary>
+    public int CodePrefixBytes { get; init; } = 16_384;
 
     /// <summary>How long finished journal entries (applied, reverted, cancelled) are kept for Undo.</summary>
     public TimeSpan JournalRetention { get; init; } = TimeSpan.FromHours(1);
@@ -100,10 +99,10 @@ public sealed record SyncConfig
     /// </summary>
     public TimeSpan CycleStallDeadline { get; init; } = TimeSpan.FromSeconds(120);
 
-    /// <summary>Hard limit of one user-triggered load (a page, a mailbox's first page); after it the call fails visibly.</summary>
+    /// <summary>Hard limit of one user-triggered load (a mailbox's first page); after it the call fails visibly.</summary>
     public TimeSpan OperationDeadline { get; init; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting on retries and quota.</summary>
+    /// <summary>Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting on retries.</summary>
     public TimeSpan ThreadOpenDeadline { get; init; } = TimeSpan.FromSeconds(20);
 
     /// <summary>The background download of bodies nobody opened yet.</summary>

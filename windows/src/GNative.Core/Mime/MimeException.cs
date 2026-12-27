@@ -9,7 +9,7 @@ public enum MimeErrorKind
     /// <summary>The <c>raw</c> field or a part's <c>data</c> is not valid base64url.</summary>
     InvalidBase64,
 
-    /// <summary>The Gmail <c>payload</c> JSON does not have the expected shape.</summary>
+    /// <summary>A part's payload does not have the expected shape.</summary>
     InvalidPayload,
 
     /// <summary>No part with this id (or the part is a container).</summary>

@@ -194,7 +194,7 @@ public static class Compose
         var result = new List<OutgoingInlineImage>();
         foreach (var image in original.InlineImages)
         {
-            if (referenced.Contains(image.ContentId.ToLowerInvariant()) && image.Data.EmbeddedBytes is { Length: > 0 } bytes)
+            if (referenced.Contains(image.ContentId.ToLowerInvariant()) && image.Data is { Length: > 0 } bytes)
             {
                 result.Add(new OutgoingInlineImage(image.ContentId, image.ContentType, image.Filename, bytes));
             }

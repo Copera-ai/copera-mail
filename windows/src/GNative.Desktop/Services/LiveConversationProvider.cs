@@ -104,7 +104,7 @@ public sealed class LiveConversationProvider : IConversationProvider
         var plain = content?.PlainText ?? HtmlText.DecodeSnippet(message.Snippet);
         var htmlSplit = html is null ? null : QuoteDetector.SplitHtml(html);
         var textSplit = html is null && content?.Text is not null ? QuoteDetector.SplitText(plain) : null;
-        var inline = await InlineResourcesAsync(content, html, account, message.Id, cancellationToken).ConfigureAwait(false);
+        var inline = await InlineResourcesAsync(content, html).ConfigureAwait(false);
         var attachments = await AttachmentListAsync(message, account, cancellationToken).ConfigureAwait(false);
         var unsubscribe = content is null ? null : GNative.Core.Mime.Unsubscribe.Parse(content.Headers) is { } parsed ? Map(parsed) : null;
         var found = content?.LoginCode ?? LoginCodeDetector.Detect(message.Subject, plain, null, message.From?.Email);
@@ -135,8 +135,7 @@ public sealed class LiveConversationProvider : IConversationProvider
         };
     }
 
-    private async Task<IReadOnlyDictionary<string, InlineResource>> InlineResourcesAsync(
-        MessageContent? content, string? html, AccountId account, string messageId, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyDictionary<string, InlineResource>> InlineResourcesAsync(MessageContent? content, string? html)
     {
         var result = new Dictionary<string, InlineResource>(StringComparer.Ordinal);
         if (content is null || html is null || !html.Contains("cid:", StringComparison.OrdinalIgnoreCase))
@@ -146,7 +145,7 @@ public sealed class LiveConversationProvider : IConversationProvider
 
         foreach (var image in content.InlineImages.Where(image => image.Size <= MaxInlineBytes))
         {
-            if (await _services.InlineImageDataAsync(account, messageId, image, cancellationToken).ConfigureAwait(false) is { } data)
+            if (await AppServices.InlineImageDataAsync(image).ConfigureAwait(false) is { } data)
             {
                 result[image.ContentId] = new InlineResource(data, image.ContentType);
             }
@@ -161,13 +160,13 @@ public sealed class LiveConversationProvider : IConversationProvider
         foreach (var attachment in message.Attachments.Where(attachment => !attachment.IsInline && attachment.Filename.Length > 0))
         {
             ReadOnlyMemory<byte>? preview = null;
-            if (attachment.MimeType.StartsWith("image/", StringComparison.Ordinal) && attachment.Size <= MaxPreviewBytes && attachment.AttachmentId is { } id)
+            if (attachment.MimeType.StartsWith("image/", StringComparison.Ordinal) && attachment.Size <= MaxPreviewBytes)
             {
                 try
                 {
-                    preview = await _services.AttachmentDataAsync(account, message.Id, attachment.PartId, id, cancellationToken).ConfigureAwait(false);
+                    preview = await _services.AttachmentDataAsync(account, message.Id, attachment.PartId, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Gmail.GmailException)
+                catch (Exception error) when (error is AppServicesException or IOException or GNative.Core.Imap.ImapException or GNative.Core.Sync.SyncException)
                 {
                     // No thumbnail offline; the attachment itself still lists.
                 }

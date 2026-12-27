@@ -137,11 +137,10 @@ public static class SyncDeadline
     }
 }
 
-/// <summary>Errors of the sync engine itself (Gmail's are <c>GmailException</c>).</summary>
+/// <summary>Errors of the sync engine itself (the server's are <c>ImapException</c> and <c>SmtpException</c>).</summary>
 public enum SyncErrorKind
 {
     Invalid,
-    MissingHistoryId,
     AccountNotFound,
 
     /// <summary>An operation did not finish (or show any sign of life) in its time; it was abandoned so the UI never waits on it for good.</summary>
@@ -159,8 +158,6 @@ public sealed class SyncException : Exception
     public SyncErrorKind Kind { get; }
 
     public static SyncException Invalid(string reason) => new(SyncErrorKind.Invalid, reason);
-
-    public static SyncException MissingHistoryId() => new(SyncErrorKind.MissingHistoryId, "Gmail returned no history id");
 
     public static SyncException AccountNotFound() => new(SyncErrorKind.AccountNotFound, "the account is not in the store");
 

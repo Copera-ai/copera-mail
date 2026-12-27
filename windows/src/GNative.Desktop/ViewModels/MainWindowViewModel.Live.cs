@@ -1,4 +1,4 @@
-using GNative.Core.Auth;
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Search;
 using GNative.Desktop.Mail;
@@ -36,12 +36,10 @@ public sealed partial class MainWindowViewModel
 {
     private AppServices? _services;
     private string _search = string.Empty;
-    private bool _signingIn;
     private ToastMessage? _toast;
     private UndoToken? _undo;
     private ListViewState _listState = ListViewState.Rows;
     private FooterDot _footerDot = FooterDot.Ok;
-    private string _startupProblem = string.Empty;
 
     private ILiveMailSource? Live => _source as ILiveMailSource;
 
@@ -58,24 +56,8 @@ public sealed partial class MainWindowViewModel
         _services = services;
     }
 
-    /// <summary>The setup problem to show instead of the mailbox (for example "no OAuth client"); empty when there is none.</summary>
-    public string StartupProblem
-    {
-        get => _startupProblem;
-        set
-        {
-            if (Set(ref _startupProblem, value))
-            {
-                Raise(nameof(HasStartupProblem));
-                Raise(nameof(NoAccounts));
-            }
-        }
-    }
-
-    public bool HasStartupProblem => _startupProblem.Length > 0;
-
-    /// <summary>"No Accounts": live, signed out, and not waiting for Google.</summary>
-    public bool NoAccounts => IsLive && _accountList.Count == 0 && !_signingIn;
+    /// <summary>"No Accounts": live and without an inbox.</summary>
+    public bool NoAccounts => IsLive && _accountList.Count == 0;
 
     public bool ShowsSyncFooter => IsLive;
 
@@ -310,22 +292,21 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    // Sign-in
+    // Inboxes
 
-    public bool IsSigningIn
+    /// <summary>The window asks for the "Add your inboxes" step (the rail's +, the menu, the No Accounts screen).</summary>
+    public event Action? AddAccountRequested;
+
+    /// <summary>"Add Account": the window opens the inbox step; the connection itself runs in the onboarding model.</summary>
+    public void RequestAddAccount() => AddAccountRequested?.Invoke();
+
+    /// <summary>The inbox the connection just added: the list refreshes and selects it.</summary>
+    public void AccountConnected(AccountId account, string email)
     {
-        get => _signingIn;
-        private set
-        {
-            if (Set(ref _signingIn, value))
-            {
-                Raise(nameof(NoAccounts));
-            }
-        }
+        Refresh();
+        SelectAccount(account);
+        ShowToast($"{email} added.");
     }
-
-    /// <summary>The Google page of the pending sign-in, for "Open the page again".</summary>
-    public Uri? SignInLink => _services?.SignInLinks.Last;
 
     public ToastMessage? Toast
     {
@@ -344,80 +325,31 @@ public sealed partial class MainWindowViewModel
     public void ShowToast(string text, string? actionText = null, Func<Task>? action = null, int seconds = 6) =>
         Toast = new ToastMessage(Guid.NewGuid(), text, actionText, action, Math.Max(1, seconds));
 
-    /// <summary>"Add Account": opens Google in the browser and waits. Cancel ends it without a message.</summary>
-    public async Task AddAccountAsync()
+    /// <summary>"Update app password" on an account whose login expired: verifies the new password and restarts the account's sync.</summary>
+    public async Task UpdateAppPasswordAsync(AccountId account, string password)
     {
-        if (_services is not { } services || IsSigningIn)
+        if (_services is not { } services)
         {
             return;
         }
 
-        IsSigningIn = true;
         try
         {
-            var account = await services.AddAccountAsync().ConfigureAwait(true);
-            Refresh();
-            SelectAccount(account.Id);
-            ShowToast($"{account.Email} added.");
-        }
-        catch (Exception error) when (error is OperationCanceledException || (error is AuthException auth && auth.Kind == AuthErrorKind.Cancelled))
-        {
-            // The user cancelled: back to where they were.
-        }
-        catch (AuthException timeout) when (timeout.Kind == AuthErrorKind.TimedOut)
-        {
-            ShowToast("Sign-in timed out. Try again.", "Retry", AddAccountAsync);
-        }
-        catch (AuthException)
-        {
-            ShowToast("Couldn't add the account.", "Retry", AddAccountAsync);
-        }
-        finally
-        {
-            IsSigningIn = false;
-        }
-    }
-
-    public void CancelSignIn() => _services?.CancelSignIn();
-
-    /// <summary>"Sign in again" on an account whose login expired.</summary>
-    public async Task ReauthenticateAsync(AccountId account)
-    {
-        if (_services is not { } services || IsSigningIn)
-        {
-            return;
-        }
-
-        IsSigningIn = true;
-        try
-        {
-            await services.ReauthenticateAsync(account).ConfigureAwait(true);
+            await services.UpdateAppPasswordAsync(account, password).ConfigureAwait(true);
             Refresh();
             ShowToast("Account reconnected.");
         }
-        catch (Exception error) when (error is OperationCanceledException || (error is AuthException auth && auth.Kind == AuthErrorKind.Cancelled))
+        catch (AccountConnectorException error)
         {
-            // Cancelled.
-        }
-        catch (AuthException)
-        {
-            ShowToast("Couldn't reconnect the account.", "Retry", () => ReauthenticateAsync(account));
-        }
-        catch (AppServicesException)
-        {
-            ShowToast("That is a different account. Sign in with the same address.");
-        }
-        finally
-        {
-            IsSigningIn = false;
+            ShowToast(Onboarding.AccountConnectorMessages.Onboarding(error.Error));
         }
     }
 
-    /// <summary>The account needs a new sign-in (its card says "Sign in again").</summary>
+    /// <summary>The account needs a new app password (its card says "Update app password").</summary>
     public bool NeedsSignIn(AccountId account) => _accountList.FirstOrDefault(item => item.Id == account)?.Connection == AccountConnection.SignInExpired;
 
-    /// <summary>Removes the account on this computer; with <paramref name="revokeAccess"/> also at Google. Never touches the other devices otherwise.</summary>
-    public async Task RemoveAccountAsync(AccountId account, bool revokeAccess)
+    /// <summary>Removes the account on this computer. Nothing changes on Google or on the user's other devices.</summary>
+    public async Task RemoveAccountAsync(AccountId account)
     {
         if (_services is not { } services)
         {
@@ -425,7 +357,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        await services.RemoveAccountAsync(account, revokeAccess).ConfigureAwait(true);
+        await services.RemoveAccountAsync(account).ConfigureAwait(true);
         RemoveAccount(account);
     }
 

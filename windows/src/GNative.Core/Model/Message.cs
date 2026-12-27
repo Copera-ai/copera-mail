@@ -6,7 +6,6 @@ public sealed record Attachment
 {
     public Attachment(
         string partId,
-        string? attachmentId = null,
         string filename = "",
         string mimeType = "application/octet-stream",
         int size = 0,
@@ -14,7 +13,6 @@ public sealed record Attachment
         bool isInline = false)
     {
         PartId = partId;
-        AttachmentId = attachmentId;
         Filename = filename;
         MimeType = mimeType;
         Size = size;
@@ -22,11 +20,8 @@ public sealed record Attachment
         IsInline = isInline;
     }
 
-    /// <summary>MIME part id inside the message (unique per message).</summary>
+    /// <summary>MIME part path inside the message, as the Mime reader addresses it (<c>""</c> root, <c>"0"</c>, <c>"1.0"</c>); unique per message.</summary>
     public string PartId { get; init; }
-
-    /// <summary>Gmail attachment id used to download; null for tiny inline parts.</summary>
-    public string? AttachmentId { get; init; }
 
     public string Filename { get; init; }
 
@@ -46,7 +41,6 @@ public sealed record Message
         AccountId accountId,
         string threadId,
         DateTimeOffset internalDate,
-        ulong? historyId = null,
         int sizeEstimate = 0,
         string snippet = "",
         string subject = "",
@@ -67,7 +61,6 @@ public sealed record Message
         AccountId = accountId;
         ThreadId = threadId;
         InternalDate = internalDate;
-        HistoryId = historyId;
         SizeEstimate = sizeEstimate;
         Snippet = snippet;
         Subject = subject;
@@ -92,8 +85,6 @@ public sealed record Message
     public string ThreadId { get; init; }
 
     public DateTimeOffset InternalDate { get; init; }
-
-    public ulong? HistoryId { get; init; }
 
     public int SizeEstimate { get; init; }
 

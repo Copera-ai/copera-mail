@@ -1,8 +1,6 @@
-using GNative.Core.Auth;
-using GNative.Core.Gmail;
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Model;
-using GNative.Core.Push;
 using GNative.Core.Search;
 using GNative.Core.Store;
 using GNative.Core.Sync;
@@ -24,8 +22,6 @@ public sealed partial class AppServices : IAsyncDisposable
     private readonly SyncCoordinator _coordinator;
     private readonly DomainPreferences _preferences;
     private readonly TimeProvider _time;
-    private readonly Dictionary<AccountId, AccountAuthenticator> _authenticators = [];
-    private readonly Dictionary<AccountId, GmailClient> _clients = [];
     private readonly HashSet<AccountId> _needsLogin = [];
     private List<Account> _accounts = [];
     private CancellationTokenSource? _pumpStop;
@@ -40,12 +36,7 @@ public sealed partial class AppServices : IAsyncDisposable
         _preferences = configuration.Preferences;
         _time = configuration.Time;
         Hub = new UpdateHub(time: _time);
-        _coordinator = new SyncCoordinator(
-            configuration.Store,
-            configuration.DeviceId,
-            configuration.PushTransport,
-            configuration.PushConfig,
-            configuration.Clock);
+        _coordinator = new SyncCoordinator(configuration.Store, configuration.Clock);
     }
 
     /// <summary>Fans the data source updates out (the window refreshes on them).</summary>
@@ -55,13 +46,11 @@ public sealed partial class AppServices : IAsyncDisposable
 
     public DomainPreferences Preferences => _preferences;
 
-    public SignInLinks SignInLinks => _configuration.SignInLinks;
-
     // Lifecycle
 
     /// <summary>
-    /// Loads the accounts, finds their credentials and starts syncing each. An account without a credential is shown as "sign-in
-    /// expired" and does not sync until <see cref="ReauthenticateAsync"/>.
+    /// Loads the accounts, finds their app passwords and starts syncing each. An account without a password is shown as "login
+    /// expired" and does not sync until <see cref="UpdateAppPasswordAsync"/>.
     /// </summary>
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -102,7 +91,7 @@ public sealed partial class AppServices : IAsyncDisposable
         Hub.Publish(OrderedAccounts().Select(account => account.Id));
     }
 
-    /// <summary>Stops every sync and push connection (app quit). Never calls users.stop.</summary>
+    /// <summary>Stops every sync and its connections (app quit). Nothing is told to the other devices.</summary>
     public async Task ShutdownAsync()
     {
         await _coordinator.ShutdownAsync().ConfigureAwait(false);
@@ -148,27 +137,31 @@ public sealed partial class AppServices : IAsyncDisposable
     /// <summary>The search over the local index and, for each account, its server.</summary>
     public SearchService CreateSearchService()
     {
-        lock (_gate)
+        var remotes = new Dictionary<AccountId, IRemoteMessageSearching>();
+        foreach (var account in OrderedAccounts())
         {
-            var remotes = _clients.ToDictionary(pair => pair.Key, pair => (IRemoteThreadSearch)new GNative.Core.Gmail.Mapping.GmailRemoteThreadSearch(pair.Value, pair.Key));
-            return new SearchService(_store, remotes, now: () => _time.GetUtcNow());
+            if (_coordinator.SyncFor(account.Id) is { } sync)
+            {
+                remotes[account.Id] = sync;
+            }
         }
+
+        return new SearchService(_store, remotes, now: () => _time.GetUtcNow());
     }
 
     private async Task LaunchAsync(Account account, CancellationToken cancellationToken)
     {
-        var key = AccountKey.Normalize(account.Email);
-        StoredCredential? stored = null;
+        string? password = null;
         try
         {
-            stored = _configuration.TokenStore.Load(key);
+            password = _configuration.Credentials.Load(account.Email);
         }
-        catch (GNative.Core.Auth.StoreException)
+        catch (AppPasswordException)
         {
-            // A credential that cannot be read is the same as none: the account asks for a new sign-in.
+            // A password that cannot be read is the same as none: the account asks for a new one.
         }
 
-        if (stored is null)
+        if (password is null)
         {
             lock (_gate)
             {
@@ -178,34 +171,19 @@ public sealed partial class AppServices : IAsyncDisposable
             return;
         }
 
-        var authenticator = new AccountAuthenticator(account.Email, _configuration.OAuthClient, _configuration.TokenStore, _configuration.Http);
-        await BeginAsync(account, authenticator, cancellationToken).ConfigureAwait(false);
+        await BeginAsync(account, password, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task BeginAsync(Account account, AccountAuthenticator authenticator, CancellationToken cancellationToken)
+    private async Task BeginAsync(Account account, string password, CancellationToken cancellationToken)
     {
         StartPump();
-        var client = _configuration.MakeClient(account, authenticator, _configuration.Http);
         lock (_gate)
         {
             _ = _needsLogin.Remove(account.Id);
-            _authenticators[account.Id] = authenticator;
-            _clients[account.Id] = client;
         }
 
-        PushTokenProvider idToken = (force, token) =>
-        {
-            if (force)
-            {
-                authenticator.InvalidateAccessToken();
-            }
-
-            return authenticator.GetIdTokenAsync(token);
-        };
-        _ = await _coordinator.AddAsync(
-            account,
-            new AccountServices(client, idToken, _configuration.SyncConfig, _configuration.Avatars),
-            cancellationToken).ConfigureAwait(false);
+        var services = _configuration.MakeServices(account, password, _configuration.SyncConfig, _configuration.Avatars);
+        _ = await _coordinator.AddAsync(account, services, cancellationToken).ConfigureAwait(false);
     }
 
     // Accounts
@@ -224,14 +202,6 @@ public sealed partial class AppServices : IAsyncDisposable
         lock (_gate)
         {
             return _accounts.FirstOrDefault(account => account.Id == id);
-        }
-    }
-
-    internal GmailClient? ClientOf(AccountId id)
-    {
-        lock (_gate)
-        {
-            return _clients.GetValueOrDefault(id);
         }
     }
 
@@ -269,29 +239,22 @@ public sealed partial class AppServices : IAsyncDisposable
         Hub.Publish(ids);
     }
 
-    /// <summary>
-    /// Stops the account, deletes its rows, its colour and its credential. With <paramref name="revokeAccess"/> it first calls
-    /// <c>users.stop</c> and then revokes the refresh token at Google; both can end push or the sign-in on the user's other devices, so
-    /// they are off by default. The default never calls users.stop.
-    /// </summary>
-    public async Task RemoveAccountAsync(AccountId id, bool revokeAccess = false, CancellationToken cancellationToken = default)
+    /// <summary>Stops the account and deletes its rows, its colour and its app password. Nothing is told to Google or to the user's other devices.</summary>
+    public async Task RemoveAccountAsync(AccountId id, CancellationToken cancellationToken = default)
     {
         await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var account = Account(id) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
-            await _coordinator.RemoveAsync(id, purge: true, stopWatch: revokeAccess, cancellationToken).ConfigureAwait(false);
+            await _coordinator.RemoveAsync(id, purge: true, cancellationToken).ConfigureAwait(false);
 
-            // An account that never started (its sign-in expired) has no worker to purge it.
+            // An account that never started (its password is missing) has no worker to purge it.
             await _store.RemoveAccountAsync(id, cancellationToken).ConfigureAwait(false);
-            AccountAuthenticator authenticator;
-            lock (_gate)
+            _ = await BestEffort(() =>
             {
-                authenticator = _authenticators.GetValueOrDefault(id)
-                    ?? new AccountAuthenticator(account.Email, _configuration.OAuthClient, _configuration.TokenStore, _configuration.Http);
-            }
-
-            await authenticator.SignOutAsync(revokeAccess, cancellationToken).ConfigureAwait(false);
+                _configuration.Credentials.Delete(account.Email);
+                return Task.FromResult(true);
+            }).ConfigureAwait(false);
             _configuration.Colors.Remove(id);
             _preferences.ForgetNotificationSetting(id);
             List<AccountId> remaining;
@@ -300,13 +263,10 @@ public sealed partial class AppServices : IAsyncDisposable
             {
                 _accounts = [.. _accounts.Where(candidate => candidate.Id != id)];
                 remaining = [.. _accounts.Select(candidate => candidate.Id)];
-                _ = _authenticators.Remove(id);
-                _ = _clients.Remove(id);
                 _ = _statuses.Remove(id);
                 _ = _progress.Remove(id);
                 _ = _lastSync.Remove(id);
                 _ = _syncActivity.Remove(id);
-                _ = _quotaWaits.Remove(id);
                 _ = _needsLogin.Remove(id);
                 if (_watchdogs.Remove(id, out var watchdog))
                 {
@@ -336,7 +296,7 @@ public sealed partial class AppServices : IAsyncDisposable
         Hub.Publish([id]);
     }
 
-    /// <summary>"Reset Cache...": every account's local mail is deleted and downloaded again. The accounts, their colours, order and sign-ins stay.</summary>
+    /// <summary>"Reset Cache...": every account's local mail is deleted and downloaded again. The accounts, their colours, order and app passwords stay.</summary>
     public async Task ResetCacheAsync(CancellationToken cancellationToken = default)
     {
         var current = OrderedAccounts();
@@ -357,6 +317,90 @@ public sealed partial class AppServices : IAsyncDisposable
         }
 
         Hub.Publish(current.Select(account => account.Id));
+    }
+
+    // Connecting
+
+    private void ForgetStatus(AccountId id)
+    {
+        lock (_gate)
+        {
+            _ = _statuses.Remove(id);
+            _ = _progress.Remove(id);
+            _ = _needsLogin.Remove(id);
+        }
+    }
+
+    /// <summary>
+    /// The connector the onboarding and Settings use: it verifies an app password against Gmail (IMAP and SMTP) and, on success, adds the
+    /// account (saves the password, stores the account with a colour and starts its sync).
+    /// </summary>
+    public IAccountConnector CreateConnector() => _configuration.MakeConnector(PersistAsync);
+
+    /// <summary>Stores a verified account. An address that is already here reconnects that account instead of adding a second one.</summary>
+    internal async Task<Account> PersistAsync(string email, string password, CancellationToken cancellationToken)
+    {
+        var key = AppPasswordInput.NormalizedEmail(email);
+        _configuration.Credentials.Save(key, password);
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        Account result;
+        try
+        {
+            var existing = OrderedAccounts().FirstOrDefault(candidate => AppPasswordInput.NormalizedEmail(candidate.Email) == key);
+            if (existing is not null)
+            {
+                ForgetStatus(existing.Id);
+                await _coordinator.RemoveAsync(existing.Id, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await BeginAsync(existing, password, cancellationToken).ConfigureAwait(false);
+                result = existing;
+            }
+            else
+            {
+                var count = OrderedAccounts().Count;
+                result = new Account(key, AppPasswordInput.DisplayName(key), count);
+                await _store.SaveAccountAsync(result, cancellationToken).ConfigureAwait(false);
+                List<AccountId> order;
+                lock (_gate)
+                {
+                    _accounts = [.. _accounts, result];
+                    order = [.. _accounts.Select(candidate => candidate.Id)];
+                }
+
+                _preferences.AccountOrder = order;
+                _configuration.Colors.Assign(result.Id);
+                await BeginAsync(result, password, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _ = _lifecycle.Release();
+        }
+
+        Hub.Publish([result.Id]);
+        return result;
+    }
+
+    /// <summary>"Update app password": verifies the new password, stores it and restarts that account's sync. Throws <see cref="AccountConnectorException"/>.</summary>
+    public async Task UpdateAppPasswordAsync(AccountId id, string password, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+        var account = Account(id) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        var normalized = AppPasswordInput.Normalized(password);
+        await _configuration.MakeConnector((_, _, _) => Task.FromResult(account)).VerifyAsync(account.Email, normalized, cancellationToken).ConfigureAwait(false);
+        _configuration.Credentials.Save(account.Email, normalized);
+        await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ForgetStatus(id);
+            await _coordinator.RemoveAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await BeginAsync(account, normalized, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = _lifecycle.Release();
+        }
+
+        Hub.Publish([id]);
     }
 
     // Views

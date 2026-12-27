@@ -1,0 +1,106 @@
+{
+  "description": "Gmail IMAP identity and label mapping. Message id = lowercase hex of X-GM-MSGID, thread id = lowercase hex of X-GM-THRID (decimal strings in, because the values reach 2^64). Labels: X-GM-LABELS plus flags: UNREAD without \\\\Seen, STARRED with \\\\Flagged, DRAFT with \\\\Draft; system labels use the ids INBOX, SENT, DRAFT, STARRED, IMPORTANT, TRASH, SPAM; user labels keep their name. expect is sorted ordinally. Fictitious data only.",
+  "ids": [
+    {
+      "name": "decimal 1",
+      "gmMsgId": "1",
+      "gmThrId": "255",
+      "messageId": "1",
+      "threadId": "ff"
+    },
+    {
+      "name": "decimal 255",
+      "gmMsgId": "255",
+      "gmThrId": "255",
+      "messageId": "ff",
+      "threadId": "ff"
+    },
+    {
+      "name": "decimal 1779523465735000000",
+      "gmMsgId": "1779523465735000000",
+      "gmThrId": "1779523465735000000",
+      "messageId": "18b22329ec9b4fc0",
+      "threadId": "18b22329ec9b4fc0"
+    },
+    {
+      "name": "decimal 18446744073709551615",
+      "gmMsgId": "18446744073709551615",
+      "gmThrId": "18446744073709551615",
+      "messageId": "ffffffffffffffff",
+      "threadId": "ffffffffffffffff"
+    },
+    {
+      "name": "decimal 4096",
+      "gmMsgId": "4096",
+      "gmThrId": "4096",
+      "messageId": "1000",
+      "threadId": "1000"
+    }
+  ],
+  "labels": [
+    {
+      "name": "unread inbox",
+      "labels": [
+        "\\Inbox"
+      ],
+      "flags": [],
+      "expect": [
+        "INBOX",
+        "UNREAD"
+      ]
+    },
+    {
+      "name": "read starred",
+      "labels": [
+        "\\Inbox",
+        "\\Important"
+      ],
+      "flags": [
+        "\\Seen",
+        "\\Flagged"
+      ],
+      "expect": [
+        "IMPORTANT",
+        "INBOX",
+        "STARRED"
+      ]
+    },
+    {
+      "name": "draft in drafts",
+      "labels": [
+        "\\Draft"
+      ],
+      "flags": [
+        "\\Seen",
+        "\\Draft"
+      ],
+      "expect": [
+        "DRAFT"
+      ]
+    },
+    {
+      "name": "user label by name",
+      "labels": [
+        "Work/Clients",
+        "\\Sent"
+      ],
+      "flags": [
+        "\\Seen"
+      ],
+      "expect": [
+        "SENT",
+        "Work/Clients"
+      ]
+    },
+    {
+      "name": "unknown backslash label is dropped",
+      "labels": [
+        "\\Muted"
+      ],
+      "flags": [
+        "\\Seen"
+      ],
+      "expect": []
+    }
+  ]
+}

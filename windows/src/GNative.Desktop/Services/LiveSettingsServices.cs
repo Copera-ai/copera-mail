@@ -46,16 +46,10 @@ public sealed class LiveSettingsLibrary(MailStore store) : ISettingsLibrary
     public Task DeleteTemplateAsync(string id) => store.DeleteTemplateAsync(id);
 }
 
-/// <summary>Settings' account administration over <see cref="AppServices"/>. Removing an account is local by default and never calls users.stop.</summary>
+/// <summary>Settings' account administration over <see cref="AppServices"/>. Removing an account only affects this computer.</summary>
 public sealed class LiveAccountAdmin(AppServices services) : IAccountAdmin
 {
-    public Task<IReadOnlyList<FilterItem>> FiltersAsync(AccountId account) => services.FiltersAsync(account);
-
     public Task<IReadOnlyList<LabelItem>> LabelsAsync(AccountId account) => services.SettingsLabelsAsync(account);
-
-    public Task<FilterItem> SaveFilterAsync(FilterDraft draft, string? replacing, AccountId account) => services.SaveFilterAsync(draft, replacing, account);
-
-    public Task DeleteFilterAsync(string id, AccountId account) => services.DeleteFilterAsync(id, account);
 
     public Task<IReadOnlyList<CacheUsageItem>> CacheUsageAsync() => services.CacheUsageAsync();
 
@@ -76,9 +70,9 @@ public sealed class LiveAccountAdmin(AppServices services) : IAccountAdmin
 
     public Task TestPushAsync() => services.PostTestNotificationAsync();
 
-    public Task RemoveAccountAsync(AccountId account, bool revokeAccess) => services.RemoveAccountAsync(account, revokeAccess);
+    public Task RemoveAccountAsync(AccountId account) => services.RemoveAccountAsync(account);
 
-    public Task ReauthenticateAsync(AccountId account) => services.ReauthenticateAsync(account);
+    public Task UpdateAppPasswordAsync(AccountId account, string password) => services.UpdateAppPasswordAsync(account, password);
 }
 
 /// <summary>AI keys (DPAPI files) and the command-line agents, for Settings, AI.</summary>

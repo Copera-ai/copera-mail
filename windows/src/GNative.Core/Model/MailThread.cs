@@ -8,7 +8,6 @@ public sealed record MailThread
     public MailThread(
         string id,
         AccountId accountId,
-        ulong? historyId = null,
         string subject = "",
         string snippet = "",
         DateTimeOffset? firstDate = null,
@@ -21,7 +20,6 @@ public sealed record MailThread
     {
         Id = id;
         AccountId = accountId;
-        HistoryId = historyId;
         Subject = subject;
         Snippet = snippet;
         FirstDate = firstDate ?? DateTimeOffset.UnixEpoch;
@@ -36,8 +34,6 @@ public sealed record MailThread
     public string Id { get; init; }
 
     public AccountId AccountId { get; init; }
-
-    public ulong? HistoryId { get; init; }
 
     public string Subject { get; init; }
 

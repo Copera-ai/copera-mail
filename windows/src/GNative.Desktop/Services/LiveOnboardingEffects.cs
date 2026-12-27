@@ -1,4 +1,4 @@
-using GNative.Core.Auth;
+using GNative.Core.Accounts;
 using GNative.Desktop.Onboarding;
 
 namespace GNative.Desktop.Services;
@@ -7,33 +7,19 @@ namespace GNative.Desktop.Services;
 public sealed class LiveOnboardingEffects(
     AppServices services,
     Action<Uri> openLink,
-    Action<string> copyText,
     Func<Task<bool>> enableNotifications,
     Action openDefaultApps) : IOnboardingEffects
 {
-    public Uri? SignInLink => services.SignInLinks.Last;
+    /// <summary>Google's page where an app password is created.</summary>
+    public static Uri AppPasswordsPage { get; } = new("https://myaccount.google.com/apppasswords");
 
-    public async Task<string?> AddAccountAsync()
+    public async Task<string> ConnectAsync(string email, string password, CancellationToken cancellationToken)
     {
-        try
-        {
-            return (await services.AddAccountAsync().ConfigureAwait(true)).Email;
-        }
-        catch (Exception error) when (error is OperationCanceledException || (error is AuthException auth && auth.Kind == AuthErrorKind.Cancelled))
-        {
-            return null;
-        }
-        catch (AuthException error)
-        {
-            throw new InvalidOperationException("The sign-in did not finish.", error);
-        }
+        var account = await services.CreateConnector().ConnectAsync(email, password, cancellationToken).ConfigureAwait(true);
+        return account.Email;
     }
 
-    public void CancelSignIn() => services.CancelSignIn();
-
-    public void OpenLink(Uri address) => openLink(address);
-
-    public void CopyText(string text) => copyText(text);
+    public void OpenAppPasswordsPage() => openLink(AppPasswordsPage);
 
     public Task<bool> EnableNotificationsAsync() => enableNotifications();
 

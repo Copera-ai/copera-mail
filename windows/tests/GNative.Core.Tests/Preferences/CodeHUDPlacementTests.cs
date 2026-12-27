@@ -40,9 +40,9 @@ public class CodeHUDPlacementTests
     }
 
     [Fact]
-    public void OldSavedGeneralSettingsDecodeToBottomCenter()
+    public void SavedGeneralSettingsWithoutAPositionDecodeToBottomCenter()
     {
-        const string old = """{"showLoginCodeHUD":false,"hideDockIcon":true}""";
+        const string old = """{"loginCodeDisplay":"notification","hideDockIcon":true}""";
         var decoded = TolerantCoding.Decode(new GeneralPreferences(), old);
         Assert.True(decoded.CodeHudPosition == CodeHUDPosition.BottomCenter && decoded.CodeHudOffset == 120);
         Assert.True(!decoded.ShowLoginCodeHud && decoded.HideDockIcon && decoded.ShowDockBadge);

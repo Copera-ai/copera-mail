@@ -23,8 +23,6 @@ public sealed partial class AppServices : INotificationResponder
     private readonly Dictionary<AccountId, DateTimeOffset> _syncActivity = [];
     private readonly Dictionary<AccountId, CancellationTokenSource> _watchdogs = [];
 
-    /// <summary>What the quota is doing to each account's calls (Gmail's rate limit, a long wait), and since when.</summary>
-    private readonly Dictionary<AccountId, (SyncWaiting Wait, DateTimeOffset Since)> _quotaWaits = [];
     private readonly Dictionary<string, DeliveredNotification> _delivered = [];
 
     /// <summary>Codes and sign-in links of mail that arrives while the app runs, with the account that received them.</summary>
@@ -138,9 +136,6 @@ public sealed partial class AppServices : INotificationResponder
                 AvatarsChanged?.Invoke([.. avatars.Addresses]);
                 Hub.Publish([account]);
                 break;
-            case SyncEventKind.Waiting waiting:
-                OnWaiting(account, waiting.Value);
-                break;
             default:
                 break;
         }
@@ -199,7 +194,7 @@ public sealed partial class AppServices : INotificationResponder
         {
             var id = $"{account.Value}|{message.MessageId}";
             var snippet = HtmlText.DecodeSnippet(message.Snippet);
-            var code = LoginCodeDetector.Detect(message.Subject, snippet, sender: message.SenderEmail)?.Code;
+            var code = LoginCodeDetector.Detect(message.Subject, message.BodyText.Length > 0 ? message.BodyText : snippet, sender: message.SenderEmail)?.Code;
             var title = message.SenderName ?? message.SenderEmail ?? "New message";
             var body = snippet.Length == 0 ? message.Subject : $"{message.Subject}\n{snippet}";
             var payload = new NotificationPayload(account, SystemLabel.Inbox, message.ThreadId);
@@ -293,7 +288,7 @@ public sealed partial class AppServices : INotificationResponder
     {
         foreach (var message in messages)
         {
-            if (LoginCodeDetector.Detect(message.Subject, message.Snippet, sender: message.SenderEmail) is not { } found)
+            if (LoginCodeDetector.Detect(message.Subject, message.BodyText.Length > 0 ? message.BodyText : message.Snippet, sender: message.SenderEmail) is not { } found)
             {
                 continue;
             }

@@ -2,15 +2,35 @@ using GNative.Core.Mail;
 
 namespace GNative.Core.Model;
 
+/// <summary>How an account reaches its mail. Only Gmail over IMAP/SMTP with an app password for now.</summary>
+public enum AccountProvider
+{
+    GmailAppPassword,
+}
+
+internal static class AccountProviderWire
+{
+    public static string Wire(this AccountProvider provider) => provider == AccountProvider.GmailAppPassword ? "gmail_app_password" : "gmail_app_password";
+
+    public static AccountProvider Parse(string? text) => AccountProvider.GmailAppPassword;
+}
+
 public sealed record Account
 {
-    public Account(AccountId id, string email, string name, int position = 0, DateTimeOffset? createdAt = null)
+    public Account(
+        AccountId id,
+        string email,
+        string name,
+        int position = 0,
+        DateTimeOffset? createdAt = null,
+        AccountProvider provider = AccountProvider.GmailAppPassword)
     {
         Id = id;
         Email = email;
         Name = name;
         Position = position;
         CreatedAt = createdAt ?? DateTimeOffset.UtcNow;
+        Provider = provider;
     }
 
     /// <summary>A new account with a freshly generated stable id.</summary>
@@ -25,48 +45,47 @@ public sealed record Account
 
     public string Name { get; init; }
 
+    public AccountProvider Provider { get; init; }
+
     /// <summary>Order in the account bar.</summary>
     public int Position { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }
 }
 
-/// <summary>Per-account sync cursor.</summary>
-public sealed record SyncState
+/// <summary>Per-mailbox IMAP sync cursor. <see cref="Mailbox"/> is the IMAP name (for example <c>INBOX</c> or <c>[Gmail]/All Mail</c>).</summary>
+public sealed record MailboxSyncState
 {
-    public SyncState(AccountId accountId, ulong? historyId, DateTimeOffset? updatedAt = null)
+    public MailboxSyncState(
+        AccountId accountId,
+        string mailbox,
+        uint? uidValidity = null,
+        uint? uidNext = null,
+        ulong? highestModSeq = null,
+        uint? backfillLowUid = null,
+        DateTimeOffset? updatedAt = null)
     {
         AccountId = accountId;
-        HistoryId = historyId;
+        Mailbox = mailbox;
+        UidValidity = uidValidity;
+        UidNext = uidNext;
+        HighestModSeq = highestModSeq;
+        BackfillLowUid = backfillLowUid;
         UpdatedAt = updatedAt ?? DateTimeOffset.UtcNow;
     }
 
     public AccountId AccountId { get; init; }
 
-    public ulong? HistoryId { get; init; }
+    public string Mailbox { get; init; }
+
+    public uint? UidValidity { get; init; }
+
+    public uint? UidNext { get; init; }
+
+    public ulong? HighestModSeq { get; init; }
+
+    /// <summary>Lowest UID whose header the backfill has stored; <c>null</c> before the first batch, <c>1</c> (or below) when done.</summary>
+    public uint? BackfillLowUid { get; init; }
 
     public DateTimeOffset UpdatedAt { get; init; }
 }
-
-/// <summary>Where the next page of a mailbox starts (Gmail <c>nextPageToken</c>); a null token means no more pages.</summary>
-public sealed record MailboxSyncPage
-{
-    public MailboxSyncPage(AccountId accountId, string labelId, string? nextPageToken, DateTimeOffset? updatedAt = null)
-    {
-        AccountId = accountId;
-        LabelId = labelId;
-        NextPageToken = nextPageToken;
-        UpdatedAt = updatedAt ?? DateTimeOffset.UtcNow;
-    }
-
-    public AccountId AccountId { get; init; }
-
-    public string LabelId { get; init; }
-
-    public string? NextPageToken { get; init; }
-
-    public DateTimeOffset UpdatedAt { get; init; }
-}
-
-/// <summary>Cached copy of a Gmail filter. Criteria and action stay opaque JSON owned by the Gmail client.</summary>
-public sealed record MailFilter(string Id, AccountId AccountId, string CriteriaJson, string ActionJson);

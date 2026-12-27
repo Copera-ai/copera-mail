@@ -1,3 +1,5 @@
+using GNative.Core.Accounts;
+using GNative.Desktop.Onboarding;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Preferences;
@@ -11,6 +13,7 @@ public sealed class AccountPageModel : ObservableObject
 {
     private readonly SettingsModel _settings;
     private IReadOnlyList<Signature> _signatures = [];
+    private string? _problem;
     private bool _reauthenticating;
 
     public AccountPageModel(SettingsModel settings, RailAccount account)
@@ -30,7 +33,14 @@ public sealed class AccountPageModel : ObservableObject
 
     public bool NeedsSignIn => Account.Connection == AccountConnection.SignInExpired;
 
-    public bool Reauthenticating => _reauthenticating;
+    public bool Updating => _reauthenticating;
+
+    /// <summary>Why the last "Update app password" failed, or null.</summary>
+    public string? Problem
+    {
+        get => _problem;
+        private set => Set(ref _problem, value);
+    }
 
     public AccountPreferences Preferences => _settings.Preferences.Account(Account.Id);
 
@@ -55,23 +65,29 @@ public sealed class AccountPageModel : ObservableObject
         Raise(nameof(Signatures));
     }
 
-    /// <summary>"Sign in again" in the banner of an account whose sign-in expired.</summary>
-    public async Task ReauthenticateAsync()
+    /// <summary>
+    /// "Update app password" in the banner of an account whose login expired: verifies the new password, stores it and restarts the sync.
+    /// Returns whether it worked; when not, <see cref="Problem"/> says why.
+    /// </summary>
+    public async Task<bool> UpdateAppPasswordAsync(string password)
     {
         _reauthenticating = true;
-        Raise(nameof(Reauthenticating));
+        Problem = null;
+        Raise(nameof(Updating));
         try
         {
-            await _settings.Services.Accounts.ReauthenticateAsync(Account.Id);
+            await _settings.Services.Accounts.UpdateAppPasswordAsync(Account.Id, password);
+            return true;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (AccountConnectorException error)
         {
-            // The account keeps its "sign in again" state; the sign-in window already said why.
+            Problem = AccountConnectorMessages.Onboarding(error.Error);
+            return false;
         }
         finally
         {
             _reauthenticating = false;
-            Raise(nameof(Reauthenticating));
+            Raise(nameof(Updating));
         }
     }
 

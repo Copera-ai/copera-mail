@@ -1,5 +1,4 @@
-using GNative.Core.Gmail;
-using GNative.Core.Gmail.Mapping;
+using GNative.Core.Imap;
 using GNative.Core.Mail;
 using GNative.Core.Mime;
 using GNative.Core.Model;
@@ -55,7 +54,7 @@ public sealed partial class AccountSync
 
     // MARK: Upload
 
-    /// <summary><c>drafts.create</c> / <c>drafts.update</c> for edited drafts, <c>drafts.delete</c> for discarded ones.</summary>
+    /// <summary>APPEND (and delete the previous copy) for edited drafts, delete for discarded ones.</summary>
     internal async Task PushDraftsAsync(CancellationToken cancellationToken)
     {
         if (await Store.GetAccountAsync(AccountId, cancellationToken).ConfigureAwait(false) is not { } account)
@@ -99,9 +98,23 @@ public sealed partial class AccountSync
         }
 
         var raw = await MimeForAsync(draft, account, cancellationToken).ConfigureAwait(false);
-        var remoteDraft = draft.RemoteId is { } remoteId
-            ? await Client.UpdateDraftAsync(remoteId, raw, draft.ThreadId, cancellationToken).ConfigureAwait(false)
-            : await Client.CreateDraftAsync(raw, draft.ThreadId, cancellationToken).ConfigureAwait(false);
+        var appended = await Server.AppendAsync(
+            Names.Drafts, raw, ["\\Draft", "\\Seen"], Clock.Now(), cancellationToken).ConfigureAwait(false);
+        (string Message, string Thread)? ids = null;
+        if (appended.Uid is { } uid)
+        {
+            var fetched = await Server.FetchHeadersAsync(Names.Drafts, [new ImapUidRange(uid, uid)], cancellationToken).ConfigureAwait(false);
+            if (fetched.Count > 0 && fetched[0].GmMsgIdHex is { } messageId && fetched[0].GmThreadIdHex is { } threadId)
+            {
+                ids = (messageId, threadId);
+            }
+        }
+
+        // The previous copy goes only after the new one is in: a failure never leaves the draft without a server copy.
+        if (draft.RemoteId is not null && draft.RemoteId != ids?.Message)
+        {
+            await DeleteRemoteDraftAsync(draft.RemoteId, cancellationToken).ConfigureAwait(false);
+        }
 
         // Edited again while uploading: stay dirty so the newer text goes up next time.
         if (await Store.GetDraftAsync(AccountId, draft.Id, cancellationToken).ConfigureAwait(false) is not { } current)
@@ -111,9 +124,9 @@ public sealed partial class AccountSync
 
         current = current with
         {
-            RemoteId = remoteDraft.Id,
-            MessageId = remoteDraft.Message?.Id ?? current.MessageId,
-            ThreadId = remoteDraft.Message?.ThreadId ?? current.ThreadId,
+            RemoteId = ids?.Message ?? current.RemoteId,
+            MessageId = ids?.Message ?? current.MessageId,
+            ThreadId = ids?.Thread ?? current.ThreadId,
         };
         if (current.UpdatedAt == draft.UpdatedAt)
         {
@@ -123,18 +136,17 @@ public sealed partial class AccountSync
         await Store.SaveDraftAsync(current, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Deletes the server copy of a draft (its Gmail message id is the draft's remote id).</summary>
     private async Task DeleteRemoteDraftAsync(string remoteId, CancellationToken cancellationToken)
     {
-        try
+        if (HeaderMapping.DecimalId(remoteId) is not { } decimalId)
         {
-            await Client.DeleteDraftAsync(remoteId, cancellationToken).ConfigureAwait(false);
+            return;
         }
-        catch (GmailException error) when (error.Status == 404)
-        {
-            // Already gone.
-        }
-    }
 
+        var uids = await Server.SearchMessageIdAsync(Names.Drafts, decimalId, cancellationToken).ConfigureAwait(false);
+        await Server.DeleteMessagesAsync(Names.Drafts, uids, cancellationToken).ConfigureAwait(false);
+    }
     /// <summary>A draft with nothing the user wrote: only the quoted original of a reply or forward, or no text, subject or recipient at all.</summary>
     internal static bool HasNoUserText(Draft draft)
     {
@@ -207,49 +219,62 @@ public sealed partial class AccountSync
     /// <summary>Brings in drafts made elsewhere and forgets synced drafts that no longer exist on Gmail (sent or deleted on another device).</summary>
     internal async Task PullDraftsAsync(CancellationToken cancellationToken)
     {
-        var remoteIds = new HashSet<string>();
-        string? token = null;
-        do
+        var remote = new Dictionary<string, uint>(StringComparer.Ordinal);
+        foreach (var item in await Server.FetchIdentitiesAsync(Names.Drafts, cancellationToken).ConfigureAwait(false))
         {
-            var page = await Client.ListDraftsAsync(100, token, cancellationToken).ConfigureAwait(false);
-            remoteIds.UnionWith(page.Drafts.Select(draft => draft.Id));
-            token = page.NextPageToken;
+            if (item.GmMsgIdHex is { } id && item.Uid is { } uid)
+            {
+                remote[id] = uid;
+            }
         }
-        while (token is not null);
 
         var local = await Store.GetDraftsAsync(AccountId, cancellationToken).ConfigureAwait(false);
-        var known = local.Select(draft => draft.RemoteId).OfType<string>().ToHashSet();
-        foreach (var id in remoteIds.Except(known).Order(StringComparer.Ordinal))
+        var known = local.Select(draft => draft.RemoteId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var fresh = remote.Where(pair => !known.Contains(pair.Key)).ToList();
+        if (fresh.Count > 0)
         {
-            var remote = await BestEffort.TryAsync(() => Client.GetDraftAsync(id, MessageFormat.Full, cancellationToken)).ConfigureAwait(false);
-            if (remote?.Message is { } message)
+            var bodies = await Server.FetchMessagesAsync(Names.Drafts, [.. fresh.Select(pair => pair.Value)], prefix: null, cancellationToken).ConfigureAwait(false);
+            foreach (var (id, uid) in fresh.Select(pair => (pair.Key, pair.Value)).OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
-                await Store.SaveDraftAsync(DraftFrom(remote.Id, message, AccountId, Clock.Now()), cancellationToken).ConfigureAwait(false);
+                if (bodies.TryGetValue(uid, out var data) && DraftFrom(data, id, AccountId, Clock.Now()) is { } draft)
+                {
+                    await Store.SaveDraftAsync(draft, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
 
         foreach (var draft in local.Where(draft => draft.SyncState == DraftSyncState.Synced))
         {
-            if (draft.RemoteId is { } remote && !remoteIds.Contains(remote))
+            if (draft.RemoteId is { } id && !remote.ContainsKey(id))
             {
                 await Store.DeleteDraftAsync(AccountId, draft.Id, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
-    private static Draft DraftFrom(string remoteId, GmailMessage message, AccountId accountId, DateTimeOffset now)
+    private static Draft? DraftFrom(byte[] raw, string messageId, AccountId accountId, DateTimeOffset now)
     {
-        var mapped = GmailThreadMapper.MapMessage(message, accountId, message.ThreadId ?? message.Id);
+        MessageContent content;
+        try
+        {
+            content = MessageReader.ParseRaw(raw);
+        }
+        catch (MimeException)
+        {
+            return null;
+        }
+
+        static ValueList<EmailAddress> Addresses(IEnumerable<Mailbox> list) => list.Select(item => new EmailAddress(item.Address, item.Name)).ToValueList();
+        var html = content.Html ?? (content.Text is { } text ? HtmlText.PlainTextToHtml(text) : string.Empty);
         return new Draft(
             accountId,
-            remoteId: remoteId,
-            messageId: message.Id,
-            threadId: message.ThreadId,
-            subject: mapped.Subject,
-            to: mapped.To,
-            cc: mapped.Cc,
-            bcc: mapped.Bcc,
-            bodyHtml: GmailThreadMapper.DraftBody(message.Payload),
+            remoteId: messageId,
+            messageId: messageId,
+            subject: content.Subject,
+            to: Addresses(content.Headers.To),
+            cc: Addresses(content.Headers.Cc),
+            bcc: Addresses(content.Headers.Bcc),
+            bodyHtml: html,
             syncState: DraftSyncState.Synced,
             updatedAt: now);
     }

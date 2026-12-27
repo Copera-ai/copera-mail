@@ -221,7 +221,7 @@ public class BuildTests
         var logo = Assert.Single(read.InlineImages);
         Assert.Equal("logo@example.com", logo.ContentId);
         Assert.Equal("logo.png", logo.Filename);
-        Assert.Equal(ImageData.Embedded(ComposeHelpers.PngBytes()), logo.Data);
+        Assert.Equal(ComposeHelpers.PngBytes(), logo.Data);
 
         // The attachments, with names (RFC 2231) and content intact.
         Assert.Equal(2, read.Attachments.Count);
@@ -411,10 +411,7 @@ public class BuildTests
             Attachments = [new OutgoingAttachment("a.txt", "text/plain", Bytes("hello"))],
         };
         var built = MessageBuilder.Build(message);
-        var decoded = MessageReader.DecodeBase64Url(built.Base64Url);
-        Assert.Equal(built.Raw, decoded);
-        Assert.DoesNotContain(built.Base64Url, c => c is '=' or '+' or '/');
-        var read = MessageReader.ParseRawBase64Url(built.Base64Url);
+        var read = MessageReader.ParseRaw(built.Raw);
         Assert.Equal(message.Cc, read.Headers.Cc);
         Assert.Single(read.Attachments);
         Assert.True(read.HasAttachments);

@@ -1,3 +1,4 @@
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Preferences;
 using GNative.Desktop.Services;
@@ -52,17 +53,6 @@ public class ServiceRulesTests
     }
 
     [Fact]
-    public void TheSignInLinkIsKeptUntilCleared()
-    {
-        var links = new SignInLinks();
-        Assert.Null(links.Last);
-        links.Record(new Uri("https://accounts.example.test/auth"));
-        Assert.NotNull(links.Last);
-        links.Clear();
-        Assert.Null(links.Last);
-    }
-
-    [Fact]
     public void UpdatesWithinTheIntervalLeaveTogetherAsOneUnion()
     {
         var time = new Microsoft.Extensions.Time.Testing.ManualTimeProviderStub();
@@ -82,15 +72,6 @@ public class ServiceRulesTests
         Assert.Equal([b, c], seen[1].ChangedAccounts.OrderBy(account => account.Value));
         hub.Publish([]);
         Assert.Equal(2, seen.Count);
-    }
-
-    [Fact]
-    public void ThePushTopicDefaultsToTheMacsAndTheEnvironmentOverridesOrSwitchesItOff()
-    {
-        Assert.Equal("projects/gnative/topics/gmail-push", LiveServices.DefaultPushTopic);
-        Assert.Equal(LiveServices.DefaultPushTopic, LiveServices.ResolvePushTopic(new Dictionary<string, string>()));
-        Assert.Equal("projects/other/topics/t", LiveServices.ResolvePushTopic(new Dictionary<string, string> { [LiveServices.PushTopicVariable] = " projects/other/topics/t " }));
-        Assert.Null(LiveServices.ResolvePushTopic(new Dictionary<string, string> { [LiveServices.PushTopicVariable] = "  " }));
     }
 
     [Fact]

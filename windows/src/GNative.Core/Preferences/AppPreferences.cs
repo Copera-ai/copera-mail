@@ -23,9 +23,16 @@ public sealed record GeneralPreferences
 
     public bool ShowUnreadCountInMenuBar { get; init; }
 
-    /// <summary>The pop-up that shows a sign-in code from a new message.</summary>
-    [JsonPropertyName("showLoginCodeHUD")]
-    public bool ShowLoginCodeHud { get; init; } = true;
+    /// <summary>How a sign-in code from a new message is shown (<see cref="LoginCodeDisplay.Hud"/> unless the user chose otherwise).</summary>
+    public LoginCodeDisplay LoginCodeDisplay { get; init; } = LoginCodeDisplay.Hud;
+
+    /// <summary>The on/off view of <see cref="LoginCodeDisplay"/>: off is "notification only".</summary>
+    [JsonIgnore]
+    public bool ShowLoginCodeHud
+    {
+        get => LoginCodeDisplay == LoginCodeDisplay.Hud;
+        init => LoginCodeDisplay = value ? LoginCodeDisplay.Hud : LoginCodeDisplay.Notification;
+    }
 
     public bool CopyLoginCodeAutomatically { get; init; }
 

@@ -39,8 +39,6 @@ public class SettingsModelTests
         Assert.Equal("lia@nodo.example", model.MenuSubtitle);
         Assert.Equal("Account", model.ContentTitle);
         Assert.Equal(string.Empty, model.Search);
-        model.AccountPage = AccountPage.Filters;
-        Assert.Equal("Filters", model.ContentTitle);
         model.Select(AccountScope.All);
         Assert.False(model.ShowsAccountPages);
         Assert.Equal(model.AppPane.Title(), model.ContentTitle);
@@ -70,9 +68,9 @@ public class SettingsModelTests
     public void ShowOpensOnTheAccountPage()
     {
         var model = new SettingsHarness().Model;
-        model.Show(AccountScope.ForAccount(SettingsHarness.Personal), AccountPage.Filters);
+        model.Show(AccountScope.ForAccount(SettingsHarness.Personal), AccountPage.Account);
         Assert.Equal(SettingsHarness.Personal, model.SelectedAccount?.Id);
-        Assert.Equal(AccountPage.Filters, model.AccountPage);
+        Assert.Equal(AccountPage.Account, model.AccountPage);
     }
 
     [Fact]
@@ -86,16 +84,15 @@ public class SettingsModelTests
     }
 
     [Fact]
-    public async Task RemovingTheSelectedAccountRemovesItsServerSideStateItsPreferencesAndItsColour()
+    public async Task RemovingTheSelectedAccountRemovesItsPreferencesAndItsColour()
     {
         var harness = new SettingsHarness();
         var model = harness.Model;
         model.Tint(SettingsHarness.Nodo);
         model.EditAccount(SettingsHarness.Nodo, preferences => preferences with { Description = "Work" });
         model.Select(AccountScope.ForAccount(SettingsHarness.Nodo));
-        await model.RemoveSelectedAccountAsync(revokeAccess: true);
+        await model.RemoveSelectedAccountAsync();
         Assert.Equal([SettingsHarness.Nodo], harness.Admin.Removed);
-        Assert.Equal([true], harness.Admin.RevokedOnRemove);
         Assert.Null(harness.Colors.Tint(SettingsHarness.Nodo));
         Assert.Null(harness.Preferences.Account(SettingsHarness.Nodo).Description);
         Assert.True(model.Scope.IsAll);
@@ -107,16 +104,6 @@ public class SettingsModelTests
         var harness = new SettingsHarness();
         await harness.Model.RemoveSelectedAccountAsync();
         Assert.Empty(harness.Admin.Removed);
-    }
-
-    [Fact]
-    public void FilterCountsAreKeptPerAccount()
-    {
-        var model = new SettingsHarness().Model;
-        Assert.Null(model.FilterCount(SettingsHarness.Personal));
-        model.SetFilterCount(SettingsHarness.Personal, 3);
-        Assert.Equal(3, model.FilterCount(SettingsHarness.Personal));
-        Assert.Null(model.FilterCount(SettingsHarness.Nodo));
     }
 
     [Fact]

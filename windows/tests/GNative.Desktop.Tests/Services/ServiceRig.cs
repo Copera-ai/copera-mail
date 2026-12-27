@@ -1,8 +1,9 @@
-using GNative.Core.Auth;
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Preferences;
 using GNative.Core.Store;
+using GNative.Core.Sync;
 using GNative.Core.Tests.Sync;
 using GNative.Desktop.Services;
 using GNative.Desktop.Shell;
@@ -61,16 +62,41 @@ internal sealed class RecordingCenter : INotificationCenter
     }
 }
 
+/// <summary>An account connector that never touches the network: verification passes unless <see cref="Failure"/> is set.</summary>
+internal sealed class FakeConnector : IAccountConnector
+{
+    public LiveAccountConnector.Persist? Persist { get; set; }
+
+    public AccountConnectorError? Failure { get; set; }
+
+    public List<string> Verified { get; } = [];
+
+    public Task VerifyAsync(string email, string password, CancellationToken cancellationToken = default)
+    {
+        Verified.Add(email);
+        return Failure is { } error ? Task.FromException(new AccountConnectorException(error)) : Task.CompletedTask;
+    }
+
+    public async Task<Account> ConnectAsync(string email, string password, CancellationToken cancellationToken = default)
+    {
+        await VerifyAsync(email, password, cancellationToken);
+        return await Persist!(email, AppPasswordInput.Normalized(password), cancellationToken);
+    }
+}
+
 /// <summary>The live services over the in-memory store and the fake Gmail server: nothing leaves the process.</summary>
 internal sealed class ServiceRig : IAsyncDisposable
 {
-    private ServiceRig(AppServices services, MailStore store, FakeGmail gmail, Account account, InMemoryTokenStore tokens, RecordingCenter center, PreferencesStore preferences)
+    private ServiceRig(AppServices services, MailStore store, FakeGmailServer gmail, FakeSubmitter submitter, FakeConnector connector, IReadOnlyList<ulong> messages, Account account, InMemoryAppPasswordStore credentials, RecordingCenter center, PreferencesStore preferences)
     {
         Services = services;
         Store = store;
         Gmail = gmail;
+        Submitter = submitter;
+        Connector = connector;
+        Messages = messages;
         Account = account;
-        Tokens = tokens;
+        Credentials = credentials;
         Center = center;
         Preferences = preferences;
     }
@@ -79,11 +105,18 @@ internal sealed class ServiceRig : IAsyncDisposable
 
     public MailStore Store { get; }
 
-    public FakeGmail Gmail { get; }
+    public FakeGmailServer Gmail { get; }
+
+    public FakeSubmitter Submitter { get; }
+
+    public FakeConnector Connector { get; }
+
+    /// <summary>The seeded messages, newest first; the thread id of each is <see cref="ThreadOf"/>.</summary>
+    public IReadOnlyList<ulong> Messages { get; }
 
     public Account Account { get; }
 
-    public InMemoryTokenStore Tokens { get; }
+    public InMemoryAppPasswordStore Credentials { get; }
 
     public RecordingCenter Center { get; }
 
@@ -91,27 +124,32 @@ internal sealed class ServiceRig : IAsyncDisposable
 
     public AccountId Id => Account.Id;
 
+    /// <summary>The store thread id of the n-th seeded conversation.</summary>
+    public string ThreadOf(int index) => FakeGmailServer.Hex(Messages[index]);
+
     public static async Task<ServiceRig> CreateAsync(
         bool withCredential = true,
         int threads = 3,
         string email = "alice@example.test",
-        Func<CancellationToken, Task<SignInResult>>? signIn = null,
         TimeProvider? time = null,
         TimeSpan? staleAfter = null)
     {
         var store = MailStore.InMemory();
         var account = new Account(email, "Alice Test");
         await store.SaveAccountAsync(account);
-        var gmail = new FakeGmail(email);
+        var gmail = new FakeGmailServer(email);
+        var submitter = new FakeSubmitter { OnSent = raw => gmail.SaveSentCopy(raw) };
+        var messages = new List<ulong>();
         for (var index = 0; index < threads; index++)
         {
-            gmail.AddMessage($"t{index}", subject: $"Subject {index}", ageSeconds: index * 60);
+            messages.Add(gmail.Add($"Subject {index}", ageSeconds: index * 60));
         }
 
-        var tokens = new InMemoryTokenStore();
+        var connector = new FakeConnector();
+        var credentials = new InMemoryAppPasswordStore();
         if (withCredential)
         {
-            tokens.Save(AccountKey.Normalize(email), new StoredCredential("refresh-token-for-tests", ["scope"]));
+            credentials.Save(email, "abcdefghijklmnop");
         }
 
         var backend = new MemoryPreferencesBackend();
@@ -120,11 +158,15 @@ internal sealed class ServiceRig : IAsyncDisposable
         var configuration = new AppServicesConfiguration
         {
             Store = store,
-            TokenStore = tokens,
-            OAuthClient = new OAuthClient("test-client"),
+            Credentials = credentials,
+            MakeConnector = persist =>
+            {
+                connector.Persist = persist;
+                return connector;
+            },
             Preferences = new DomainPreferences(preferences, backend, new AccountViewStore()),
-            SignIn = (_, token) => signIn is null ? Task.FromException<SignInResult>(new InvalidOperationException("no sign-in in tests")) : signIn(token),
-            MakeClient = (_, _, _) => SyncEnv.MakeClient(gmail),
+            MakeServices = (_, _, config, avatars) => new AccountServices(gmail, submitter, config, avatars),
+            SyncConfig = new SyncConfig { IdleEnabled = false, BackfillEnabled = false },
             NotificationCenter = center,
             Clock = new ManualClock().Clock,
             Time = time ?? TimeProvider.System,
@@ -132,7 +174,7 @@ internal sealed class ServiceRig : IAsyncDisposable
         };
         var services = new AppServices(configuration);
         await services.StartAsync();
-        return new ServiceRig(services, store, gmail, account, tokens, center, preferences);
+        return new ServiceRig(services, store, gmail, submitter, connector, messages, account, credentials, center, preferences);
     }
 
     /// <summary>Waits until the condition holds (the sync runs on its own tasks), up to ten seconds.</summary>

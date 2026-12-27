@@ -22,38 +22,3 @@ public sealed record FocusFilterState
         return [.. ids.Where(IsVisible)];
     }
 }
-
-/// <summary>
-/// "Filter Messages Like These…": the filter the Filters page opens with. The Settings window may already be open on that page, so it
-/// also watches <see cref="Revision"/>. <typeparamref name="TDraft"/> is the Settings part's filter draft.
-/// </summary>
-#pragma warning disable CA1000 // Do not declare static members on generic types: a shared handoff is wanted per draft type.
-public sealed class FilterPrefill<TDraft>
-    where TDraft : class
-{
-    private (AccountId Account, TDraft Draft)? _pending;
-
-    public int Revision { get; private set; }
-
-    public static FilterPrefill<TDraft> Shared { get; } = new();
-
-    public void Set(TDraft draft, AccountId account)
-    {
-        ArgumentNullException.ThrowIfNull(draft);
-        _pending = (account, draft);
-        Revision++;
-    }
-
-    /// <summary>The draft waiting for this account, once.</summary>
-    public TDraft? Take(AccountId account)
-    {
-        if (_pending is not { } pending || pending.Account != account)
-        {
-            return null;
-        }
-
-        _pending = null;
-        return pending.Draft;
-    }
-}
-#pragma warning restore CA1000

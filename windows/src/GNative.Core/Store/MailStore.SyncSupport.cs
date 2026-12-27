@@ -6,13 +6,6 @@ namespace GNative.Core.Store;
 /// <summary>Small queries the sync engine needs on top of the base store API.</summary>
 public sealed partial class MailStore
 {
-    /// <summary>Every mailbox page row of the account (the mailboxes the user has opened).</summary>
-    public Task<IReadOnlyList<MailboxSyncPage>> GetMailboxPagesAsync(AccountId accountId, CancellationToken cancellationToken = default) =>
-        ReadAsync<IReadOnlyList<MailboxSyncPage>>(
-            db => [.. db.Query("SELECT * FROM mailbox_pages WHERE account_id = ? ORDER BY label_id", accountId.Value).Select(
-                row => new MailboxSyncPage(accountId, row.String("label_id"), row.StringOrNull("next_page_token"), Date(row.Int64("updated_at"))))],
-            cancellationToken);
-
     /// <summary>
     /// Puts a send back in the queue after an attempt that did not complete. <paramref name="refundAttempt"/> gives back the attempt
     /// <c>BeginAttemptAsync</c> counted (used when the request provably never left the computer: offline).
