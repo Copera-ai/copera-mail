@@ -415,6 +415,49 @@ public class ComposerHubTests
     }
 
     [Fact]
+    public async Task AFailureOfTheServiceWhileDiscardingBecomesAToastAndNeverEscapes()
+    {
+        var (hub, toasts, backend, _) = Make();
+        backend.DiscardFailure = new GNative.Desktop.Services.AppServicesException(GNative.Desktop.Services.AppServicesErrorKind.UnknownAccount);
+        hub.Compose();
+        await hub.DiscardAsync(hub.Panel!);
+        Assert.True(await WaitAsync(() => toasts.Shown.Count > 0));
+        Assert.Equal(GNative.Desktop.Composer.ComposerToastKind.Failure, toasts.Shown[0].Toast.Kind);
+        Assert.Null(hub.Panel);
+    }
+
+    [Fact]
+    public async Task AQuickReplyCanGoOutFromAnAlias()
+    {
+        var (hub, _, backend, _) = Make();
+        var conversation = GNative.Desktop.Tests.Reader.ReaderFixtures.Loaded(GNative.Desktop.Tests.Reader.ReaderFixtures.Content(
+            GNative.Desktop.Tests.Reader.ReaderFixtures.Message("m1", hoursAgo: 1)));
+        Assert.True(await hub.SendQuickReplyAsync("Thanks", Atelier, conversation, "STUDIO@atelier.example"));
+        Assert.Equal("studio@atelier.example", Assert.Single(backend.Sent).From.Email);
+        Assert.Equal(Atelier, backend.Sent[0].From.AccountId);
+    }
+
+    [Fact]
+    public async Task AQuickReplyFromAnUnknownAddressFallsBackToTheAccount()
+    {
+        var (hub, _, backend, _) = Make();
+        var conversation = GNative.Desktop.Tests.Reader.ReaderFixtures.Loaded(GNative.Desktop.Tests.Reader.ReaderFixtures.Content(
+            GNative.Desktop.Tests.Reader.ReaderFixtures.Message("m1", hoursAgo: 1)));
+        Assert.True(await hub.SendQuickReplyAsync("Thanks", Atelier, conversation, "stranger@example.test"));
+        Assert.Equal("lia@atelier.example", Assert.Single(backend.Sent).From.Email);
+    }
+
+    private static async Task<bool> WaitAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(25);
+        }
+
+        return condition();
+    }
+
+    [Fact]
     public async Task ABlankMessageIsDiscardedWithoutAToast()
     {
         var (hub, toasts, _, _) = Make();

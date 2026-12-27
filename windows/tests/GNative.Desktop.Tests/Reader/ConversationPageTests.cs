@@ -17,6 +17,28 @@ public class ConversationPageTests
             Message("m3", hoursAgo: 0)));
 
     [Fact]
+    public void TheFromMenuListsAliasesAndMarksTheOneChosen()
+    {
+        var tint = new AccountTint("#5AA2FF", "#1F6FE0");
+        var options = new[]
+        {
+            new ReplyFromOption(Atelier, "Atelier", tint),
+            new ReplyFromOption(Atelier, "Studio", tint, "studio@atelier.example"),
+        };
+        var context = Context() with { FromOptions = options };
+        var model = Model();
+        var own = ConversationPageBuilder.Build(model, context).Reply!;
+        Assert.Equal([true, false], own.From.Select(item => item.Selected));
+        model.SelectFrom(Atelier, "studio@atelier.example");
+        var alias = ConversationPageBuilder.Build(model, context).Reply!;
+        Assert.Equal([false, true], alias.From.Select(item => item.Selected));
+        Assert.Equal(options.Select(option => option.Key), alias.From.Select(item => item.Id));
+        // An alias that is no longer offered falls back to the account's own address.
+        model.SelectFrom(Atelier, "gone@atelier.example");
+        Assert.Equal([true, false], ConversationPageBuilder.Build(model, context).Reply!.From.Select(item => item.Selected));
+    }
+
+    [Fact]
     public void ABuiltPageHasOneCardAndTheRepliesArea()
     {
         var model = Model();

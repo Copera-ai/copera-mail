@@ -197,7 +197,8 @@ public abstract record ConversationIntent
 
     public sealed record Unsnooze(ThreadKey Key) : ConversationIntent;
 
-    public sealed record SendReply(ThreadKey Key, string Text, AccountId FromAccount) : ConversationIntent;
+    /// <summary>Send the inline reply from <paramref name="FromAccount"/>; <paramref name="FromAddress"/> is one of its aliases, null for the account's own address.</summary>
+    public sealed record SendReply(ThreadKey Key, string Text, AccountId FromAccount, string? FromAddress = null) : ConversationIntent;
 
     public sealed record PopOutReply(ThreadKey Key, string Text) : ConversationIntent;
 

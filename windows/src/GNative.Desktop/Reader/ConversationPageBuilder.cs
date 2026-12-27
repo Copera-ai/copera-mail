@@ -6,7 +6,27 @@ using GNative.Desktop.Design;
 namespace GNative.Desktop.Reader;
 
 /// <summary>An account the reply can be sent from.</summary>
-public sealed record ReplyFromOption(AccountId Id, string Name, AccountTint Tint);
+/// <summary>
+/// One entry of the reply's "From" menu: an account (<see cref="Address"/> null, its own address) or one of its send-as aliases.
+/// <see cref="Key"/> is what the page sends back when the entry is picked.
+/// </summary>
+public sealed record ReplyFromOption(AccountId Id, string Name, AccountTint Tint, string? Address = null)
+{
+    private const char Separator = '\u001F';
+
+    public string Key => Address is null ? Id.Value : Id.Value + Separator + Address.ToLowerInvariant();
+
+    /// <summary>Reads a <see cref="Key"/> back into the account and the alias address (null for the account's own).</summary>
+    public static (AccountId Account, string? Address) ParseKey(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        var at = key.IndexOf(Separator, StringComparison.Ordinal);
+        return at < 0 ? (new AccountId(key), null) : (new AccountId(key[..at]), key[(at + 1)..]);
+    }
+
+    public bool Matches(AccountId account, string? address) =>
+        Id == account && (address is null ? Address is null : string.Equals(Address, address, StringComparison.OrdinalIgnoreCase));
+}
 
 /// <summary>What the page needs besides the view model: the theme, the account colour and the documents of the open messages.</summary>
 public sealed record PageContext(GnTheme Theme, AccountTint Tint, IReadOnlyList<ReplyFromOption> FromOptions, ConversationDocuments Documents);
@@ -329,8 +349,11 @@ public static class ConversationPageBuilder
     {
         var target = model.ReplyAllSelected ? "all" : content.ReplyTarget?.FirstName ?? string.Empty;
         var selected = model.FromAccount ?? content.Key.Account;
-        var from = context.FromOptions.Select(option => new PageFrom(option.Id.Value, option.Name, option.Id == selected)).ToList();
-        var current = context.FromOptions.FirstOrDefault(option => option.Id == selected) ?? context.FromOptions.FirstOrNone();
+        // An alias that is no longer offered falls back to the account's own address.
+        var picked = context.FromOptions.FirstOrDefault(option => option.Matches(selected, model.FromAddress))
+            ?? context.FromOptions.FirstOrDefault(option => option.Matches(selected, null));
+        var from = context.FromOptions.Select(option => new PageFrom(option.Key, option.Name, option == picked)).ToList();
+        var current = picked ?? context.FromOptions.FirstOrNone();
         return new PageReply
         {
             Text = pageReplyText is not null && pageReplyText == model.ReplyText ? null : model.ReplyText,

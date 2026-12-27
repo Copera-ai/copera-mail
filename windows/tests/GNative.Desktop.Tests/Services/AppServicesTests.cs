@@ -197,6 +197,26 @@ public class AppServicesTests
 
 
     [Fact]
+    public async Task DiscardingADraftOfAnAccountWithNoRunningSyncIsLocalAndNeverThrows()
+    {
+        await using var rig = await ServiceRig.CreateAsync(withCredential: false, threads: 0);
+        var draft = new Draft(rig.Id, subject: "Notes");
+        await rig.Services.SaveDraftAsync(draft);
+        Assert.NotNull(await rig.Store.GetDraftAsync(rig.Id, draft.Id));
+        await rig.Services.DiscardDraftAsync(rig.Id, draft.Id);
+        Assert.Null(await rig.Store.GetDraftAsync(rig.Id, draft.Id));
+        await rig.Services.DiscardDraftAsync(rig.Id, "never-saved");
+    }
+
+    [Fact]
+    public async Task SavingADraftForAnUnknownAccountIsStillRefused()
+    {
+        await using var rig = await ServiceRig.CreateAsync(withCredential: false, threads: 0);
+        var failure = await Assert.ThrowsAsync<AppServicesException>(() => rig.Services.SaveDraftAsync(new Draft(new AccountId("gone"))));
+        Assert.Equal(AppServicesErrorKind.UnknownAccount, failure.Kind);
+    }
+
+    [Fact]
     public async Task AliasesAreTrimmedDedupedAndNeverIncludeTheAccountAddress()
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);

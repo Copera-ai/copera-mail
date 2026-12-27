@@ -113,6 +113,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private bool _isReplyFocused;
     private bool _replyAll;
     private AccountId? _fromAccount;
+    private string? _fromAddress;
     private bool _isFinding;
     private string _findText = string.Empty;
     private bool _findMiss;
@@ -259,12 +260,25 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public AccountId? FromAccount
     {
         get => _fromAccount;
-        set
+        set => SelectFrom(value, null);
+    }
+
+    /// <summary>The alias the reply is sent from (an address of <see cref="FromAccount"/>); null is the account's own address.</summary>
+    public string? FromAddress => _fromAddress;
+
+    /// <summary>Picks the sender of the reply: an account, and optionally one of its aliases.</summary>
+    public void SelectFrom(AccountId? account, string? address)
+    {
+        var changed = Set(ref _fromAccount, account);
+        if (!string.Equals(_fromAddress, address, StringComparison.OrdinalIgnoreCase))
         {
-            if (Set(ref _fromAccount, value))
-            {
-                RaiseAll();
-            }
+            _fromAddress = address;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            RaiseAll();
         }
     }
 
@@ -396,6 +410,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             }
 
             _fromAccount = key.Account;
+            _fromAddress = null;
             _aiSuggestions = null;
             _summary = new SummaryState.None();
             Phase = new ConversationPhase.Loaded(content);

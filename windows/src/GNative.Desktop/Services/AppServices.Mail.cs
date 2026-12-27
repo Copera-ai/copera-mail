@@ -92,12 +92,42 @@ public sealed partial class AppServices
         (Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount)).SendNowAsync(id, cancellationToken);
 
     /// <summary>Autosave of what is being written: it shows in Drafts and goes up to Gmail.</summary>
-    public Task SaveDraftAsync(Draft draft, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Autosave. An account with no running sync (no saved password, or one that needs a new app password) keeps the draft in the store;
+    /// it goes up to Gmail when the account syncs again.
+    /// </summary>
+    public async Task SaveDraftAsync(Draft draft, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(draft);
-        return (Sync(draft.AccountId) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount)).SaveDraftAsync(draft, cancellationToken);
+        if (Sync(draft.AccountId) is { } sync)
+        {
+            await sync.SaveDraftAsync(draft, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (Account(draft.AccountId) is null)
+        {
+            throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        }
+
+        var existing = await _store.GetDraftAsync(draft.AccountId, draft.Id, cancellationToken).ConfigureAwait(false);
+        var stored = existing is null
+            ? draft
+            : draft with { RemoteId = draft.RemoteId ?? existing.RemoteId, MessageId = draft.MessageId ?? existing.MessageId, ThreadId = draft.ThreadId ?? existing.ThreadId };
+        await _store.SaveDraftAsync(
+            stored with { IsDiscarded = false, SyncState = DraftSyncState.Dirty, UpdatedAt = _configuration.Clock.Now() },
+            cancellationToken).ConfigureAwait(false);
     }
 
-    public Task DiscardDraftAsync(AccountId account, string id, CancellationToken cancellationToken = default) =>
-        (Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount)).DiscardDraftAsync(id, cancellationToken);
+    /// <summary>Discards a draft. Without a running sync the local copy is removed and nothing is thrown (the Gmail copy, if any, stays).</summary>
+    public async Task DiscardDraftAsync(AccountId account, string id, CancellationToken cancellationToken = default)
+    {
+        if (Sync(account) is { } sync)
+        {
+            await sync.DiscardDraftAsync(id, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await _store.DeleteDraftAsync(account, id, cancellationToken).ConfigureAwait(false);
+    }
 }

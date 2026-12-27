@@ -120,6 +120,35 @@ public class ConversationViewModelTests
     }
 
     [Fact]
+    public void AReplyCanBeSentFromAnAliasAndTheChoiceIsForgottenOnTheNextConversation()
+    {
+        var model = Loaded(Thread());
+        ConversationIntent? seen = null;
+        model.OnIntent = intent => seen = intent;
+        model.SelectFrom(Atelier, "studio@atelier.example");
+        model.ReplyText = "On it";
+        model.SendReply();
+        Assert.Equal(new ConversationIntent.SendReply(Key, "On it", Atelier, "studio@atelier.example"), seen);
+        Assert.Equal("studio@atelier.example", model.FromAddress);
+        model.SelectFrom(Atelier, null);
+        Assert.Null(model.FromAddress);
+    }
+
+    [Fact]
+    public void AFromKeyRoundTripsAndPicksTheRightEntry()
+    {
+        var tint = new GNative.Desktop.Design.AccountTint("#5AA2FF", "#1F6FE0");
+        var own = new ReplyFromOption(Atelier, "Atelier", tint);
+        var alias = new ReplyFromOption(Atelier, "Studio <studio@atelier.example>", tint, "Studio@Atelier.example");
+        Assert.NotEqual(own.Key, alias.Key);
+        Assert.Equal((Atelier, (string?)null), ReplyFromOption.ParseKey(own.Key));
+        Assert.Equal((Atelier, (string?)"studio@atelier.example"), ReplyFromOption.ParseKey(alias.Key));
+        Assert.True(alias.Matches(Atelier, "STUDIO@atelier.example"));
+        Assert.False(alias.Matches(Atelier, null));
+        Assert.True(own.Matches(Atelier, null));
+    }
+
+    [Fact]
     public void SendingAndItsOutcome()
     {
         var model = Loaded(Thread());

@@ -16,6 +16,10 @@ internal sealed class FakeBackend : IComposerBackend
 
     public bool Fail { get; set; }
 
+    public Exception? DiscardFailure { get; set; }
+
+    public List<Guid> Discarded { get; } = [];
+
     public Task<SendTicket> SendAsync(OutgoingDraft draft, TimeSpan undoDelay, CancellationToken cancellationToken = default)
     {
         if (Fail)
@@ -44,7 +48,11 @@ internal sealed class FakeBackend : IComposerBackend
         return Task.CompletedTask;
     }
 
-    public Task DiscardAsync(Guid draftId, AccountId account, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task DiscardAsync(Guid draftId, AccountId account, CancellationToken cancellationToken = default)
+    {
+        Discarded.Add(draftId);
+        return DiscardFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
 }
 
 /// <summary>Ported from ComposerSendFlowTests.swift.</summary>

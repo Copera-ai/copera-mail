@@ -101,7 +101,7 @@ public sealed partial class ConversationViewModel
 
         _progress = ReplyProgress.Sending;
         RaiseAll();
-        Perform(new ConversationIntent.SendReply(key, _replyText, from));
+        Perform(new ConversationIntent.SendReply(key, _replyText, from, _fromAddress));
     }
 
     /// <summary>The host reports how sending ended: success clears the box, failure keeps the text and shows the error.</summary>

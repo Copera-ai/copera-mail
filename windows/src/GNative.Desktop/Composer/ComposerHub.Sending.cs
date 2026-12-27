@@ -58,7 +58,7 @@ public sealed partial class ComposerHub
     }
 
     /// <summary>A reply written in the reader's reply box goes out the same way as a message from the composer.</summary>
-    public async Task<bool> SendQuickReplyAsync(string text, AccountId account, ConversationViewModel conversation)
+    public async Task<bool> SendQuickReplyAsync(string text, AccountId account, ConversationViewModel conversation, string? fromAddress = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(conversation);
@@ -67,8 +67,15 @@ public sealed partial class ComposerHub
             return false;
         }
 
-        var sender = _senders.FirstOrDefault(candidate => candidate.AccountId == account && !candidate.IsAlias);
+        var sender = (fromAddress is null ? null : _senders.FirstOrDefault(candidate => candidate.AccountId == account && string.Equals(candidate.Email, fromAddress, StringComparison.OrdinalIgnoreCase)))
+            ?? _senders.FirstOrDefault(candidate => candidate.AccountId == account && !candidate.IsAlias);
         var model = MakeModel(conversation.ReplyAllSelected ? ComposerMode.ReplyAll : ComposerMode.Reply, source, sender);
+        // A reply starts from the address that received the message; an explicit choice in the From menu (another account, or an alias) wins.
+        if (sender is not null && (fromAddress is not null || account != source.ThreadKey.Account))
+        {
+            model.From = sender;
+        }
+
         return model.MakeOutgoing(Paragraphs(text), text) is { } draft && await StartAsync(draft, model).ConfigureAwait(true);
     }
 
@@ -85,10 +92,23 @@ public sealed partial class ComposerHub
                 _ = SaveAsync(save.Draft, model);
                 break;
             case ComposerIntent.Discard discard when _backend is { } backend:
-                _ = backend.DiscardAsync(discard.DraftId, model.AccountId);
+                _ = DiscardInBackendAsync(backend, discard.DraftId, model.AccountId);
                 break;
             default:
                 break;
+        }
+    }
+
+    /// <summary>Deletes the saved draft. A failure of the service (an account with no running sync, a store error) is shown, never thrown from a click handler.</summary>
+    private async Task DiscardInBackendAsync(IComposerBackend backend, Guid draftId, AccountId account)
+    {
+        try
+        {
+            await backend.DiscardAsync(draftId, account).ConfigureAwait(true);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Toasts.Show(new ComposerToast("Couldn’t discard the saved draft.", account, Duration: TimeSpan.FromSeconds(6), Kind: ComposerToastKind.Failure));
         }
     }
 

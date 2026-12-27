@@ -131,7 +131,8 @@ public sealed class ConversationEventRouter
                 _model.RefreshSuggestions(more: true);
                 break;
             case PageEvent.FromAccount e:
-                _model.FromAccount = new AccountId(e.Id);
+                var (account, address) = ReplyFromOption.ParseKey(e.Id);
+                _model.SelectFrom(account, address);
                 break;
             default:
                 break;
