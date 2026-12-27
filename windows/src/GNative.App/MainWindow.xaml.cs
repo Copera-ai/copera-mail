@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
         _options = options;
         _live = live;
         var paths = options.DataDirectory is { } directory ? new AppPaths(directory) : AppPaths.ForCurrentUser();
-        Fixture = live is null ? new FixtureMailSource(options.ThreadCount) : null;
+        Fixture = live is null ? new FixtureMailSource(options.ThreadCount, options.ServerCounts) : null;
         // The service captures this thread's synchronization context (set in Program), so its events arrive on the UI thread.
         // Nothing is saved: this build holds sample data only, so there is nothing to lose when it restarts.
         _updates = options.FakeUpdate
@@ -62,6 +62,12 @@ public sealed partial class MainWindow : Window
             : new MainWindowViewModel(live.Source, TimeZoneInfo.Local, account => live.Colors.Tint(account) ?? live.Colors.EnsureTint(account), new UpdatesModel(_updates, version), live.Views);
         InitializeComponent();
         InitializeLive();
+        if (options.ServerCounts && live is null)
+        {
+            // Screenshots of the real mailbox counts: a download in progress, as a Gmail with thousands of messages shows it at first sync.
+            ViewModel.PreviewSyncStatus(SyncStatus.Syncing(4_200, 22_000));
+        }
+
 #if GN_BENCH
         if (Bench.ListBench.PathFromArguments() is { } benchPath)
         {

@@ -36,6 +36,12 @@ public sealed record LaunchOptions
     /// <summary>Pretends that a fictitious update with sample notes is ready (screenshots of the update window).</summary>
     public bool FakeUpdate { get; init; }
 
+    /// <summary>
+    /// Shows server-sized numbers in the fixture mailbox (sidebar counts, list header totals and a download progress line in the footer)
+    /// for the screenshots of the real mailbox counts. Implies <c>--fixtures</c>.
+    /// </summary>
+    public bool ServerCounts { get; init; }
+
     /// <summary>Arguments that were not understood; the app ignores them but tests can see them.</summary>
     public IReadOnlyList<string> Unrecognized { get; init; } = [];
 
@@ -67,6 +73,9 @@ public sealed record LaunchOptions
                 case "--update-feed" when index + 1 < args.Count && IsLocalServer(args[index + 1]):
                     options = options with { UpdateFeed = args[index + 1] };
                     index++;
+                    break;
+                case "--server-counts":
+                    options = options with { ServerCounts = true, Fixtures = true };
                     break;
                 case "--fake-update":
                     options = options with { FakeUpdate = true };

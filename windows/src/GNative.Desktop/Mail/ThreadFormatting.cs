@@ -95,6 +95,32 @@ public static class ThreadDateFormatter
 
 public static class Counts
 {
+    /// <summary>
+    /// Exact counter text of the sidebar rows: nothing at zero, the whole number with the culture's grouping ("1,284") up to 9,999, then
+    /// compact with one decimal ("12.5k") so it still fits the row. Shared with the Mac (<c>shared/vectors/sidebar-count.json</c>).
+    /// </summary>
+    public static string? Sidebar(int count, CultureInfo? culture = null)
+    {
+        if (count <= 0)
+        {
+            return null;
+        }
+
+        if (count <= 9_999)
+        {
+            return Grouped(count, culture);
+        }
+
+        var tenths = (count + 50) / 100;
+        var whole = tenths / 10;
+        var text = whole.ToString(CultureInfo.InvariantCulture);
+        return tenths % 10 == 0 ? text + "k" : text + "." + (tenths % 10).ToString(CultureInfo.InvariantCulture) + "k";
+    }
+
+    /// <summary>A count with the culture's digit grouping ("12,480"); zero and negatives print as "0".</summary>
+    public static string Grouped(int count, CultureInfo? culture = null) =>
+        Math.Max(count, 0).ToString("N0", culture ?? CultureInfo.CurrentCulture);
+
     /// <summary>Counter pill text shared by the rail and the sidebar: 1 to 99, then "99+"; nothing at zero.</summary>
     public static string? Capped(int count, int cap = 99) =>
         count <= 0 ? null : count > cap ? string.Create(CultureInfo.InvariantCulture, $"{cap}+") : count.ToString(CultureInfo.InvariantCulture);

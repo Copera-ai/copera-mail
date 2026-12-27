@@ -1,3 +1,4 @@
+using System.Globalization;
 using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Search;
@@ -184,13 +185,13 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>The words of the footer: what the Mac says, with the clock of this computer.</summary>
-    public static string FooterTextOf(SyncStatus status, DateTimeOffset now, TimeZoneInfo zone)
+    public static string FooterTextOf(SyncStatus status, DateTimeOffset now, TimeZoneInfo zone, CultureInfo? culture = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(zone);
         return status.Kind switch
         {
-            SyncStatusKind.Syncing when status.Total > 0 => $"Syncing {status.Done} of {status.Total}",
+            SyncStatusKind.Syncing when status.Total > 0 => $"Downloading mail… {Counts.Grouped(status.Done, culture)} of {Counts.Grouped(status.Total, culture)}",
             SyncStatusKind.Syncing => "Syncing…",
             SyncStatusKind.Waiting => "Waiting for Gmail…",
             SyncStatusKind.Offline => status.At is { } last ? $"Offline, last synced {Ago(last, now, zone)}" : "Offline",

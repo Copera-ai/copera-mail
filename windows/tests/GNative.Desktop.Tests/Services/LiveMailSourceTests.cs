@@ -272,7 +272,7 @@ public class LiveViewModelTests
     }
 
     [Theory]
-    [InlineData(SyncStatusKind.Syncing, 3, 10, "Syncing 3 of 10")]
+    [InlineData(SyncStatusKind.Syncing, 3, 10, "Downloading mail\u2026 3 of 10")]
     [InlineData(SyncStatusKind.Syncing, 0, 0, "Syncing\u2026")]
     [InlineData(SyncStatusKind.Waiting, 0, 0, "Waiting for Gmail\u2026")]
     public void TheFooterWordsFollowTheMac(SyncStatusKind kind, int done, int total, string expected) =>

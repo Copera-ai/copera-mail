@@ -17,6 +17,11 @@ public sealed partial class AppServices : INotificationResponder
 {
     private readonly Dictionary<AccountId, AccountSyncStatus> _statuses = [];
     private readonly Dictionary<AccountId, (int Done, int Total)> _progress = [];
+
+    /// <summary>When a download count last reached the UI: counts are published at most twice a second, the end always goes out.</summary>
+    private readonly Dictionary<AccountId, DateTimeOffset> _progressPublishedAt = [];
+
+    internal static readonly TimeSpan ProgressPublishInterval = TimeSpan.FromMilliseconds(500);
     private readonly Dictionary<AccountId, DateTimeOffset> _lastSync = [];
 
     /// <summary>When each account last showed it is working (a "syncing" status or a count); the footer ignores work older than the stale limit.</summary>
@@ -96,7 +101,15 @@ public sealed partial class AppServices : INotificationResponder
                         _ = _progress.Remove(account);
                     }
 
-                    publish = progress.Done >= progress.Total || progress.Done % 10 == 0;
+                    // The count itself moves with every batch, but the footer needs it twice a second at most; the end always goes out.
+                    var now = _time.GetUtcNow();
+                    publish = progress.Done >= progress.Total
+                        || !_progressPublishedAt.TryGetValue(account, out var published)
+                        || now - published >= ProgressPublishInterval;
+                    if (publish)
+                    {
+                        _progressPublishedAt[account] = now;
+                    }
                 }
 
                 if (progress.Done < progress.Total)
@@ -126,6 +139,10 @@ public sealed partial class AppServices : INotificationResponder
                 break;
             case SyncEventKind.ActionFailed failed:
                 ActionFailed?.Invoke(account, failed.Kind, failed.Message);
+                Hub.Publish([account]);
+                break;
+            case SyncEventKind.CountsChanged:
+                await RefreshBadgeAsync().ConfigureAwait(false);
                 Hub.Publish([account]);
                 break;
             case SyncEventKind.LabelsChanged:

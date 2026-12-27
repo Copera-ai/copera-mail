@@ -310,6 +310,17 @@ public sealed class MailKitGmailServer : IGmailServer
             },
             cancellationToken);
 
+    public Task<ImapMailboxCounts> StatusAsync(string mailbox, CancellationToken cancellationToken) =>
+        RunAsync(
+            async (client, token) =>
+            {
+                // STATUS never changes the selected mailbox, so the folder that is open stays open.
+                var folder = await FolderAsync(client, mailbox, token).ConfigureAwait(false);
+                await folder.StatusAsync(StatusItems.Count | StatusItems.Unread, token).ConfigureAwait(false);
+                return new ImapMailboxCounts(folder.Count, folder.Unread);
+            },
+            cancellationToken);
+
     // MARK: Fetching
 
     public Task<IReadOnlyList<ImapFetchData>> FetchHeadersAsync(

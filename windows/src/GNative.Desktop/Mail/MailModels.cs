@@ -16,12 +16,27 @@ public sealed record RailAccount(AccountId Id, string Name, string Email, int Un
     public string Initial => Name.Length == 0 ? string.Empty : Name[..1].ToUpperInvariant();
 }
 
-public sealed record SidebarLabel(AccountId Account, string Id, string Name, string? ColorHex = null, int Depth = 0, bool IsFavorite = false, int Unread = 0);
+/// <summary>Messages carrying the label come from the server's STATUS (<see cref="Messages"/> is null until it has answered).</summary>
+public sealed record SidebarLabel(
+    AccountId Account,
+    string Id,
+    string Name,
+    string? ColorHex = null,
+    int Depth = 0,
+    bool IsFavorite = false,
+    int Unread = 0,
+    int? Messages = null);
 
 public readonly record struct AccountCount(AccountId Account, int Count);
 
+/// <summary>The server's exact size of one mailbox of one account, in messages (IMAP STATUS MESSAGES and UNSEEN).</summary>
+public readonly record struct AccountMailboxStats(AccountId Account, int Messages, int Unread);
+
 public sealed record MailboxItem(SystemMailbox Mailbox, IReadOnlyList<AccountCount> Counts)
 {
+    /// <summary>The exact size of the mailbox per account (the list header); empty until the server has answered.</summary>
+    public IReadOnlyList<AccountMailboxStats> Stats { get; init; } = [];
+
     public int Total => Counts.Sum(count => count.Count);
 }
 

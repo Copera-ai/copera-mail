@@ -20,10 +20,34 @@ internal static class Schema
 
     public const string CurrentVersion = "v1";
 
+    /// <summary>Added after v1 shipped: a plain additive table, so <see cref="Version"/> stays and no cache is discarded.</summary>
+    public const string MailboxCountsMigration = "v2-mailbox-counts";
+
     public static void Migrate(Db db)
     {
         db.Execute("CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)");
-        if (db.Exists("SELECT EXISTS (SELECT 1 FROM grdb_migrations WHERE identifier = ?)", CurrentVersion))
+        if (!db.Exists("SELECT EXISTS (SELECT 1 FROM grdb_migrations WHERE identifier = ?)", CurrentVersion))
+        {
+            db.Execute("BEGIN IMMEDIATE");
+            try
+            {
+                foreach (var script in new[] { Core, BlobsAndDrafts, JournalAndSearch, Contacts, Extras })
+                {
+                    RunScript(db.Connection, script);
+                }
+
+                db.Execute("INSERT INTO grdb_migrations (identifier) VALUES (?)", CurrentVersion);
+                db.Execute("PRAGMA user_version = " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                db.Execute("COMMIT");
+            }
+            catch
+            {
+                db.Execute("ROLLBACK");
+                throw;
+            }
+        }
+
+        if (db.Exists("SELECT EXISTS (SELECT 1 FROM grdb_migrations WHERE identifier = ?)", MailboxCountsMigration))
         {
             return;
         }
@@ -31,13 +55,8 @@ internal static class Schema
         db.Execute("BEGIN IMMEDIATE");
         try
         {
-            foreach (var script in new[] { Core, BlobsAndDrafts, JournalAndSearch, Contacts, Extras })
-            {
-                RunScript(db.Connection, script);
-            }
-
-            db.Execute("INSERT INTO grdb_migrations (identifier) VALUES (?)", CurrentVersion);
-            db.Execute("PRAGMA user_version = " + Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            RunScript(db.Connection, MailboxCounts);
+            db.Execute("INSERT INTO grdb_migrations (identifier) VALUES (?)", MailboxCountsMigration);
             db.Execute("COMMIT");
         }
         catch
@@ -46,6 +65,18 @@ internal static class Schema
             throw;
         }
     }
+
+    /// <summary>The server's MESSAGES / UNSEEN of each mailbox and label (IMAP STATUS), kept adjusted by local edits until the next answer.</summary>
+    private const string MailboxCounts = """
+        CREATE TABLE IF NOT EXISTS mailbox_counts (
+            account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            label_id   TEXT    NOT NULL,
+            messages   INTEGER NOT NULL DEFAULT 0,
+            unread     INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, label_id)
+        ) WITHOUT ROWID;
+        """;
 
     private static void RunScript(SqliteConnection connection, string script)
     {

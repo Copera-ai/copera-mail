@@ -46,6 +46,8 @@ public sealed partial class AccountSync : IAsyncDisposable
     private DateTimeOffset? _lastJournalPrune;
     private DateTimeOffset? _lastDraftsSync;
     private DateTimeOffset? _lastSweep;
+    private DateTimeOffset? _lastCountsRefresh;
+    private DateTimeOffset? _lastLabelCountsRefresh;
     private MailboxNames _names = new();
 
     /// <summary>Messages in All Mail as of the last SELECT (the total of the backfill's progress).</summary>

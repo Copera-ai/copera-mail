@@ -21,8 +21,7 @@ public sealed partial class MainWindowViewModel
             MailboxSelection.LabelBox label => LabelName(label.Account, label.LabelId),
             _ => string.Empty,
         };
-        var unread = _rows.Count(row => row.IsUnread);
-        ListSubtitle = unread > 0 ? $"{unread} unread" : string.Empty;
+        ListSubtitle = ListSubtitleOf(IsSearching ? null : ServerSizes(), _rows.Count(row => row.IsUnread));
         SearchPlaceholder = scope.Account is { } id
             ? $"Search {_accountList.FirstOrDefault(a => a.Id == id)?.Name ?? "mail"}"
             : scope.IsView ? $"Search {ViewName(scope)}" : "Search all mail";

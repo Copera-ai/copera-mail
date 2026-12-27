@@ -83,7 +83,7 @@ public sealed class AccountsTests
             Assert.Contains(expected, tables);
         }
 
-        Assert.Equal(["v1"], await fixture.Store.ReadAsync(db => db.Strings("SELECT identifier FROM grdb_migrations")));
+        Assert.Equal(["v1", "v2-mailbox-counts"], await fixture.Store.ReadAsync(db => db.Strings("SELECT identifier FROM grdb_migrations ORDER BY rowid")));
     }
 
     [Fact]

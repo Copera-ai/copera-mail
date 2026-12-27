@@ -50,6 +50,10 @@ public class IdentityTests
             SystemMailboxInfo.All.Select(box => box.Title()));
         Assert.True(SystemMailbox.Inbox.ShowsPerAccountCounts());
         Assert.True(SystemMailbox.Drafts.ShowsPerAccountCounts());
-        Assert.False(SystemMailbox.Spam.ShowsPerAccountCounts());
+        Assert.True(SystemMailbox.Spam.ShowsPerAccountCounts());
+        Assert.False(SystemMailbox.Sent.ShowsPerAccountCounts());
+        Assert.Equal(["INBOX", null, null, "SENT", "DRAFT", "ALL_MAIL", "SPAM", "TRASH"], SystemMailboxInfo.All.Select(box => box.CountKey()));
+        Assert.True(SystemMailbox.Inbox.CountsUnread());
+        Assert.False(SystemMailbox.Drafts.CountsUnread());
     }
 }

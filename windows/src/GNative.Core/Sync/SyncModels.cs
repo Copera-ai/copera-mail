@@ -20,6 +20,9 @@ public abstract record SyncEventKind
 
     public sealed record LabelsChanged : SyncEventKind;
 
+    /// <summary>The exact mailbox counts changed (a STATUS answer, or a local edit adjusted them).</summary>
+    public sealed record CountsChanged : SyncEventKind;
+
     /// <summary>Messages that arrived since the last cycle and are unread in the Inbox (for notifications).</summary>
     public sealed record NewMessages(ValueList<NewMessage> Messages) : SyncEventKind;
 

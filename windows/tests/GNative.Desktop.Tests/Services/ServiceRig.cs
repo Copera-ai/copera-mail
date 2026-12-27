@@ -132,12 +132,13 @@ internal sealed class ServiceRig : IAsyncDisposable
         int threads = 3,
         string email = "alice@example.test",
         TimeProvider? time = null,
-        TimeSpan? staleAfter = null)
+        TimeSpan? staleAfter = null,
+        Func<string, Exception?>? fault = null)
     {
         var store = MailStore.InMemory();
         var account = new Account(email, "Alice Test");
         await store.SaveAccountAsync(account);
-        var gmail = new FakeGmailServer(email);
+        var gmail = new FakeGmailServer(email) { Fault = fault };
         var submitter = new FakeSubmitter { OnSent = raw => gmail.SaveSentCopy(raw) };
         var messages = new List<ulong>();
         for (var index = 0; index < threads; index++)

@@ -434,6 +434,16 @@ internal sealed class FakeGmailServer : IGmailServer
         }
     }
 
+    public Task<ImapMailboxCounts> StatusAsync(string mailbox, CancellationToken cancellationToken)
+    {
+        Enter("STATUS " + mailbox);
+        lock (_gate)
+        {
+            var members = Refresh(mailbox);
+            return Task.FromResult(new ImapMailboxCounts(members.Count, members.Count(entry => !entry.Flags.Contains("\\Seen"))));
+        }
+    }
+
     public Task<IReadOnlyList<ImapFetchData>> FetchHeadersAsync(string mailbox, IReadOnlyList<ImapUidRange> uidRanges, CancellationToken cancellationToken)
     {
         Enter("FETCH-HEADERS " + mailbox);

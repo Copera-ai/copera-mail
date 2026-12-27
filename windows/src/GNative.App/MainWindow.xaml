@@ -272,10 +272,15 @@
       </ScrollViewer>
       <StackPanel Grid.Row="2">
         <Rectangle Height="1" Fill="{ThemeResource GN.Border}" />
-        <StackPanel Orientation="Horizontal" Height="40" Padding="16,0" Spacing="8">
+        <!-- SW-95: "Downloading mail… 4,200 of 22,000" needs a second line in the narrow sidebar. -->
+        <Grid MinHeight="40" Padding="16,6" ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
           <Ellipse x:Name="SyncDot" Width="7" Height="7" Fill="{ThemeResource GN.Ok}" VerticalAlignment="Center" />
-          <TextBlock x:Name="SyncLabel" Text="{x:Bind ViewModel.SyncText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+          <TextBlock x:Name="SyncLabel" Grid.Column="1" Text="{x:Bind ViewModel.SyncText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+        </Grid>
       </StackPanel>
     </Grid>
     <Rectangle Grid.Column="3" Fill="{ThemeResource GN.Border}" />

@@ -166,14 +166,14 @@ public sealed partial class MainWindowViewModel
             tinted =
             [
                 .. item.Counts
-                    .Where(count => scope.Includes(count.Account) && Counts.Capped(count.Count) is not null)
-                    .Select(count => new TintedCount(Counts.Capped(count.Count)!, TintKeys.For(_tintOf(count.Account)))),
+                    .Where(count => scope.Includes(count.Account) && Counts.Sidebar(count.Count) is not null)
+                    .Select(count => new TintedCount(Counts.Sidebar(count.Count)!, TintKeys.For(_tintOf(count.Account)))),
             ];
         }
         else
         {
             var value = scope.IsAll ? item.Total : item.Counts.Where(count => scope.Includes(count.Account)).Sum(count => count.Count);
-            plain = Counts.Capped(value);
+            plain = Counts.Sidebar(value);
         }
 
         return new SidebarItemViewModel
@@ -192,7 +192,7 @@ public sealed partial class MainWindowViewModel
     private SidebarItemViewModel LabelItem(SidebarLabel label, bool showsDot)
     {
         var mailbox = MailboxSelection.Label(label.Account, label.Id);
-        var count = Counts.Capped(label.Unread);
+        var count = Counts.Sidebar(label.Unread);
         return new SidebarItemViewModel
         {
             Kind = SidebarItemKind.Label,

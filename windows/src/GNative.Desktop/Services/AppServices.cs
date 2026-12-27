@@ -266,6 +266,7 @@ public sealed partial class AppServices : IAsyncDisposable
                 remaining = [.. _accounts.Select(candidate => candidate.Id)];
                 _ = _statuses.Remove(id);
                 _ = _progress.Remove(id);
+                _ = _progressPublishedAt.Remove(id);
                 _ = _lastSync.Remove(id);
                 _ = _syncActivity.Remove(id);
                 _ = _needsLogin.Remove(id);
@@ -328,6 +329,7 @@ public sealed partial class AppServices : IAsyncDisposable
         {
             _ = _statuses.Remove(id);
             _ = _progress.Remove(id);
+            _ = _progressPublishedAt.Remove(id);
             _ = _needsLogin.Remove(id);
         }
     }

@@ -105,6 +105,12 @@ public sealed record SyncConfig
     /// <summary>Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting on retries.</summary>
     public TimeSpan ThreadOpenDeadline { get; init; } = TimeSpan.FromSeconds(20);
 
+    /// <summary>A cycle that found nothing still refreshes the mailbox counts (STATUS) when the last refresh is older than this.</summary>
+    public TimeSpan CountsInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>User labels are asked less often than the system mailboxes: one STATUS round trip each.</summary>
+    public TimeSpan LabelCountsInterval { get; init; } = TimeSpan.FromSeconds(120);
+
     /// <summary>The background download of bodies nobody opened yet.</summary>
     public PrefetchPolicy Prefetch { get; init; } = new();
 

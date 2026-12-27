@@ -284,26 +284,57 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
 
     private async Task<IReadOnlyList<MailboxItem>> BuildMailboxesAsync(IReadOnlyList<AccountId> accounts)
     {
+        var stored = new Dictionary<AccountId, IReadOnlyDictionary<string, MailboxCount>>();
+        foreach (var account in accounts)
+        {
+            stored[account] = await StoredCountsAsync(account).ConfigureAwait(false);
+        }
+
         var items = new List<MailboxItem>();
         foreach (var mailbox in SystemMailboxInfo.All)
         {
             var counts = new List<AccountCount>();
-            if (mailbox.ShowsPerAccountCounts())
+            var stats = new List<AccountMailboxStats>();
+            foreach (var account in accounts)
             {
-                foreach (var account in accounts)
+                MailboxCount? known = mailbox.CountKey() is { } key && stored[account].TryGetValue(key, out var found) ? found : null;
+                if (known is { } size)
                 {
-                    counts.Add(new AccountCount(account, await CountAsync(mailbox, account).ConfigureAwait(false)));
+                    stats.Add(new AccountMailboxStats(account, size.Messages, size.Unread));
+                }
+
+                if (mailbox.ShowsPerAccountCounts())
+                {
+                    counts.Add(new AccountCount(account, await CountAsync(mailbox, account, known).ConfigureAwait(false)));
                 }
             }
 
-            items.Add(new MailboxItem(mailbox, counts));
+            items.Add(new MailboxItem(mailbox, counts) { Stats = stats });
         }
 
         return items;
     }
 
-    private async Task<int> CountAsync(SystemMailbox mailbox, AccountId account)
+    private async Task<IReadOnlyDictionary<string, MailboxCount>> StoredCountsAsync(AccountId account)
     {
+        try
+        {
+            return await _store.GetMailboxCountsAsync(account).ConfigureAwait(false);
+        }
+        catch (StoreException)
+        {
+            return new Dictionary<string, MailboxCount>();
+        }
+    }
+
+    /// <summary>The server's number when it has answered (exact, not capped by what was downloaded); the local thread count until then.</summary>
+    private async Task<int> CountAsync(SystemMailbox mailbox, AccountId account, MailboxCount? known)
+    {
+        if (known is { } size)
+        {
+            return mailbox.CountsUnread() ? size.Unread : size.Messages;
+        }
+
         try
         {
             return mailbox switch
@@ -323,10 +354,12 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
     {
         IReadOnlyDictionary<string, int> unread;
         IReadOnlyList<Label> all;
+        IReadOnlyDictionary<string, MailboxCount> stored;
         try
         {
             unread = await _store.GetUnreadCountsAsync(account).ConfigureAwait(false);
             all = await _store.GetLabelsAsync(account).ConfigureAwait(false);
+            stored = await _store.GetMailboxCountsAsync(account).ConfigureAwait(false);
         }
         catch (StoreException)
         {
@@ -347,7 +380,8 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
                         label.ColorBackground,
                         parts.Length > 1 ? 1 : 0,
                         _services.Preferences.IsFavorite(label.Id, account),
-                        unread.GetValueOrDefault(label.Id));
+                        stored.TryGetValue(label.Id, out var known) ? known.Unread : unread.GetValueOrDefault(label.Id),
+                        stored.TryGetValue(label.Id, out var size) ? size.Messages : null);
                 }),
         ];
     }

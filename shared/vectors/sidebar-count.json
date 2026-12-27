@@ -1,0 +1,83 @@
+{
+  "description": "Sidebar counter text (SW-94/SW-95): nothing at zero, the whole number with the locale's grouping up to 9,999, then compact with one decimal ('12.5k'). locale is a BCP 47 tag with underscores (the Swift form). expect is the text, or null for no counter. Fictitious numbers only.",
+  "cases": [
+    {
+      "name": "zero shows nothing",
+      "count": 0,
+      "locale": "en_US",
+      "expect": null
+    },
+    {
+      "name": "negative shows nothing",
+      "count": -3,
+      "locale": "en_US",
+      "expect": null
+    },
+    {
+      "name": "one",
+      "count": 1,
+      "locale": "en_US",
+      "expect": "1"
+    },
+    {
+      "name": "99 is exact",
+      "count": 99,
+      "locale": "en_US",
+      "expect": "99"
+    },
+    {
+      "name": "100 is not capped",
+      "count": 100,
+      "locale": "en_US",
+      "expect": "100"
+    },
+    {
+      "name": "1284 is grouped",
+      "count": 1284,
+      "locale": "en_US",
+      "expect": "1,284"
+    },
+    {
+      "name": "9999 is the last exact number",
+      "count": 9999,
+      "locale": "en_US",
+      "expect": "9,999"
+    },
+    {
+      "name": "10000 is compact without decimal",
+      "count": 10000,
+      "locale": "en_US",
+      "expect": "10k"
+    },
+    {
+      "name": "12404 rounds down to one decimal",
+      "count": 12404,
+      "locale": "en_US",
+      "expect": "12.4k"
+    },
+    {
+      "name": "12480 rounds up to one decimal",
+      "count": 12480,
+      "locale": "en_US",
+      "expect": "12.5k"
+    },
+    {
+      "name": "99999 rounds to 100k",
+      "count": 99999,
+      "locale": "en_US",
+      "expect": "100k"
+    },
+    {
+      "name": "german grouping uses a dot",
+      "count": 1284,
+      "locale": "de_DE",
+      "expect": "1.284"
+    },
+    {
+      "name": "compact form keeps the dot of the decimal in every locale",
+      "count": 12480,
+      "locale": "de_DE",
+      "expect": "12.5k"
+    }
+  ]
+}

@@ -70,6 +70,9 @@ public sealed record ImapListEntry(string Name, IReadOnlyList<string> Attributes
 /// <summary>The counters a SELECT answers with.</summary>
 public sealed record ImapMailboxStatus(int Exists, uint? UidValidity, uint? UidNext, ulong? HighestModSeq);
 
+/// <summary>What STATUS answered for a mailbox: its size and its unseen messages (a count the server left out is <c>null</c>).</summary>
+public sealed record ImapMailboxCounts(int? Messages, int? Unseen);
+
 /// <summary>What one message's FETCH carried. Absent items are <c>null</c>.</summary>
 public sealed record ImapFetchData
 {

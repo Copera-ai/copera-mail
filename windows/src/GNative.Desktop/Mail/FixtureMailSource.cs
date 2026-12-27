@@ -23,6 +23,30 @@ public sealed class FixtureMailSource : IMailSource
     private readonly Dictionary<AccountId, List<SidebarLabel>> _labels;
 
     private int _incoming;
+    private readonly bool _serverCounts;
+
+    /// <summary>Fictitious STATUS answers (messages, unread) of the mailboxes, per account, for <c>--server-counts</c>.</summary>
+    private static readonly Dictionary<(SystemMailbox Box, AccountId Account), (int Messages, int Unread)> ServerSizes = new()
+    {
+        [(SystemMailbox.Inbox, Personal)] = (12_480, 1_284),
+        [(SystemMailbox.Inbox, Nodo)] = (4_200, 312),
+        [(SystemMailbox.Inbox, Atelier)] = (1_830, 96),
+        [(SystemMailbox.Sent, Personal)] = (8_214, 0),
+        [(SystemMailbox.Sent, Nodo)] = (2_650, 0),
+        [(SystemMailbox.Sent, Atelier)] = (911, 0),
+        [(SystemMailbox.Drafts, Personal)] = (6, 6),
+        [(SystemMailbox.Drafts, Nodo)] = (2, 2),
+        [(SystemMailbox.Drafts, Atelier)] = (0, 0),
+        [(SystemMailbox.Spam, Personal)] = (41, 9),
+        [(SystemMailbox.Spam, Nodo)] = (12, 12),
+        [(SystemMailbox.Spam, Atelier)] = (3, 0),
+        [(SystemMailbox.Trash, Personal)] = (312, 0),
+        [(SystemMailbox.Trash, Nodo)] = (87, 0),
+        [(SystemMailbox.Trash, Atelier)] = (20, 0),
+        [(SystemMailbox.AllMail, Personal)] = (22_000, 1_284),
+        [(SystemMailbox.AllMail, Nodo)] = (9_410, 312),
+        [(SystemMailbox.AllMail, Atelier)] = (3_870, 96),
+    };
 
     /// <summary>The hand-written mailbox of the screenshots.</summary>
     public FixtureMailSource()
@@ -35,7 +59,17 @@ public sealed class FixtureMailSource : IMailSource
     /// of the hand-written ones (list stress runs, <c>--threads N</c>).
     /// </summary>
     public FixtureMailSource(int? generatedThreads)
+        : this(generatedThreads, serverCounts: false)
     {
+    }
+
+    /// <summary>
+    /// With <paramref name="serverCounts"/> the sidebar and the list header show server-sized numbers (a Gmail with thousands of messages,
+    /// as IMAP STATUS reports them) instead of the counts of the few fictitious conversations (<c>--server-counts</c>, screenshots).
+    /// </summary>
+    public FixtureMailSource(int? generatedThreads, bool serverCounts)
+    {
+        _serverCounts = serverCounts;
         _records = generatedThreads is { } count
             ? Generate(count)
             : [.. PersonalItems().Concat(NodoItems()).Concat(AtelierItems())];
@@ -80,17 +114,41 @@ public sealed class FixtureMailSource : IMailSource
     public IReadOnlyList<RailAccount> Accounts()
     {
         var counts = Counts();
-        return [.. _accounts.Select(account => account with { Unread = counts.UnreadInbox.GetValueOrDefault(account.Id) })];
+        return
+        [
+            .. _accounts.Select(account => account with
+            {
+                Unread = _serverCounts && ServerSizes.TryGetValue((SystemMailbox.Inbox, account.Id), out var size) ? size.Unread : counts.UnreadInbox.GetValueOrDefault(account.Id),
+            }),
+        ];
     }
 
     public IReadOnlyList<MailboxItem> Mailboxes()
     {
         var counts = Counts();
+        if (_serverCounts)
+        {
+            return [.. SystemMailboxInfo.All.Select(ServerSized)];
+        }
+
         return
         [
             .. SystemMailboxInfo.All.Select(box =>
                 new MailboxItem(box, [.. _accounts.Select(account => new AccountCount(account.Id, counts.Box.GetValueOrDefault((box, account.Id))))])),
         ];
+    }
+
+    /// <summary>A mailbox as the live source builds it once the server has answered: the row counts the server's numbers.</summary>
+    private MailboxItem ServerSized(SystemMailbox box)
+    {
+        var known = _accounts.Where(account => ServerSizes.ContainsKey((box, account.Id))).ToList();
+        var counts = box.ShowsPerAccountCounts()
+            ? known.Select(account => new AccountCount(account.Id, box.CountsUnread() ? ServerSizes[(box, account.Id)].Unread : ServerSizes[(box, account.Id)].Messages))
+            : [];
+        return new MailboxItem(box, [.. counts])
+        {
+            Stats = [.. known.Select(account => new AccountMailboxStats(account.Id, ServerSizes[(box, account.Id)].Messages, ServerSizes[(box, account.Id)].Unread))],
+        };
     }
 
     public IReadOnlyList<SidebarLabel> Labels(AccountId account)

@@ -78,11 +78,26 @@ public sealed partial class AppServices
         var perAccount = new Dictionary<AccountId, int>();
         foreach (var account in OrderedAccounts())
         {
-            var counts = await BestEffort(() => _store.GetUnreadCountsAsync(account.Id)).ConfigureAwait(false);
-            perAccount[account.Id] = counts is not null && counts.TryGetValue(SystemLabel.Inbox, out var inbox) ? inbox : 0;
+            perAccount[account.Id] = await InboxUnreadAsync(account.Id).ConfigureAwait(false);
         }
 
         return new UnreadSummary(perAccount);
+    }
+
+    /// <summary>
+    /// Unread Inbox messages: the server's exact number (IMAP STATUS, adjusted by local edits) once it has answered, and until then the
+    /// unread threads downloaded so far.
+    /// </summary>
+    internal async Task<int> InboxUnreadAsync(AccountId account)
+    {
+        var stored = await BestEffort(() => _store.GetMailboxCountsAsync(account)).ConfigureAwait(false);
+        if (stored is not null && stored.TryGetValue(SystemLabel.Inbox, out var known))
+        {
+            return known.Unread;
+        }
+
+        var counts = await BestEffort(() => _store.GetUnreadCountsAsync(account)).ConfigureAwait(false);
+        return counts is not null && counts.TryGetValue(SystemLabel.Inbox, out var inbox) ? inbox : 0;
     }
 
     internal async Task RefreshBadgeAsync() => await _configuration.Badge.UpdateAsync(await UnreadSummaryAsync().ConfigureAwait(false)).ConfigureAwait(false);

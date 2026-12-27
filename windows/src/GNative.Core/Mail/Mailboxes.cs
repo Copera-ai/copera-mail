@@ -32,7 +32,22 @@ public static class SystemMailboxInfo
 
     /// <summary>Mailboxes whose counts show per account, in the account colour, in the "all accounts" scope.</summary>
     public static bool ShowsPerAccountCounts(this SystemMailbox mailbox) =>
-        mailbox is SystemMailbox.Inbox or SystemMailbox.Drafts;
+        mailbox is SystemMailbox.Inbox or SystemMailbox.Drafts or SystemMailbox.Spam;
+
+    /// <summary>The key of the mailbox in the stored STATUS counts (a system label id, or All Mail's key); <c>null</c> for the virtual ones.</summary>
+    public static string? CountKey(this SystemMailbox mailbox) => mailbox switch
+    {
+        SystemMailbox.Inbox => Model.SystemLabel.Inbox,
+        SystemMailbox.Sent => Model.SystemLabel.Sent,
+        SystemMailbox.Drafts => Model.SystemLabel.Draft,
+        SystemMailbox.Spam => Model.SystemLabel.Spam,
+        SystemMailbox.Trash => Model.SystemLabel.Trash,
+        SystemMailbox.AllMail => Store.MailStore.AllMailCountKey,
+        _ => null,
+    };
+
+    /// <summary>Whether the row's counter is the unread number (Inbox, Spam) rather than the size (Drafts).</summary>
+    public static bool CountsUnread(this SystemMailbox mailbox) => mailbox is SystemMailbox.Inbox or SystemMailbox.Spam;
 }
 
 /// <summary>A system mailbox or one account's label.</summary>

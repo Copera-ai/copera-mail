@@ -186,6 +186,19 @@ public sealed partial class AccountSync
                 return false;
             }
 
+            // A quiet cycle that found nothing leaves the numbers alone unless they are getting old (RevealCycle cleared the flag).
+            bool stillQuiet;
+            lock (_gate)
+            {
+                stillQuiet = _quietCycle;
+            }
+
+            await RefreshCountsAsync(force: !silent || !stillQuiet, cancellationToken).ConfigureAwait(false);
+            if (!IsCurrent(generation))
+            {
+                return false;
+            }
+
             var finished = Clock.Now();
             PublishFinished(finished);
             await PruneJournalIfDueAsync(finished, cancellationToken).ConfigureAwait(false);

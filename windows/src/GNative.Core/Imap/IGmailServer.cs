@@ -22,6 +22,9 @@ public interface IGmailServer : IAsyncDisposable
     /// <summary>SELECT, answering the mailbox's counters (EXISTS, UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ).</summary>
     Task<ImapMailboxStatus> SelectAsync(string mailbox, CancellationToken cancellationToken);
 
+    /// <summary>STATUS (MESSAGES UNSEEN): the exact size of a mailbox, without selecting it.</summary>
+    Task<ImapMailboxCounts> StatusAsync(string mailbox, CancellationToken cancellationToken);
+
     /// <summary>Headers (UID, flags, Gmail ids and labels, date, size and the header fields a list row needs) of the messages in the UID ranges.</summary>
     Task<IReadOnlyList<ImapFetchData>> FetchHeadersAsync(string mailbox, IReadOnlyList<ImapUidRange> uidRanges, CancellationToken cancellationToken);
 

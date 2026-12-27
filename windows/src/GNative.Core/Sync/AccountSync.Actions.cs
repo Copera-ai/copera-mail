@@ -30,9 +30,16 @@ public sealed partial class AccountSync
             }
         }
 
+        // The labels are read before the change lands: the sidebar numbers move with the action, until the server's next STATUS.
+        var deltas = await CountDeltasAsync(changes.Select(change => change.MessageId), addLabels, removeLabels, cancellationToken).ConfigureAwait(false);
         if (await Store.RecordAsync(AccountId, kind, changes, Clock.Now(), cancellationToken).ConfigureAwait(false) is not { } operation)
         {
             return null;
+        }
+
+        if (await BestEffort.TryAsync(() => Store.AdjustMailboxCountsAsync(AccountId, deltas, cancellationToken)).ConfigureAwait(false) == true)
+        {
+            Emit(new SyncEventKind.CountsChanged());
         }
 
         Emit(new SyncEventKind.ThreadsChanged(threads.ToValueList()));
