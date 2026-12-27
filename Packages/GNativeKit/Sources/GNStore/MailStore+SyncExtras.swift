@@ -51,6 +51,11 @@ extension MailStore {
                 db, sql: "SELECT pk, thread_pk FROM messages WHERE account_id = ? AND id = ?", arguments: [accountID.rawValue, messageID]
             ) else { return }
             try Self.storeAttachments(db, messagePK: row["pk"], attachments: attachments)
+            // The parsed body is exact: it replaces what the header-time BODYSTRUCTURE guessed.
+            try db.execute(
+                sql: "UPDATE messages SET has_attachments = ? WHERE pk = ?",
+                arguments: [attachments.contains { !$0.isInline }, row["pk"] as Int64]
+            )
             try Self.refreshThread(db, pk: row["thread_pk"])
         }
     }

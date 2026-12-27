@@ -39,7 +39,7 @@ actor SerialGate {
 /// `GmailServer` over an `IMAPConnectionPool`: the command connection serves everything except IDLE, which has its own.
 public final class LiveGmailServer: GmailServer {
     static let headerItems = "UID FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS INTERNALDATE RFC822.SIZE "
-        + "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID)]"
+        + "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID)] BODYSTRUCTURE"
 
     private let pool: IMAPConnectionPool
     private let gate = SerialGate()
@@ -77,6 +77,18 @@ public final class LiveGmailServer: GmailServer {
 
     public func listMailboxes() async throws -> [IMAPListEntry] {
         try await gate.run { try await self.command(nil).listMailboxes() }
+    }
+
+    public func createMailbox(_ mailbox: String) async throws {
+        try await gate.run { try await self.command(nil).create(mailbox) }
+    }
+
+    public func renameMailbox(_ mailbox: String, to newName: String) async throws {
+        try await gate.run { try await self.command(nil).rename(mailbox, to: newName) }
+    }
+
+    public func deleteMailbox(_ mailbox: String) async throws {
+        try await gate.run { try await self.command(nil).delete(mailbox) }
     }
 
     public func select(_ mailbox: String) async throws -> IMAPMailboxStatus {

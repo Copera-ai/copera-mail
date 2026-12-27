@@ -32,6 +32,12 @@ final class LiveAccountAdmin: AccountAdmin {
     func removeAccount(_ id: AccountID) async throws {
         try await services().removeAccount(id)
     }
+
+    func aliases(for id: AccountID) async -> [EmailAddress] { await (try? services())?.aliases(account: id) ?? [] }
+
+    func setAliases(_ aliases: [EmailAddress], for id: AccountID) async throws {
+        try await services().setAliases(aliases, account: id)
+    }
 }
 
 /// "Update app password" on the account page: the new password is verified against Gmail, stored, and the account syncs again.

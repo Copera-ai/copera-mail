@@ -6,6 +6,12 @@ import GNImap
 public protocol GmailServer: Sendable {
     /// LIST "" "*" (with SPECIAL-USE attributes).
     func listMailboxes() async throws -> [IMAPListEntry]
+    /// CREATE: a new label ("Parent/Child" nests). Throws `IMAPMailboxError` when Gmail refuses (duplicate, system label, bad name).
+    func createMailbox(_ mailbox: String) async throws
+    /// RENAME: Gmail renames the labels nested under it too. Throws `IMAPMailboxError`.
+    func renameMailbox(_ mailbox: String, to newName: String) async throws
+    /// DELETE: removes the label from its messages (they stay in All Mail). Throws `IMAPMailboxError`.
+    func deleteMailbox(_ mailbox: String) async throws
     /// SELECT, answering the mailbox's counters (EXISTS, UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ).
     func select(_ mailbox: String) async throws -> IMAPMailboxStatus
     /// Headers (UID, flags, Gmail ids and labels, date, size and the header fields a list row needs) of the messages in the UID sets.

@@ -154,10 +154,8 @@ struct LabelSheetView: View {
                 }
                 await model.loadAll()
                 dismiss()
-            } catch let failure as LabelNameError {
-                error = failure.message
             } catch {
-                self.error = "Couldn’t reach Gmail. Check your connection and try again."
+                self.error = labelErrorMessage(error)
             }
         }
     }

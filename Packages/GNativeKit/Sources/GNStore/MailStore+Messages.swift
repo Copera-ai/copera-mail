@@ -141,9 +141,12 @@ extension MailStore {
         }
         let hasAttachments = try Bool.fetchOne(
             try db.cachedStatement(
-                sql: "SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)"
+                sql: """
+                SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)
+                    OR EXISTS (SELECT 1 FROM messages WHERE thread_pk = ? AND has_attachments = 1)
+                """
             ),
-            arguments: [pk]
+            arguments: [pk, pk]
         ) ?? false
         let firstDate: Int64 = first["internal_date"]
         let lastDate: Int64 = last["internal_date"]

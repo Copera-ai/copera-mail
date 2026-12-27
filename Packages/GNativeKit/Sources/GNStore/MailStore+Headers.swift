@@ -25,6 +25,8 @@ public struct MessageHeaderRecord: Hashable, Sendable {
     /// Label ids as the store keeps them: system ids (`INBOX`, `SENT`...) and user labels by IMAP name, plus `UNREAD`
     /// (no \\Seen) and `STARRED` (\\Flagged).
     public var labelIDs: [String]
+    /// From the `BODYSTRUCTURE` fetched with the headers: the message has a part that is an attachment.
+    public var hasAttachments: Bool
 
     public init(
         allmailUID: UInt32?,
@@ -43,7 +45,8 @@ public struct MessageHeaderRecord: Hashable, Sendable {
         references: [String] = [],
         listID: String? = nil,
         snippet: String = "",
-        labelIDs: [String] = []
+        labelIDs: [String] = [],
+        hasAttachments: Bool = false
     ) {
         self.allmailUID = allmailUID
         self.messageID = messageID
@@ -62,6 +65,7 @@ public struct MessageHeaderRecord: Hashable, Sendable {
         self.listID = listID
         self.snippet = snippet
         self.labelIDs = labelIDs
+        self.hasAttachments = hasAttachments
     }
 }
 
@@ -111,11 +115,13 @@ extension MailStore {
         let account = accountID.rawValue
         let threadInsert = try db.cachedStatement(sql: "INSERT INTO threads (account_id, id) VALUES (?, ?) ON CONFLICT(account_id, id) DO NOTHING")
         let uidRelease = try db.cachedStatement(sql: "UPDATE messages SET allmail_uid = NULL WHERE account_id = ? AND allmail_uid = ? AND id != ?")
-        let messageUpdate = try db.cachedStatement(sql: "UPDATE messages SET allmail_uid = ?, thread_pk = ? WHERE pk = ?")
+        let messageUpdate = try db.cachedStatement(sql: """
+        UPDATE messages SET allmail_uid = ?, thread_pk = ?, has_attachments = MAX(has_attachments, ?) WHERE pk = ?
+        """)
         let messageInsert = try db.cachedStatement(sql: """
         INSERT INTO messages (account_id, id, thread_pk, internal_date, allmail_uid, size_estimate, snippet, subject, from_name, from_email,
-            to_json, cc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            to_json, cc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id, has_attachments)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """)
         let labelDelete = try db.cachedStatement(sql: "DELETE FROM message_labels WHERE message_pk = ?")
         let labelInsert = try db.cachedStatement(
@@ -153,7 +159,7 @@ extension MailStore {
             if let existing = known[record.messageID] {
                 messagePK = existing.pk
                 if existing.threadPK != threadPK { touched.insert(existing.threadPK) }
-                try messageUpdate.execute(arguments: [uid, threadPK, messagePK])
+                try messageUpdate.execute(arguments: [uid, threadPK, record.hasAttachments, messagePK])
                 try labelDelete.execute(arguments: [messagePK])
                 updated += 1
             } else {
@@ -161,6 +167,7 @@ extension MailStore {
                     account, record.messageID, threadPK, date, uid, record.sizeEstimate, record.snippet, record.subject,
                     record.from?.name, record.from?.email, encode(record.to), encode(record.cc), encode(record.replyTo),
                     record.dateHeader.map(ms), record.rfcMessageID, record.inReplyTo, encode(record.references), record.listID,
+                    record.hasAttachments,
                 ])
                 messagePK = db.lastInsertedRowID
                 inserted.append(record.messageID)

@@ -106,7 +106,8 @@ enum HeaderMapping {
             references: headers.references.map(bracketed),
             listID: headers.listID,
             snippet: "",
-            labelIDs: LabelMapping.labelIDs(labels: data.labels ?? [], flags: data.flags ?? [], extra: binLabel.map { [$0] } ?? [])
+            labelIDs: LabelMapping.labelIDs(labels: data.labels ?? [], flags: data.flags ?? [], extra: binLabel.map { [$0] } ?? []),
+            hasAttachments: data.hasAttachments ?? false
         )
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GNAI
+import GNAppCore
 import GNCore
 import GNStore
 
@@ -40,6 +41,13 @@ final class FixtureAccountAdmin: AccountAdmin {
     func retryFailedActions() async { log.append("retryFailedActions") }
     func testNotification() async { log.append("testNotification") }
     func removeAccount(_ id: AccountID) async throws { removed.append(id) }
+    /// Aliases per account, in memory (the capture seeds them).
+    var aliasList: [AccountID: [EmailAddress]] = [:]
+    func aliases(for id: AccountID) async -> [EmailAddress] { aliasList[id] ?? [] }
+    func setAliases(_ aliases: [EmailAddress], for id: AccountID) async throws {
+        guard aliases.allSatisfy({ $0.email.contains("@") }) else { throw AppServicesError.invalidAlias }
+        aliasList[id] = aliases
+    }
     func updateAppPassword(_ id: AccountID, password: String) async throws { log.append("updateAppPassword") }
 }
 

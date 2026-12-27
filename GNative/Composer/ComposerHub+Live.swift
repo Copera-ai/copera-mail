@@ -72,12 +72,17 @@ extension ComposerHub {
         return result
     }
 
-    /// Senders (with aliases), signatures and templates, read from the store and Gmail's `sendAs`.
+    /// Senders (the account address and the aliases the user added in Settings), signatures and templates, read from the store.
     func refreshLibrary() async {
         guard let services else { return }
         var senders: [ComposerSender] = []
         for account in await services.orderedAccounts() {
-            for address in await services.senderAddresses(for: account.id) {
+            var addresses = await services.senderAddresses(for: account.id)
+            let known = Set(addresses.map { $0.email.lowercased() })
+            for alias in await services.aliases(account: account.id) where !known.contains(alias.email.lowercased()) {
+                addresses.append(SenderAddress(email: alias.email, name: alias.name, isAlias: true))
+            }
+            for address in addresses {
                 let name = address.name ?? account.name
                 senders.append(ComposerSender(accountID: account.id, accountName: account.name, name: name, email: address.email, isAlias: address.isAlias))
             }

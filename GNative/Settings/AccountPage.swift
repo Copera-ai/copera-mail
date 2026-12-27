@@ -56,6 +56,7 @@ struct AccountPageView: View {
                     }
                 }
             }
+            TimelineSection(symbol: "at", title: "Aliases", tint: tint) { AliasesCard(account: account, admin: model.services.accounts) }
             TimelineSection(symbol: "signature", title: "Signature", tint: tint, isLast: true) {
                 GNSettingsCard {
                     GNSettingsRow("Signature for new messages") { signaturePicker(model.binding(account.id, \.newMessageSignatureID)) }

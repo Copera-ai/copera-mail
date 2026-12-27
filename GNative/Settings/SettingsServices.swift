@@ -29,6 +29,10 @@ protocol AccountAdmin: AnyObject {
     func retryFailedActions() async
     func testNotification() async
     func removeAccount(_ id: AccountID) async throws
+    /// The account's "Send mail as" aliases (the account's own address is not in the list).
+    func aliases(for id: AccountID) async -> [EmailAddress]
+    /// Replaces the account's aliases; throws `AppServicesError.invalidAlias` for an entry that is not an address.
+    func setAliases(_ aliases: [EmailAddress], for id: AccountID) async throws
 }
 
 enum CLITool: Hashable, CaseIterable {

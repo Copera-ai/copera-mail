@@ -10,6 +10,8 @@ extension AppServices {
     /// and goes out when the network is back (decision 14).
     public func queueSend(_ message: ComposedMessage, account: AccountID, undoDelay: TimeInterval, scheduledAt: Date? = nil) async throws -> OutboxSend {
         guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        var message = message
+        message.from = await allowedSender(message.from, account: account)
         var original: Message?
         if let id = message.replyToMessageID { original = try? await store.message(accountID: account, id: id) }
         let outgoing = OutgoingFactory.make(message, replyingTo: original)

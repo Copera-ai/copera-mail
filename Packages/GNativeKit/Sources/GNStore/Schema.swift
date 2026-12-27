@@ -9,7 +9,7 @@ import GRDB
 /// IMAP label the LIST has not returned yet). `thread_labels` is derived and rebuilt by the store.
 enum Schema {
     /// Stored in `PRAGMA user_version`.
-    static let version: Int32 = 2
+    static let version: Int32 = 3
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -97,6 +97,7 @@ enum Schema {
         in_reply_to     TEXT,
         references_json TEXT    NOT NULL DEFAULT '[]',
         list_id         TEXT,
+        has_attachments INTEGER NOT NULL DEFAULT 0, -- from BODYSTRUCTURE at header time; the attachments table is exact once the body is read
         UNIQUE (account_id, id)
     );
     CREATE INDEX messages_by_thread ON messages (thread_pk, internal_date, pk);
@@ -326,6 +327,15 @@ enum Schema {
         address        TEXT NOT NULL COLLATE NOCASE,
         new_message_id TEXT,
         reply_id       TEXT,
+        PRIMARY KEY (account_id, address)
+    ) WITHOUT ROWID;
+
+    -- "Send mail as" addresses the user verified in Gmail (IMAP cannot list them), entered by hand.
+    CREATE TABLE account_aliases (
+        account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        address    TEXT    NOT NULL COLLATE NOCASE,
+        name       TEXT,
+        position   INTEGER NOT NULL,
         PRIMARY KEY (account_id, address)
     ) WITHOUT ROWID;
     """

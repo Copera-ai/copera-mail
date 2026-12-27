@@ -56,12 +56,13 @@ private struct ImapOptions {
     var backfill: Int?
     var idleSeconds: Int?
     var wrongPassword = false
+    var bodyStructure = false
     var batchSize = 500
     var window = 8
 }
 
 private func parseImapOptions(_ arguments: [String]) -> ImapOptions {
-    let usage = "usage: gnative-probe imap <email> [--backfill N] [--batch N] [--window N] [--idle SECONDS] [--wrong-password]"
+    let usage = "usage: gnative-probe imap <email> [--backfill N] [--batch N] [--window N] [--idle SECONDS] [--bodystructure] [--wrong-password]"
     guard let email = arguments.first, !email.hasPrefix("--") else { imapFail(usage, code: 64) }
     var options = ImapOptions(email: email)
     func number(at index: Int) -> Int {
@@ -76,6 +77,7 @@ private func parseImapOptions(_ arguments: [String]) -> ImapOptions {
         case "--batch": options.batchSize = number(at: index + 1); index += 2
         case "--window": options.window = number(at: index + 1); index += 2
         case "--wrong-password": options.wrongPassword = true; index += 1
+        case "--bodystructure": options.bodyStructure = true; index += 1
         default: imapFail(usage, code: 64)
         }
     }
@@ -88,8 +90,6 @@ func runImapProbe(arguments: [String]) async -> Never {
     let backfill = options.backfill
     let idleSeconds = options.idleSeconds
     let wrongPassword = options.wrongPassword
-    let batchSize = options.batchSize
-    let window = options.window
     // The allowlist is checked before the Keychain or the network are touched.
     guard let allowlist = TestAccountAllowlist.load(), allowlist.allows(email) else {
         imapFail("the account is not in ~/.config/gnative/test-accounts.toml; refusing to run", code: 2)
@@ -117,7 +117,7 @@ func runImapProbe(arguments: [String]) async -> Never {
             "login + capability + enable + compress: ok, \(milliseconds(clock.now - loginStarted)) ms; "
                 + "compressed=\(await connection.isCompressed) condstore=\(negotiated.contains("CONDSTORE"))"
         )
-        if let backfill { try await runBackfill(connection, count: backfill, batchSize: batchSize, window: window, clock: clock) }
+        if let backfill { try await runBackfill(connection, count: backfill, options: options, clock: clock) }
         if let idleSeconds { try await runIdle(connection, seconds: idleSeconds, clock: clock) }
         await connection.logout()
         imapSay("logout: ok")
@@ -134,7 +134,10 @@ func runImapProbe(arguments: [String]) async -> Never {
     }
 }
 
-private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: Int, window: Int, clock: ContinuousClock) async throws {
+private func runBackfill(_ connection: IMAPConnection, count: Int, options: ImapOptions, clock: ContinuousClock) async throws {
+    let batchSize = options.batchSize
+    let window = options.window
+    let bodyStructure = options.bodyStructure
     let listStarted = clock.now
     let mailboxes = try await connection.listMailboxes()
     let allMail = mailboxes.first { $0.has("\\All") }?.name ?? "[Gmail]/All Mail"
@@ -145,7 +148,9 @@ private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: In
     imapSay("examine: \(milliseconds(clock.now - started)) ms")
     imapSay("examine All Mail: exists=\(status.exists) uidValidity=\(status.uidValidity != nil) highestModSeq=\(status.highestModSeq != nil)")
     let items = "UID FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS INTERNALDATE RFC822.SIZE "
-        + "BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]"
+        + "BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]" + (bodyStructure ? " BODYSTRUCTURE" : "")
+    var withAttachments = 0
+    var withStructure = 0
     var decoded = 0
     var incomplete = 0
     var bytes = 0
@@ -164,6 +169,10 @@ private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: In
     }
     for try await record in await connection.fetchStream(sequenceSets: sets, items: items, window: window) {
         records += 1
+        if let flag = record.hasAttachments {
+            withStructure += 1
+            if flag { withAttachments += 1 }
+        }
         if firstRecord == nil { firstRecord = clock.now - started }
         if record.uid != nil, record.flags != nil, record.gmMsgID != nil, record.gmThreadID != nil, record.labels != nil,
            record.internalDate != nil, record.size != nil, let header = record.headerFields {
@@ -180,6 +189,7 @@ private func runBackfill(_ connection: IMAPConnection, count: Int, batchSize: In
             + "batches=\(batches) header bytes=\(bytes)"
     )
     imapSay(String(format: "backfill time (select+fetch): %.2f s", seconds(clock.now - started)))
+    if bodyStructure { imapSay("bodystructure: parsed=\(withStructure) with attachments=\(withAttachments)") }
 }
 
 private func runIdle(_ connection: IMAPConnection, seconds limit: Int, clock: ContinuousClock) async throws(IMAPError) {

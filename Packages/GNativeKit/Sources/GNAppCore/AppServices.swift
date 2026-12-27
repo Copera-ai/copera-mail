@@ -9,8 +9,8 @@ import Synchronization
 public enum AppServicesError: Error, Equatable {
     case unknownAccount
     case invalidOrder
-    /// The feature needs an IMAP command the client does not offer yet (label management).
-    case unsupported
+    /// A "Send mail as" entry that is not an email address.
+    case invalidAlias
 }
 
 /// Fans data source updates out to every subscriber. An update names the accounts whose data moved, nothing else.

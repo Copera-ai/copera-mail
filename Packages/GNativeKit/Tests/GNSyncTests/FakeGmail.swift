@@ -16,6 +16,8 @@ final class FakeGmail: GmailServer, MailSubmitting {
         var box: String
         var uid: UInt32
         var modSeq: UInt64
+        /// The `BODYSTRUCTURE` the server reports with a header fetch (`nil`: the message has no attachments).
+        var structure: IMAPValue?
     }
 
     struct State {
@@ -29,6 +31,8 @@ final class FakeGmail: GmailServer, MailSubmitting {
         var failure: (any Error)?
         var idleContinuations: [AsyncThrowingStream<IMAPEvent, any Error>.Continuation] = []
         var emptyUIDs = false
+        /// The user labels (mailboxes) of the account.
+        var userLabels: [String] = ["Receipts"]
     }
 
     static let inbox = "INBOX"
@@ -118,6 +122,12 @@ final class FakeGmail: GmailServer, MailSubmitting {
     }
 
     /// The UID a message has in the mailbox (Inbox UIDs are All Mail UIDs here: the engine only uses All Mail for the Inbox).
+    /// What a plain text message reports as its `BODYSTRUCTURE`.
+    static let plainStructure: IMAPValue = .list([
+        .string(Array("TEXT".utf8)), .string(Array("PLAIN".utf8)), .nilValue, .nilValue, .nilValue, .string(Array("7BIT".utf8)),
+        .atom("10"), .atom("1"), .nilValue, .nilValue, .nilValue, .nilValue,
+    ])
+
     private func record(_ message: Message, items: Set<String>) -> IMAPFetchData {
         var data = IMAPFetchData(sequence: 0)
         data.uid = message.uid
@@ -131,6 +141,7 @@ final class FakeGmail: GmailServer, MailSubmitting {
         if items.contains("headers") {
             let split = message.raw.range(of: Data("\r\n\r\n".utf8)).map { message.raw[..<$0.upperBound] } ?? message.raw[...]
             data.sections["HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID)"] = Data(split)
+            data.bodyStructure = message.structure ?? Self.plainStructure
         }
         return data
     }
@@ -153,9 +164,50 @@ final class FakeGmail: GmailServer, MailSubmitting {
             IMAPListEntry(attributes: ["\\Junk"], delimiter: "/", name: Self.spam),
             IMAPListEntry(attributes: ["\\Drafts"], delimiter: "/", name: Self.drafts),
             IMAPListEntry(attributes: ["\\Sent"], delimiter: "/", name: Self.sent),
-            IMAPListEntry(attributes: [], delimiter: "/", name: "Receipts"),
             IMAPListEntry(attributes: ["\\Noselect"], delimiter: "/", name: "[Gmail]")
-        ]
+        ] + state.withLock { $0.userLabels }.map { IMAPListEntry(attributes: [], delimiter: "/", name: $0) }
+    }
+
+    func createMailbox(_ mailbox: String) async throws {
+        try record("create \(mailbox)")
+        try state.withLock { state in
+            if Self.isSystemName(mailbox) { throw IMAPMailboxError.reserved }
+            if state.userLabels.contains(where: { $0.caseInsensitiveCompare(mailbox) == .orderedSame }) { throw IMAPMailboxError.alreadyExists }
+            state.userLabels.append(mailbox)
+        }
+    }
+
+    func renameMailbox(_ mailbox: String, to newName: String) async throws {
+        try record("rename \(mailbox) \(newName)")
+        try state.withLock { state in
+            guard state.userLabels.contains(mailbox) else { throw IMAPMailboxError.doesNotExist }
+            if Self.isSystemName(newName) { throw IMAPMailboxError.reserved }
+            if state.userLabels.contains(where: { $0.caseInsensitiveCompare(newName) == .orderedSame && $0 != mailbox }) {
+                throw IMAPMailboxError.alreadyExists
+            }
+            func moved(_ name: String) -> String? {
+                if name == mailbox { return newName }
+                return name.hasPrefix(mailbox + "/") ? newName + name.dropFirst(mailbox.count) : nil
+            }
+            state.userLabels = state.userLabels.map { moved($0) ?? $0 }
+            for index in state.messages.indices {
+                state.messages[index].labels = Set(state.messages[index].labels.map { moved($0) ?? $0 })
+            }
+        }
+    }
+
+    func deleteMailbox(_ mailbox: String) async throws {
+        try record("delete \(mailbox)")
+        try state.withLock { state in
+            if Self.isSystemName(mailbox) { throw IMAPMailboxError.reserved }
+            guard state.userLabels.contains(mailbox) else { throw IMAPMailboxError.doesNotExist }
+            state.userLabels.removeAll { $0 == mailbox }
+            for index in state.messages.indices { state.messages[index].labels.remove(mailbox) }
+        }
+    }
+
+    private static func isSystemName(_ name: String) -> Bool {
+        name == inbox || name.hasPrefix("[Gmail]")
     }
 
     func select(_ mailbox: String) async throws -> IMAPMailboxStatus {

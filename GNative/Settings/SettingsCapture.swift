@@ -14,6 +14,7 @@ enum SettingsCapture {
         let apply: @MainActor (SettingsModel) -> Void
         var customColour = false
         var removeAlert = false
+        var height: CGFloat = 800
     }
 
     private static var scenarios: [Scenario] {
@@ -23,6 +24,7 @@ enum SettingsCapture {
         return panes + [
             Scenario(name: "19-account-nodo") { $0.scope = .account(FixtureDataSource.nodo) },
             Scenario(name: "64-remove-account-alert", apply: { $0.scope = .account(FixtureDataSource.nodo) }, removeAlert: true),
+            Scenario(name: "65-account-aliases", apply: { $0.scope = .account(FixtureDataSource.nodo) }, height: 1400),
             Scenario(name: "63-account-colour", apply: { $0.scope = .account(FixtureDataSource.nodo) }, customColour: true),
         ]
     }
@@ -53,6 +55,10 @@ enum SettingsCapture {
         let library = store.map(StoreLibrary.init(store:))
         if let library { await seed(library, preferences) }
         let admin = FixtureAccountAdmin()
+        admin.aliasList[FixtureDataSource.nodo] = [
+            EmailAddress(name: "Lia Duarte", email: "lia@nodo.example"),
+            EmailAddress(name: "Nodo Billing", email: "billing@nodo.example"),
+        ]
         let services = SettingsServices(library: library ?? SeededLibrary(), accounts: admin, ai: FixtureAISettings())
         let model = SettingsModel(preferences: preferences, colors: main.colors, services: services) { main.accounts }
         return model
@@ -86,7 +92,7 @@ enum SettingsCapture {
         SettingsCaptureFlags.customColourOpen = scenario.customColour
         let model = await makeModel()
         scenario.apply(model)
-        let size = NSSize(width: 1160, height: 800)
+        let size = NSSize(width: 1160, height: scenario.height)
         let content = SettingsView(model: model).frame(width: size.width, height: size.height)
         let hosting: NSHostingView<AnyView>
         if scenario.removeAlert, let account = model.selectedAccount {

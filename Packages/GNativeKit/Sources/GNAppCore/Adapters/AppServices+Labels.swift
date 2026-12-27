@@ -1,5 +1,6 @@
 import Foundation
 import GNCore
+import GNImap
 import GNSync
 
 /// Why a label name cannot be used (the sheet shows the text next to the field).
@@ -71,19 +72,61 @@ extension AppServices {
         ((try? await store.labels(accountID: account)) ?? []).filter { $0.kind == .user }.map(\.name)
     }
 
-    /// Creating, renaming and deleting labels need IMAP CREATE, RENAME and DELETE, which the client does not offer yet. A label is
-    /// created on Gmail the first time it is applied to a message, so an existing label keeps working everywhere else.
+    /// Creates a label on Gmail (IMAP CREATE) and in the sidebar, and returns its id (its full name, "Parent/Child" when nested).
+    /// Online only: Gmail is asked first. Throws `LabelNameError` for a name that is refused before asking Gmail, and `IMAPMailboxError`
+    /// (duplicate, system label) or an `IMAPError` when Gmail or the connection refuses; `labelErrorMessage(_:)` words all of them.
     @discardableResult
     public func createLabel(name: String, parent: String? = nil, account: AccountID) async throws -> String {
-        _ = LabelNameRules.fullName(try LabelNameRules.validate(name, existing: await userLabelNames(account: account)), parent: parent)
-        throw AppServicesError.unsupported
+        guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        let leaf = try LabelNameRules.validate(name, existing: [])
+        let full = LabelNameRules.fullName(leaf, parent: parent)
+        if await userLabelNames(account: account).contains(where: { $0.caseInsensitiveCompare(full) == .orderedSame }) { throw LabelNameError.alreadyExists }
+        return try await sync.createLabel(name: full)
     }
 
+    /// Renames a label (IMAP RENAME). `name` is the new last path component; the label stays under its parent, and the labels nested
+    /// under it follow, on Gmail and here. Favourites move to the new names. Same errors as `createLabel`.
     public func renameLabel(id: String, to name: String, account: AccountID) async throws {
-        throw AppServicesError.unsupported
+        guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        let leaf = try LabelNameRules.validate(name, existing: [])
+        let labels = ((try? await store.labels(accountID: account)) ?? []).filter { $0.kind == .user }.map { (id: $0.id, name: $0.name) }
+        let plan = try LabelNameRules.renamePlan(labels: labels, id: id, to: leaf)
+        guard let full = plan.first(where: { $0.id == id })?.name else { throw IMAPMailboxError.doesNotExist }
+        guard full != id else { return }
+        let renames = try await sync.renameLabel(id: id, to: full)
+        for rename in renames where preferences.isFavorite(label: rename.from, account: account) {
+            preferences.setFavorite(false, label: rename.from, account: account)
+            preferences.setFavorite(true, label: rename.to, account: account)
+        }
     }
 
+    /// Deletes a label (IMAP DELETE). The messages stay; they only lose the label. Same errors as `createLabel`.
     public func deleteLabel(id: String, account: AccountID) async throws {
-        throw AppServicesError.unsupported
+        guard let sync = await sync(for: account) else { throw AppServicesError.unknownAccount }
+        try await sync.deleteLabel(id: id)
+        preferences.setFavorite(false, label: id, account: account)
+    }
+}
+
+/// The sentence the label sheets show for an error of `createLabel`, `renameLabel` or `deleteLabel`.
+public func labelErrorMessage(_ error: any Error) -> String {
+    switch error {
+    case let name as LabelNameError: name.message
+    case let mailbox as IMAPMailboxError:
+        switch mailbox {
+        case .alreadyExists: "A label with this name already exists."
+        case .doesNotExist: "This label no longer exists on Gmail."
+        case .reserved: "Gmail does not allow changing this label."
+        case .invalidName: "Gmail does not accept this name. Try a different one."
+        case let .imap(imap): labelErrorMessage(imap)
+        }
+    case let imap as IMAPError:
+        switch imap {
+        case .connection, .timeout: "Can’t reach Gmail. Check your connection and try again."
+        case .authenticationFailed: "Gmail refused the sign-in. Update the app password in Settings."
+        case .protocolViolation, .commandFailed: "Gmail could not do this. Try again in a moment."
+        }
+    case AppServicesError.unknownAccount: "This account is not available."
+    default: "Something went wrong. Try again."
     }
 }

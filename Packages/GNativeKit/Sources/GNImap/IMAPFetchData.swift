@@ -14,9 +14,14 @@ public struct IMAPFetchData: Sendable, Equatable {
     public var size: Int?
     /// Body sections by upper-cased name, for example `HEADER.FIELDS (FROM TO)`; an empty key is the whole body (`BODY[]`).
     public var sections: [String: Data] = [:]
+    /// The raw `BODYSTRUCTURE` item, when it was requested.
+    public var bodyStructure: IMAPValue?
 
     public var gmThreadIDHex: String? { gmThreadID.map { String($0, radix: 16) } }
     public var gmMsgIDHex: String? { gmMsgID.map { String($0, radix: 16) } }
+
+    /// Whether the message has attachments, from its `BODYSTRUCTURE` (`nil` when the item was not fetched).
+    public var hasAttachments: Bool? { bodyStructure.map(IMAPBodyStructure.hasAttachments) }
 
     /// The bytes of the first `HEADER.FIELDS` section, if any.
     public var headerFields: Data? {
@@ -41,13 +46,19 @@ public struct IMAPFetchData: Sendable, Equatable {
             case "X-GM-LABELS": labels = (value.items ?? []).compactMap(\.text).map(Self.decodeLabel)
             case "INTERNALDATE": internalDate = value.text.flatMap(IMAPDate.parse)
             case "RFC822.SIZE": size = number(value).flatMap { Int(exactly: $0) }
-            default:
-                if let section = Self.sectionName(name) {
-                    switch value {
-                    case let .string(bytes): sections[section] = Data(bytes)
-                    default: sections[section] = Data()
-                    }
-                }
+            default: applyBodyItem(name, value)
+            }
+        }
+    }
+
+    /// `BODYSTRUCTURE` and the `BODY[section]` items.
+    private mutating func applyBodyItem(_ name: String, _ value: IMAPValue) {
+        if name == "BODYSTRUCTURE" {
+            bodyStructure = value
+        } else if let section = Self.sectionName(name) {
+            switch value {
+            case let .string(bytes): sections[section] = Data(bytes)
+            default: sections[section] = Data()
             }
         }
     }
