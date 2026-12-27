@@ -10,6 +10,7 @@ using GNative.Core.Preferences;
 using GNative.Core.Web;
 using GNative.Desktop.Composer;
 using GNative.Desktop.Design;
+using GNative.Desktop.Mail;
 using GNative.Desktop.Reader;
 using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
@@ -37,6 +38,8 @@ public sealed partial class MainWindow
     private ConversationViewModel? _reader;
     private ConversationView? _readerView;
     private ComposerHub? _hub;
+    private Dictionary<AccountId, IReadOnlyList<EmailAddress>> _aliasCache = [];
+    private CancellationTokenSource? _aliasWatch;
     private ComposerSurfaces? _surfaces;
     private ComposerView? _panelView;
     private ThemeBinder? _readerTheme;
@@ -76,7 +79,7 @@ public sealed partial class MainWindow
         {
             // The pane asks for a colour with no account too (nothing open): that gets the first palette colour and is never stored.
             TintFor = account => account.Value is null ? AccountPalette.Entries[0].Tint : live.Colors.Tint(account) ?? live.Colors.EnsureTint(account),
-            FromOptions = () => [.. ViewModel.RailAccounts.Select(account => new ReplyFromOption(account.Id, account.Name, live.Colors.Tint(account.Id) ?? live.Colors.EnsureTint(account.Id)))],
+            FromOptions = () => [.. ViewModel.RailAccounts.SelectMany(account => ReplyFromOptionsOf(live, account))],
         };
         _readerView.Router.OpenSettingsForAi = () => OpenSettings(null, AppPane.Ai);
         _readerView.Router.PreviewAttachment = (messageId, partId) => _ = OpenAttachmentAsync(messageId, partId);
@@ -101,6 +104,8 @@ public sealed partial class MainWindow
         };
 
         InitializeComposer(live);
+        _aliasWatch = new CancellationTokenSource();
+        _ = UiTasks.RunAsync(() => WatchAliasesAsync(live, _aliasWatch.Token));
         UpdateReaderHost();
     }
 
@@ -151,6 +156,7 @@ public sealed partial class MainWindow
     private void DisposeReader()
     {
         _summaryCancel?.Cancel();
+        _aliasWatch?.Cancel();
         _autoRead = null;
         _reader?.Dispose();
         _hub?.Dispose();
@@ -249,6 +255,57 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>The account's own address, then one entry per alias (from the cache <see cref="WatchAliasesAsync"/> keeps current).</summary>
+    private IEnumerable<ReplyFromOption> ReplyFromOptionsOf(LiveApp live, RailAccount account)
+    {
+        var tint = live.Colors.Tint(account.Id) ?? live.Colors.EnsureTint(account.Id);
+        yield return new ReplyFromOption(account.Id, account.Name, tint);
+        if (_aliasCache.TryGetValue(account.Id, out var aliases))
+        {
+            foreach (var alias in aliases)
+            {
+                yield return new ReplyFromOption(account.Id, alias.Name ?? alias.Email, tint, alias.Email);
+            }
+        }
+    }
+
+    /// <summary>Loads every account's aliases and again whenever the stores publish a change (Settings saves publish one), then redraws the reply box.</summary>
+    private async Task WatchAliasesAsync(LiveApp live, CancellationToken cancellation)
+    {
+        try
+        {
+            await RefreshAliasesAsync(live);
+            await foreach (var _ in live.Services.Hub.StreamAsync(cancellation))
+            {
+                await RefreshAliasesAsync(live);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The window is closing.
+        }
+    }
+
+    private async Task RefreshAliasesAsync(LiveApp live)
+    {
+        var next = new Dictionary<AccountId, IReadOnlyList<EmailAddress>>();
+        foreach (var account in live.Services.OrderedAccounts())
+        {
+            next[account.Id] = await live.Services.AliasesAsync(account.Id);
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var same = next.Count == _aliasCache.Count
+                && next.All(pair => _aliasCache.TryGetValue(pair.Key, out var known) && known.SequenceEqual(pair.Value));
+            if (!same)
+            {
+                _aliasCache = next;
+                _readerView?.Refresh();
+            }
+        });
+    }
+
     private async Task SendQuickReplyAsync(ConversationIntent.SendReply send)
     {
         if (_hub is not { } hub || _reader is not { } reader)
@@ -256,7 +313,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        var sent = await hub.SendQuickReplyAsync(send.Text, send.FromAccount, reader);
+        var sent = await hub.SendQuickReplyAsync(send.Text, send.FromAccount, reader, send.FromAddress);
         reader.ReplyDidFinish(sent);
     }
 

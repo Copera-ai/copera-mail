@@ -155,6 +155,9 @@ internal sealed class ConversationView : Grid, IBodyFinder
         Router.Handle(pageEvent);
     }
 
+    /// <summary>Draws the page again with what the host supplies now (the reply From choices changed).</summary>
+    public void Refresh() => OnModelChanged(this, new PropertyChangedEventArgs(null));
+
     private void OnModelChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (_pushQueued)
