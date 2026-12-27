@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
     private const int DefaultHeight = 752;
 
     private readonly LaunchOptions _options;
-    private readonly UpdateService _updates;
+    private readonly IUpdateService _updates;
     private bool _syncingSelection;
     private ShellHost? _shell;
 #if GN_BENCH
@@ -48,11 +48,13 @@ public sealed partial class MainWindow : Window
         Fixture = live is null ? new FixtureMailSource(options.ThreadCount) : null;
         // The service captures this thread's synchronization context (set in Program), so its events arrive on the UI thread.
         // Nothing is saved: this build holds sample data only, so there is nothing to lose when it restarts.
-        _updates = new UpdateService(
-            () => Task.FromResult(true),
-            () => DispatcherQueue.TryEnqueue(() => (_shell is null ? (Action)Close : _shell.QuitNow)()),
-            options.UpdateFeed ?? UpdateFeed.DefaultUrl,
-            UpdateLog.For(paths.Logs));
+        _updates = options.FakeUpdate
+            ? new PreviewUpdates()
+            : new UpdateService(
+                () => Task.FromResult(true),
+                () => DispatcherQueue.TryEnqueue(() => (_shell is null ? (Action)Close : _shell.QuitNow)()),
+                options.UpdateFeed ?? UpdateFeed.DefaultUrl,
+                UpdateLog.For(paths.Logs));
         var version = typeof(MainWindow).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.0.0";
         Version = version;
         ViewModel = live is null
@@ -90,6 +92,7 @@ public sealed partial class MainWindow : Window
             UpdateCaptionInset();
             SyncSelection();
             _updates.Start();
+            StartUpdatePrompts();
             _shell?.Start();
             OnLiveLoaded();
 #if GN_BENCH
@@ -205,7 +208,7 @@ public sealed partial class MainWindow : Window
 
     // Rail and sidebar
 
-    private void RestartToUpdate_Click(object sender, RoutedEventArgs e) => _ = ViewModel.Updates.RestartAsync();
+    private void RestartToUpdate_Click(object sender, RoutedEventArgs e) => ViewModel.Updates.ShowPrompt();
 
     private void AllAccounts_Click(object sender, RoutedEventArgs e) => ViewModel.SelectAllAccounts();
 

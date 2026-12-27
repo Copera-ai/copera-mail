@@ -130,9 +130,30 @@ public sealed partial class ThreadRowControl : ThemedControl
 
     private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ThreadRowViewModel.IsSelected) or nameof(ThreadRowViewModel.IsChecked))
+        if (e.PropertyName is nameof(ThreadRowViewModel.IsSelected) or nameof(ThreadRowViewModel.IsChecked) or nameof(ThreadRowViewModel.Row)
+            or nameof(ThreadRowViewModel.TimeText) or nameof(ThreadRowViewModel.TimeIcon))
         {
+            if (e.PropertyName == nameof(ThreadRowViewModel.Row))
+            {
+                RefreshContainerName();
+            }
+
             Render();
+        }
+    }
+
+    /// <summary>The list item's accessible name is set once, when the item is realized; an in-place update refreshes it here.</summary>
+    private void RefreshContainerName()
+    {
+        DependencyObject? parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(this);
+        while (parent is not null and not ListViewItem)
+        {
+            parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent);
+        }
+
+        if (parent is ListViewItem container && Row is { } vm)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(container, vm.AutomationName);
         }
     }
 

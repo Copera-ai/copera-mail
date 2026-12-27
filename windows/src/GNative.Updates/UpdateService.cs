@@ -58,6 +58,7 @@ public sealed class UpdateService : IUpdateService
                 : _ready is null ? UpdatePhase.Idle
                 : UpdatePhase.ReadyToRestart,
             Version = _ready?.Version,
+            Notes = _ready?.Notes,
         };
     }
 
@@ -207,7 +208,7 @@ public sealed class UpdateService : IUpdateService
 
     private async Task CheckAndDownloadAsync()
     {
-        Set(s => s with { Phase = UpdatePhase.Checking, Version = null, Progress = 0, Failure = UpdateFailure.None, NoFeedYet = false });
+        Set(s => s with { Phase = UpdatePhase.Checking, Version = null, Notes = null, Progress = 0, Failure = UpdateFailure.None, NoFeedYet = false });
         IUpdatePackage? package;
         try
         {
@@ -250,7 +251,7 @@ public sealed class UpdateService : IUpdateService
         Set(s =>
         {
             _ready = package;
-            return s with { Phase = UpdatePhase.ReadyToRestart, Progress = 100 };
+            return s with { Phase = UpdatePhase.ReadyToRestart, Progress = 100, Notes = package.Notes };
         });
     }
 

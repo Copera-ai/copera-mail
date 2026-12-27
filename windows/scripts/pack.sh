@@ -14,6 +14,8 @@
 #   AZURE_SIGN_ENDPOINT   host only, such as <region>.codesigning.azure.net
 #   AZURE_SIGN_PROFILE    <account>/<certificate profile>
 #   AZURE_SIGN_PUBLISHER  the validated name in the certificate
+# The release notes of the update window are the `## <version>` section of CHANGELOG.md (the Mac's Sparkle notes too); a missing or
+# empty section stops the pack.
 # Needs: az (logged in), jsign, osslsigncode, jq, .NET, and vpk in the version of windows/Directory.Packages.props.
 # Env: FEED_URL  the live feed (tests)
 set -euo pipefail
@@ -33,6 +35,19 @@ step() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
 setting() { sed -n "s/^$1=//p" "$ROOT/.azure-signing"; }
+
+# notes_of <version>: the body of the `## <version>` section of CHANGELOG.md, without the heading and surrounding blank lines.
+notes_of() {
+  awk -v v="$1" '
+    /^## / { if (found) exit; found = ($2 == v); next }
+    found { lines[++n] = $0 }
+    END {
+      while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--
+      start = 1
+      while (start <= n && lines[start] ~ /^[[:space:]]*$/) start++
+      for (i = start; i <= n; i++) print lines[i]
+    }' "$ROOT/CHANGELOG.md"
+}
 
 # signature <file>: what osslsigncode says. It exits 1 even for good signatures: Microsoft's root is not on a Mac.
 signature() { osslsigncode verify -in "$1" 2>&1 || true; }
@@ -60,6 +75,8 @@ main() {
   for cmd in az jsign osslsigncode jq curl unzip vpk; do command -v "$cmd" >/dev/null || die "'$cmd' is required"; done
   version="$(tr -d '\r\n' <"$build/version.txt")"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "bad version in $build/version.txt"
+  notes="$(notes_of "$version")"
+  [[ -n "$notes" ]] || die "CHANGELOG.md has no '## $version' section (or it is empty): the update window shows it as the release notes"
   out="${out:-$ROOT/build/windows-$version}"
   [[ ! -e "$out" ]] || die "$out already exists"
   wanted="$(sed -n 's/.*Include="Velopack" Version="\([^"]*\)".*/\1/p' "$ROOT/windows/Directory.Packages.props")"
@@ -77,6 +94,7 @@ main() {
   local work
   work="$(mktemp -d)"
   mkdir "$work/pack" "$work/upload" "$work/check"
+  printf '%s\n' "$notes" >"$work/notes.md"
 
   step "Reading the live feed"
   code="$(curl -sSL -o "$work/live.json" -w '%{http_code}' "$FEED_URL/$JSON")" || die "cannot reach $FEED_URL"
@@ -104,7 +122,7 @@ main() {
   # vpk takes quotes in the template literally, so a path with spaces cannot be written there: find sign.sh through PATH.
   PATH="$HERE:$PATH" vpk '[win]' --skip-updates pack --packId "$APP" --packVersion "$version" --packDir "$build/app" --mainExe "$APP.exe" \
     --packTitle "$TITLE" --packAuthors "$AZURE_SIGN_PUBLISHER" --icon "$ROOT/windows/Branding/AppIcon.ico" \
-    --channel "$CHANNEL" --runtime "$CHANNEL" --shortcuts StartMenuRoot --noPortable --outputDir "$work/pack" \
+    --channel "$CHANNEL" --runtime "$CHANNEL" --shortcuts StartMenuRoot --noPortable --outputDir "$work/pack" --releaseNotes "$work/notes.md" \
     --signTemplate 'sign.sh {{file}}' >"$work/vpk.log" 2>&1 || { tail -20 "$work/vpk.log" >&2; die "vpk failed ($work/vpk.log)"; }
   unset AZURE_SIGN_TOKEN
 

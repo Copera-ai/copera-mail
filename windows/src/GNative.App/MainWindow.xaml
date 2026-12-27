@@ -131,10 +131,15 @@
             AutomationProperties.Name="{x:Bind ViewModel.Updates.RestartAutomationName, Mode=OneWay}"
             ToolTipService.ToolTip="{x:Bind ViewModel.Updates.RestartToolTip, Mode=OneWay}"
             Click="RestartToUpdate_Click">
-          <StackPanel Spacing="3" Padding="0,6" HorizontalAlignment="Center">
-            <FontIcon Glyph="&#xE777;" FontFamily="{StaticResource GnIcons}" FontSize="16" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" />
-            <TextBlock Text="{x:Bind ViewModel.Updates.RestartLabel}" MaxWidth="58" FontSize="10" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource GN.Text2}" />
-          </StackPanel>
+          <!-- SW-88: accent icon and label on a tinted pill; the glow ring pulses a few times now and then (MainWindow.Updates.cs). -->
+          <Grid>
+            <Border x:Name="UpdatePill" CornerRadius="10" Background="{ThemeResource GN.AccP}" Opacity="0.14" />
+            <Border x:Name="UpdateGlow" CornerRadius="10" BorderThickness="2" BorderBrush="{ThemeResource GN.AccP}" Opacity="0" />
+            <StackPanel Spacing="3" Padding="0,6" HorizontalAlignment="Center">
+              <FontIcon Glyph="&#xE777;" FontFamily="{StaticResource GnIcons}" FontSize="16" Foreground="{ThemeResource GN.AccP}" HorizontalAlignment="Center" />
+              <TextBlock Text="{x:Bind ViewModel.Updates.RestartLabel}" MaxWidth="58" FontSize="10" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource GN.AccP}" />
+            </StackPanel>
+          </Grid>
         </Button>
         <Button
             Width="40" Height="40" Style="{StaticResource GnRowButtonStyle}" IsEnabled="False"

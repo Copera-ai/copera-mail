@@ -140,7 +140,8 @@ public sealed partial class MainWindow
             ApplyReaderPreferences(_live!.Preferences.App);
         }
 
-        _ = _opener?.Selected(ViewModel.SelectedThread?.Row.Key);
+        // By stable id: a list refresh that leaves the open row out for a moment (SelectedThread null) must not clear the reader.
+        _ = _opener?.Selected(ViewModel.Navigation.SelectedThread);
         UpdateReaderHost();
     }
 

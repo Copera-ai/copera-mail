@@ -1,6 +1,6 @@
 namespace GNative.Updates.Tests;
 
-internal sealed record FakePackage(string Version) : IUpdatePackage;
+internal sealed record FakePackage(string Version, string? Notes = null) : IUpdatePackage;
 
 internal sealed class FakeEngine : IUpdateEngine
 {

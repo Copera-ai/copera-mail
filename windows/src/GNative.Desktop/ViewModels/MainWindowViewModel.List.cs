@@ -75,9 +75,21 @@ public sealed partial class MainWindowViewModel
             entries.Add(knownTitles is not null && knownTitles.TryGetValue(section.Title, out var header) ? header : ThreadListEntry.Header(section.Title));
             foreach (var row in section.Rows)
             {
-                entries.Add(known is not null && known.TryGetValue(row.Key, out var old) && (ReferenceEquals(old.Row, row) || old.Row == row)
-                    ? old
-                    : ThreadListEntry.ForRow(row, _makeRow));
+                if (known is not null && known.TryGetValue(row.Key, out var old))
+                {
+                    if (!ReferenceEquals(old.Row, row) && old.Row != row)
+                    {
+                        // SW-89: new data for a conversation already in the list (marking it read, a star, a new snippet) updates the
+                        // entry and its view model in place. Replacing the entry would make the list drop the open conversation's selection.
+                        old.Update(row, TimeOf);
+                    }
+
+                    entries.Add(old);
+                }
+                else
+                {
+                    entries.Add(ThreadListEntry.ForRow(row, _makeRow));
+                }
             }
         }
 
@@ -175,6 +187,10 @@ public sealed partial class MainWindowViewModel
     {
         SyncSelectedEntry();
         SelectedThread = _selectedEntry?.Thread;
+        // The open row may have been updated in place (same view model): the reader header follows its data.
+        Raise(nameof(ReaderSubject));
+        Raise(nameof(ReaderSender));
+        Raise(nameof(ReaderMeta));
         Raise(nameof(HasNoSelection));
         var total = _rows.Count;
         var position = _selectedEntry is not null ? _selectedPosition : -1;

@@ -214,26 +214,65 @@ public sealed class ThreadRowViewModel : ObservableObject
 {
     private bool _isSelected;
     private bool _isChecked;
+    private ThreadRow _row;
+    private string _timeText;
+    private TimeIcon _timeIcon;
 
     public ThreadRowViewModel(ThreadRow row, string tintKey, string timeText, TimeIcon timeIcon, bool isSelected, bool isChecked = false)
     {
         _isChecked = isChecked;
-        Row = row;
+        _row = row;
         TintKey = tintKey;
-        TimeText = timeText;
-        TimeIcon = timeIcon;
+        _timeText = timeText;
+        _timeIcon = timeIcon;
         _isSelected = isSelected;
     }
 
-    public TimeIcon TimeIcon { get; }
+    public TimeIcon TimeIcon
+    {
+        get => _timeIcon;
+        private set => Set(ref _timeIcon, value);
+    }
 
-    public ThreadRow Row { get; }
+    /// <summary>The conversation's data. It changes in place (see <see cref="Update"/>) while <see cref="Key"/> stays the same.</summary>
+    public ThreadRow Row
+    {
+        get => _row;
+        private set
+        {
+            if (Set(ref _row, value))
+            {
+                Raise(nameof(AutomationName));
+            }
+        }
+    }
 
     public ThreadKey Key => Row.Key;
 
     public string TintKey { get; }
 
-    public string TimeText { get; }
+    public string TimeText
+    {
+        get => _timeText;
+        private set => Set(ref _timeText, value);
+    }
+
+    /// <summary>
+    /// Takes the new data of the same conversation (unread, star, labels, snippet, count, date). The row keeps its identity, so the list
+    /// never sees an item replaced and keeps its selection.
+    /// </summary>
+    public void Update(ThreadRow row, string timeText, TimeIcon timeIcon)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.Key != Key)
+        {
+            throw new ArgumentException("A row view model is updated only with data of its own conversation.", nameof(row));
+        }
+
+        TimeText = timeText;
+        TimeIcon = timeIcon;
+        Row = row;
+    }
 
     public bool IsSelected
     {
@@ -265,7 +304,7 @@ public sealed class ThreadRowViewModel : ObservableObject
 public sealed class ThreadListEntry
 {
     private readonly string _title;
-    private readonly ThreadRow? _row;
+    private ThreadRow? _row;
     private Func<ThreadRow, ThreadRowViewModel>? _factory;
     private ThreadRowViewModel? _thread;
 
@@ -320,4 +359,25 @@ public sealed class ThreadListEntry
     public double Height => IsHeader ? GnSize.GroupTitleHeight : GnSize.ThreadRowHeight;
 
     public string AutomationName => IsHeader ? Title : Thread!.AutomationName;
+
+    /// <summary>
+    /// The same conversation has new data: the entry (and its view model, when it has one) is kept and updated, never replaced.
+    /// <paramref name="describe"/> gives the time text and icon the row shows.
+    /// </summary>
+    public void Update(ThreadRow row, Func<ThreadRow, (string Text, TimeIcon Icon)> describe)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(describe);
+        if (_row is null || row.Key != _row.Key)
+        {
+            throw new InvalidOperationException("An entry is updated only with data of its own conversation.");
+        }
+
+        _row = row;
+        if (_thread is not null)
+        {
+            var (text, icon) = describe(row);
+            _thread.Update(row, text, icon);
+        }
+    }
 }

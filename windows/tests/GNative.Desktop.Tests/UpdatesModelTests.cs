@@ -52,6 +52,148 @@ public sealed class UpdatesModelTests
         }
     }
 
+    private static UpdateStatus Ready(string version, string? notes = null) =>
+        new() { Phase = UpdatePhase.ReadyToRestart, Version = version, Notes = notes };
+
+    [Fact]
+    public void The_window_opens_once_per_version()
+    {
+        var service = new FakeUpdates();
+        using var model = new UpdatesModel(service, "0.0.0");
+        var prompts = new List<UpdatePrompt>();
+        model.PromptRequested += (_, prompt) => prompts.Add(prompt);
+
+        service.Set(Ready("1.3.0", "- **Faster** search"));
+        Assert.Single(prompts);
+        Assert.Equal("A new version of Copera Mail is available", prompts[0].Title);
+        Assert.Equal("Copera Mail 1.3.0 is ready. You have 1.2.0.", prompts[0].Summary);
+        Assert.Equal("Restart and Update", prompts[0].RestartText);
+        Assert.Equal("Later", prompts[0].LaterText);
+
+        // The same version again (a status change, the retry timer) does not ask twice.
+        service.Set(Ready("1.3.0", "- **Faster** search") with { Progress = 100 });
+        Assert.False(model.TryPrompt());
+        Assert.Single(prompts);
+
+        // A newer version asks again.
+        service.Set(Ready("1.4.0"));
+        Assert.Equal(2, prompts.Count);
+        Assert.Equal("1.4.0", prompts[1].Version);
+    }
+
+    [Fact]
+    public void Later_only_closes_the_window_and_the_rail_item_opens_it_again()
+    {
+        var service = new FakeUpdates();
+        using var model = new UpdatesModel(service, "0.0.0");
+        var prompts = new List<UpdatePrompt>();
+        model.PromptRequested += (_, prompt) => prompts.Add(prompt);
+        service.Set(Ready("1.3.0"));
+        Assert.Single(prompts);
+
+        // Later: nothing to do. The version is not offered by itself again in this run, and the rail item stays.
+        Assert.False(model.TryPrompt());
+        Assert.True(model.IsReady);
+        Assert.Single(prompts);
+
+        Assert.True(model.ShowPrompt());
+        Assert.Equal(2, prompts.Count);
+        Assert.Equal(0, service.Restarts);
+
+        // The next launch is a new model: it asks again for the update that is still pending.
+        service.Set(Ready("1.3.0"));
+        using var relaunched = new UpdatesModel(service, "0.0.0");
+        var again = new List<UpdatePrompt>();
+        relaunched.PromptRequested += (_, prompt) => again.Add(prompt);
+        Assert.True(relaunched.TryPrompt());
+        Assert.Single(again);
+    }
+
+    [Fact]
+    public void An_open_composer_defers_the_window_until_it_is_closed()
+    {
+        var service = new FakeUpdates();
+        using var model = new UpdatesModel(service, "0.0.0");
+        var composing = true;
+        model.IsComposing = () => composing;
+        var prompts = new List<UpdatePrompt>();
+        model.PromptRequested += (_, prompt) => prompts.Add(prompt);
+
+        service.Set(Ready("1.3.0"));
+        Assert.Empty(prompts);
+        Assert.False(model.TryPrompt());
+        Assert.True(model.IsReady);
+
+        composing = false;
+        Assert.True(model.TryPrompt());
+        Assert.Single(prompts);
+    }
+
+    [Fact]
+    public void A_window_that_could_not_open_is_asked_again()
+    {
+        var service = new FakeUpdates();
+        using var model = new UpdatesModel(service, "0.0.0");
+        Assert.False(model.TryPrompt());
+        service.Set(Ready("1.3.0"));
+        var prompts = new List<UpdatePrompt>();
+        model.PromptRequested += (_, prompt) => prompts.Add(prompt);
+        Assert.True(model.TryPrompt());
+        model.Defer("1.3.0");
+        Assert.True(model.TryPrompt());
+        Assert.Equal(2, prompts.Count);
+    }
+
+    [Fact]
+    public void Without_release_notes_the_window_has_no_whats_new_block()
+    {
+        var service = new FakeUpdates();
+        using var model = new UpdatesModel(service, "0.0.0");
+        UpdatePrompt? prompt = null;
+        model.PromptRequested += (_, shown) => prompt = shown;
+
+        service.Set(Ready("1.3.0"));
+        Assert.NotNull(prompt);
+        Assert.False(prompt.HasNotes);
+
+        Assert.True(model.ShowPrompt());
+        service.Set(Ready("1.5.0", "   \n"));
+        Assert.False(prompt.HasNotes);
+        Assert.Null(new UpdatesModel(new FakeUpdates(), "0.0.0").Prompt);
+    }
+
+    [Fact]
+    public void Release_notes_show_bullets_bold_and_plain_text_and_never_markup()
+    {
+        var blocks = ReleaseNotes.Parse("""
+            ## What's new
+
+            - **Faster** search <b>now</b>
+            * Plain bullet with [a link](https://example.com/x)
+            Some text with a lone ** marker
+            """);
+        Assert.Equal(
+            [ReleaseNoteKind.Heading, ReleaseNoteKind.Bullet, ReleaseNoteKind.Bullet, ReleaseNoteKind.Paragraph],
+            blocks.Select(block => block.Kind));
+        Assert.All(blocks[0].Runs, run => Assert.True(run.Bold));
+
+        Assert.Equal(
+            [new ReleaseNoteRun("Faster", true), new ReleaseNoteRun(" search <b>now</b>", false)],
+            blocks[1].Runs);
+        Assert.Equal([new ReleaseNoteRun("Plain bullet with a link", false)], blocks[2].Runs);
+        Assert.Equal([new ReleaseNoteRun("Some text with a lone ** marker", false)], blocks[3].Runs);
+        Assert.Empty(ReleaseNotes.Parse(null));
+        Assert.Empty(ReleaseNotes.Parse(" \n\n"));
+    }
+
+    [Fact]
+    public void The_fake_update_option_is_a_flag()
+    {
+        Assert.True(LaunchOptions.Parse(["--fake-update"]).FakeUpdate);
+        Assert.False(LaunchOptions.Parse([]).FakeUpdate);
+        Assert.Equal(UpdatePhase.ReadyToRestart, new PreviewUpdates().Status.Phase);
+    }
+
     [Fact]
     public void The_preview_label_names_the_version_of_the_app()
     {
@@ -83,7 +225,7 @@ public sealed class UpdatesModelTests
         service.Set(new() { Phase = UpdatePhase.ReadyToRestart, Version = "1.3.0" });
         Assert.True(model.IsReady);
         Assert.Equal("Restart to update", model.RestartLabel);
-        Assert.Equal("Restart to update to version 1.3.0", model.RestartToolTip);
+        Assert.Equal("Copera Mail 1.3.0 is ready — restart to update", model.RestartToolTip);
         Assert.Contains(string.Empty, changed);
 
         Assert.True(await model.RestartAsync());

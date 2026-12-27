@@ -10,7 +10,7 @@ namespace GNative.Desktop.Launch;
 /// (database, passwords, preferences) in that folder instead of <c>%LOCALAPPDATA%\Copera Mail Data</c> (rehearsals and screenshots never touch the real data),
 /// <c>--size WIDTHxHEIGHT</c> sizes the window, <c>--update-feed http://127.0.0.1:PORT/</c> reads updates from a server on this machine
 /// for this run only (rehearsals; local <c>http</c> only), <c>--threads N</c> fills the fixture mailbox with N generated conversations
-/// (list stress runs; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
+/// (list stress runs; `--fake-update` shows a fictitious ready update; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
 /// </summary>
 public sealed record LaunchOptions
 {
@@ -32,6 +32,9 @@ public sealed record LaunchOptions
 
     /// <summary>A feed on this machine (local <c>http</c> only), or null for the real one.</summary>
     public string? UpdateFeed { get; init; }
+
+    /// <summary>Pretends that a fictitious update with sample notes is ready (screenshots of the update window).</summary>
+    public bool FakeUpdate { get; init; }
 
     /// <summary>Arguments that were not understood; the app ignores them but tests can see them.</summary>
     public IReadOnlyList<string> Unrecognized { get; init; } = [];
@@ -64,6 +67,9 @@ public sealed record LaunchOptions
                 case "--update-feed" when index + 1 < args.Count && IsLocalServer(args[index + 1]):
                     options = options with { UpdateFeed = args[index + 1] };
                     index++;
+                    break;
+                case "--fake-update":
+                    options = options with { FakeUpdate = true };
                     break;
                 case "--threads" when index + 1 < args.Count && TryCount(args[index + 1], out var count):
                     options = options with { ThreadCount = count, Fixtures = true };

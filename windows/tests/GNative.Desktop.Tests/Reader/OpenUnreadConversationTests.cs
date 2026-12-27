@@ -1,4 +1,5 @@
 using GNative.Core.Mail;
+using GNative.Core.Web;
 using GNative.Desktop.Mail;
 using GNative.Desktop.Reader;
 using GNative.Desktop.Services;
@@ -63,6 +64,78 @@ public class OpenUnreadConversationTests
         Assert.Single(store.MarkedRead);
     }
 
+    /// <summary>
+    /// SW-89: marking the open conversation read used to replace its list entry (a new row for the same key), which made the real list
+    /// drop its selection and the reader flash. The row is now updated in place: same entry, same view model, one load.
+    /// </summary>
+    [Fact]
+    public async Task MarkingTheOpenConversationReadUpdatesItsRowInPlaceAndLoadsItOnce()
+    {
+        var store = new MarkingStore();
+        var window = new MainWindowViewModel(store, TimeZoneInfo.Utc, FixtureMailSource.TintOf);
+        var unread = window.Entries.Select(entry => entry.Row).First(row => row is { IsUnread: true })!.Key;
+        var provider = new CountingProvider(Content(Message("m1")));
+        var reader = new ConversationViewModel(provider, TimeZoneInfo.Utc, new FixedClock());
+        var auto = new AutoReadController(
+            () => window.SelectedThread?.Row.Key,
+            key => window.SelectedThread is { } open && open.Row.Key == key ? open.Row.IsUnread : null,
+            keys => _ = window.ActAsync(ThreadAction.MarkRead, keys));
+        var opener = new ConversationOpener(reader, auto);
+        var selections = new List<ThreadRowViewModel?>();
+        var removals = 0;
+        ((System.Collections.Specialized.INotifyCollectionChanged)window.Entries).CollectionChanged += (_, args) =>
+        {
+            if (args.Action is System.Collections.Specialized.NotifyCollectionChangedAction.Remove or System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                removals++;
+            }
+        };
+        window.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainWindowViewModel.SelectedThread))
+            {
+                selections.Add(window.SelectedThread);
+                // The window's wiring: the open conversation is followed by its stable id.
+                opener.Selected(window.Navigation.SelectedThread);
+            }
+        };
+
+        // Marking read runs as part of the selection, so the row view model is listened to before it.
+        var entry = window.Entries.First(item => item.Key == unread);
+        var rowViewModel = entry.Thread!;
+        var changes = new List<string?>();
+        rowViewModel.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        window.SelectThread(unread);
+
+        await Task.Yield();
+        Assert.Equal([unread], store.MarkedRead);
+        provider.Release();
+        await reader.LoadTask;
+
+        Assert.Same(entry, window.SelectedEntry);
+        Assert.Same(rowViewModel, window.SelectedThread);
+        Assert.False(rowViewModel.Row.IsUnread);
+        Assert.Contains(nameof(ThreadRowViewModel.Row), changes);
+        Assert.DoesNotContain(null, selections);
+        Assert.Equal(0, removals);
+        Assert.Equal(1, provider.Calls);
+        Assert.IsType<ConversationPhase.Loaded>(reader.Phase);
+    }
+
+    /// <summary>SW-89 guard: a refresh that leaves the list without the open row for a moment must not clear the open conversation.</summary>
+    [Fact]
+    public void TheOpenerFollowsTheStableIdSoATransientNullRowDoesNotClearTheReader()
+    {
+        var provider = new CountingProvider(Content(Message("m1")));
+        var reader = new ConversationViewModel(provider, TimeZoneInfo.Utc, new FixedClock());
+        provider.Release();
+        var opener = new ConversationOpener(reader);
+        Assert.True(opener.Selected(Key));
+        Assert.False(opener.Selected(Key));
+        Assert.Equal(1, provider.Calls);
+        Assert.IsNotType<ConversationPhase.None>(reader.Phase);
+    }
+
     [Fact]
     public async Task ARefreshedRowForTheOpenConversationDoesNotCancelItsLoad()
     {
@@ -85,6 +158,23 @@ public class OpenUnreadConversationTests
         Assert.False(opener.Selected(Key));
         Assert.True(opener.Selected(null));
         Assert.True(opener.Selected(Key));
+    }
+
+    private sealed class CountingProvider(ConversationContent content) : IConversationProvider
+    {
+        private readonly TaskCompletionSource _gate = new();
+        private int _calls;
+
+        public int Calls => _calls;
+
+        public void Release() => _gate.TrySetResult();
+
+        public async Task<ConversationContent> GetConversationAsync(ThreadKey key, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            await _gate.Task;
+            return content with { Key = key };
+        }
     }
 
     /// <summary>The fixture mailbox that behaves like the live store: marking a thread read changes its row and raises Changed.</summary>

@@ -53,6 +53,23 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public async Task The_release_notes_of_the_downloaded_version_are_in_the_status()
+    {
+        var engine = new FakeEngine { Check = () => Task.FromResult<IUpdatePackage?>(new FakePackage("1.1.0", "- Faster search")) };
+        using var service = Create(engine);
+        await service.CheckAsync();
+        Assert.Equal(UpdatePhase.ReadyToRestart, service.Status.Phase);
+        Assert.Equal("- Faster search", service.Status.Notes);
+
+        using var pending = Create(new FakeEngine { Pending = new FakePackage("1.0.5", "- Fixed") });
+        Assert.Equal("- Fixed", pending.Status.Notes);
+
+        using var old = Create(Newer());
+        await old.CheckAsync();
+        Assert.Null(old.Status.Notes);
+    }
+
+    [Fact]
     public async Task Automatic_checks_can_be_turned_off_and_manual_ones_still_work()
     {
         var engine = new FakeEngine();

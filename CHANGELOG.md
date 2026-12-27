@@ -3,6 +3,12 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.3
+
+- **Update window (Windows)**: when a new version is ready, Copera Mail shows what's new with Restart and Update / Later, and the Restart to update button now stands out in the accent color.
+- **Sharper, full-size icon (Windows)**: the app icon no longer looks tiny in the taskbar, Start menu and tray.
+- **Fixed (Windows)**: a refreshed conversation row is updated in place, so the selection and the open conversation are kept.
+
 ## 0.6.2
 
 - **Easier sign-in**: the inbox step now explains in two numbered steps that Copera Mail needs an app password, not your Google password, with a button to create one and a hint when what you typed isn't a 16-letter app password.

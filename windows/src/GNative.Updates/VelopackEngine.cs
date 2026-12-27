@@ -44,5 +44,7 @@ internal sealed class VelopackEngine : IUpdateEngine
     private sealed record Package(VelopackAsset Asset, UpdateInfo? Update) : IUpdatePackage
     {
         public string Version => Asset.Version.ToString();
+
+        public string? Notes => Asset.NotesMarkdown is { Length: > 0 } notes && !string.IsNullOrWhiteSpace(notes) ? notes : null;
     }
 }

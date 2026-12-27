@@ -45,6 +45,9 @@ public sealed record UpdateStatus
     /// <summary>The version being downloaded, ready to install, or whose download failed.</summary>
     public string? Version { get; init; }
 
+    /// <summary>The release notes (Markdown) of <see cref="Version"/> when it is ready to install; null when the feed has none.</summary>
+    public string? Notes { get; init; }
+
     /// <summary>0 to 100, while <see cref="UpdatePhase.Downloading"/>.</summary>
     public int Progress { get; init; }
 

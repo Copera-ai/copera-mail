@@ -22,4 +22,7 @@ internal interface IUpdateEngine
 internal interface IUpdatePackage
 {
     string Version { get; }
+
+    /// <summary>The release notes (Markdown) of this version, or null when the feed has none (an older entry).</summary>
+    string? Notes => null;
 }
