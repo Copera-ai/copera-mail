@@ -35,6 +35,18 @@ public sealed class SyncCycleTests
     }
 
     [Fact]
+    public async Task TheHeaderFetchCarriesTheAttachmentIndicator()
+    {
+        await using var env = await SyncEnv.CreateAsync();
+        var withFile = env.Gmail.Add("With a file", attachment: true);
+        var plain = env.Gmail.Add("Plain");
+        _ = await env.Sync.SyncNowAsync();
+        var inbox = await env.InboxAsync();
+        Assert.True(inbox.Single(thread => thread.Id == FakeGmailServer.Hex(withFile)).HasAttachments);
+        Assert.False(inbox.Single(thread => thread.Id == FakeGmailServer.Hex(plain)).HasAttachments);
+    }
+
+    [Fact]
     public async Task TheFirstPaintIsLimitedToTheNewestMessages()
     {
         await using var env = await SyncEnv.CreateAsync(configure: config => config with { FirstPaintCount = 10 });

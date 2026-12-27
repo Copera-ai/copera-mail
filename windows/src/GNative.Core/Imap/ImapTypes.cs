@@ -92,6 +92,9 @@ public sealed record ImapFetchData
     /// <summary>The requested header fields as RFC 5322 header bytes.</summary>
     public byte[]? HeaderFields { get; init; }
 
+    /// <summary>From the <c>BODYSTRUCTURE</c>, when it was fetched (<c>null</c> otherwise).</summary>
+    public bool? HasAttachments { get; init; }
+
     public string? GmMsgIdHex => GmMsgId?.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
 
     public string? GmThreadIdHex => GmThreadId?.ToString("x", System.Globalization.CultureInfo.InvariantCulture);

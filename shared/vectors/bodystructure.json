@@ -1,0 +1,65 @@
+{
+  "description": "BODYSTRUCTURE items (RFC 3501 7.4.2) and whether the message has a part a person would call an attachment (IMAPBodyStructure.hasAttachments). Fictitious data only.",
+  "cases": [
+    {
+      "name": "plain text has no attachment",
+      "structure": "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "mixed with a PDF has an attachment",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" 5000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": true
+    },
+    {
+      "name": "alternative without files has none",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 900 20 NIL NIL NIL NIL) \"ALTERNATIVE\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "related with only an inline image has none",
+      "structure": "(((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 900 20 NIL NIL NIL NIL) \"ALTERNATIVE\" NIL NIL NIL NIL)(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<logo@x>\" NIL \"BASE64\" 800 NIL (\"INLINE\" (\"FILENAME\" \"logo.png\")) NIL NIL) \"RELATED\" (\"BOUNDARY\" \"r\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "related image with a Content-ID and no disposition has none",
+      "structure": "((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 900 20 NIL NIL NIL NIL)(\"IMAGE\" \"PNG\" (\"NAME\" \"image001.png\") \"<img1@x>\" NIL \"BASE64\" 800 NIL NIL NIL NIL) \"RELATED\" (\"BOUNDARY\" \"r\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "a named image outside related is an attachment",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"IMAGE\" \"JPEG\" (\"NAME\" \"photo.jpg\") NIL NIL \"BASE64\" 800 NIL NIL NIL NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": true
+    },
+    {
+      "name": "a forwarded message is an attachment",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 2000 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 10 1 NIL NIL NIL NIL) 40 NIL NIL NIL NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": true
+    },
+    {
+      "name": "a signature does not count",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"APPLICATION\" \"X-PKCS7-SIGNATURE\" (\"NAME\" \"smime.p7s\") NIL NIL \"BASE64\" 700 NIL NIL NIL NIL) \"SIGNED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "an RFC 2231 filename counts as a name",
+      "structure": "((\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 10 1 NIL NIL NIL NIL)(\"APPLICATION\" \"ZIP\" (\"NAME*\" \"x\") NIL NIL \"BASE64\" 90 NIL NIL NIL NIL) \"MIXED\" NIL NIL NIL NIL)",
+      "hasAttachments": true
+    },
+    {
+      "name": "an unnamed binary part is not an attachment",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"BASE64\" 90 NIL NIL NIL NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "an inline named part is not an attachment",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"APPLICATION\" \"PDF\" (\"NAME\" \"a.pdf\") NIL NIL \"BASE64\" 90 NIL (\"INLINE\" NIL) NIL NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL NIL)",
+      "hasAttachments": false
+    },
+    {
+      "name": "a multipart with an attachment disposition counts",
+      "structure": "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 120 4 NIL NIL NIL NIL)(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 900 20 NIL NIL NIL NIL) \"ALTERNATIVE\" (\"BOUNDARY\" \"b\") (\"ATTACHMENT\" NIL) NIL NIL)",
+      "hasAttachments": true
+    }
+  ]
+}

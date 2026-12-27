@@ -159,7 +159,10 @@ public sealed partial class MailStore
         }
 
         var hasAttachments = db.Exists(
-            "SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)", pk);
+            """
+            SELECT EXISTS (SELECT 1 FROM attachments a JOIN messages m ON m.pk = a.message_pk WHERE m.thread_pk = ? AND a.inline = 0)
+                OR EXISTS (SELECT 1 FROM messages WHERE thread_pk = ? AND has_attachments = 1)
+            """, pk, pk);
         db.Execute(
             """
             UPDATE threads SET subject = ?, snippet = ?, first_date = ?, last_date = ?, message_count = ?,

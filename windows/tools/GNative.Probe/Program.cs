@@ -8,7 +8,7 @@ using GNative.Core.Smtp;
 using GNative.Core.Store;
 using GNative.Core.Sync;
 
-// Probe for the Gmail IMAP/SMTP engine: `imap|smtp|sync <email> [--seconds N] [--no-backfill] [--send-self]`.
+// Probe for the Gmail IMAP/SMTP engine: `imap|smtp|sync|structure <email> [--seconds N] [--no-backfill] [--send-self]`.
 // It prints counts and timings only: never a password, an address, a subject or a body.
 // Passwords come from ~/workspace/.secrets/gnative-test-app-passwords.json. Anything that writes to the mailbox (--send-self, and the
 // clean-up it needs) runs only for accounts in the `accounts` list of ~/.config/gnative/test-accounts.toml.
@@ -22,7 +22,7 @@ internal static class Probe
 
     public static async Task<int> RunAsync(string[] args)
     {
-        if (args.Length < 2 || args[0] is not ("imap" or "smtp" or "sync"))
+        if (args.Length < 2 || args[0] is not ("imap" or "smtp" or "sync" or "structure"))
         {
             Console.Error.WriteLine("usage: probe imap|smtp|sync <email> [--seconds N] [--no-backfill] [--send-self]");
             return 2;
@@ -56,7 +56,8 @@ internal static class Probe
             {
                 "imap" => await ImapAsync(email, password, overall.Token),
                 "smtp" => await SmtpAsync(email, password, overall.Token),
-                _ => await SyncAsync(email, password, TimeSpan.FromSeconds(seconds), backfill, sendSelf, overall.Token),
+                "structure" => await StructureAsync(email, password, IntOption(args, "--count", 500), overall.Token),
+                _ => await SyncAsync(email, password, TimeSpan.FromSeconds(seconds), backfill, sendSelf, IntOption(args, "--first-paint", 100), overall.Token),
             };
         }
         catch (Exception error) when (error is ImapException or SmtpException or OperationCanceledException or IOException)
@@ -98,6 +99,19 @@ internal static class Probe
         return 0;
     }
 
+    // The newest All Mail headers fetched with BODYSTRUCTURE: counts only (how many came with a structure, how many are flagged).
+    private static async Task<int> StructureAsync(string email, string password, int count, CancellationToken token)
+    {
+        await using var server = new MailKitGmailServer(new ImapEndpoint(CheckRevocation: Revocation), email, () => password);
+        var clock = Stopwatch.StartNew();
+        var status = await server.SelectAsync("[Gmail]/All Mail", token);
+        var uids = await server.SearchRawAsync("[Gmail]/All Mail", "in:anywhere", token);
+        var newest = uids.Order().TakeLast(count).ToList();
+        var headers = await server.FetchHeadersAsync("[Gmail]/All Mail", ImapUidRange.Compress(newest), token);
+        Console.WriteLine($"structure: {clock.ElapsedMilliseconds} ms, requested {newest.Count}, records {headers.Count}, with a structure {headers.Count(item => item.HasAttachments is not null)}, flagged {headers.Count(item => item.HasAttachments == true)}, mailbox size {status.Exists}");
+        return 0;
+    }
+
     private static async Task<int> SmtpAsync(string email, string password, CancellationToken token)
     {
         var clock = Stopwatch.StartNew();
@@ -107,18 +121,18 @@ internal static class Probe
         return 0;
     }
 
-    private static async Task<int> SyncAsync(string email, string password, TimeSpan duration, bool backfill, bool sendSelf, CancellationToken token)
+    private static async Task<int> SyncAsync(string email, string password, TimeSpan duration, bool backfill, bool sendSelf, int firstPaint, CancellationToken token)
     {
         var store = MailStore.InMemory();
         var account = new Account(email, "Probe", 0);
         await store.SaveAccountAsync(account, token);
         await using var server = new MailKitGmailServer(new ImapEndpoint(CheckRevocation: Revocation), email, () => password);
         var submitter = new MailKitSubmitter(new SmtpEndpoint(CheckRevocation: Revocation), email, () => password);
-        var config = new SyncConfig { IdleEnabled = true, BackfillEnabled = backfill };
+        var config = new SyncConfig { IdleEnabled = true, BackfillEnabled = backfill, FirstPaintCount = firstPaint };
         await using var sync = new AccountSync(account.Id, server, submitter, store, config);
 
         var clock = Stopwatch.StartNew();
-        var firstPaint = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var paint = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         var inserted = new TaskCompletionSource<(long At, string Thread, int BodyChars)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var changes = 0;
         var syncing = 0;
@@ -139,10 +153,10 @@ internal static class Probe
                         syncing++;
                         break;
                     case SyncEventKind.Status { Value: AccountSyncStatus.Idle }:
-                        _ = firstPaint.TrySetResult(clock.ElapsedMilliseconds);
+                        _ = paint.TrySetResult(clock.ElapsedMilliseconds);
                         break;
                     case SyncEventKind.Status { Value: AccountSyncStatus.LoginExpired }:
-                        _ = firstPaint.TrySetException(new ImapException(ImapErrorKind.AuthenticationFailed));
+                        _ = paint.TrySetException(new ImapException(ImapErrorKind.AuthenticationFailed));
                         break;
                     case SyncEventKind.Status { Value: AccountSyncStatus.Offline }:
                     case SyncEventKind.Status { Value: AccountSyncStatus.Failed }:
@@ -155,9 +169,9 @@ internal static class Probe
         }, stop.Token);
 
         sync.Start();
-        var paintAt = await firstPaint.Task.WaitAsync(TimeSpan.FromSeconds(60), token);
+        var paintAt = await paint.Task.WaitAsync(TimeSpan.FromSeconds(60), token);
         var inbox = (await store.GetThreadsAsync(StoreMailbox.ForLabel(account.Id, SystemLabel.Inbox), 500, cancellationToken: token)).Threads;
-        Console.WriteLine($"sync: first paint {paintAt} ms, inbox threads {inbox.Count}, thread-change events {changes}");
+        Console.WriteLine($"sync: first paint {paintAt} ms, inbox threads {inbox.Count}, with attachments {inbox.Count(thread => thread.HasAttachments)}, thread-change events {changes}");
 
         if (sendSelf)
         {

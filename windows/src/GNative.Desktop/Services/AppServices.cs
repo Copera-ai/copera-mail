@@ -77,6 +77,7 @@ public sealed partial class AppServices : IAsyncDisposable
 
             // Views that name an account that is gone (removed while the app was not looking) lose it.
             _ = _preferences.Views.Prune([.. loaded.Select(account => account.Id)]);
+            _configuration.Colors.Retain([.. loaded.Select(account => account.Id)]);
             foreach (var account in loaded)
             {
                 await LaunchAsync(account, cancellationToken).ConfigureAwait(false);

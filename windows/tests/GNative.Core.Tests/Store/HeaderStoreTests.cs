@@ -7,8 +7,11 @@ namespace GNative.Core.Tests.Store;
 /// <summary>Header batches and label deltas keyed by All Mail UID (the store side of the IMAP sync; HeaderStoreTests.swift).</summary>
 public class HeaderStoreTests
 {
-    private static MessageHeaderRecord Header(string id, string thread, uint uid, double day, params string[] labels) => new()
+    private static MessageHeaderRecord Header(string id, string thread, uint uid, double day, params string[] labels) => Header(id, thread, uid, day, false, labels);
+
+    private static MessageHeaderRecord Header(string id, string thread, uint uid, double day, bool attachments, params string[] labels) => new()
     {
+        HasAttachments = attachments,
         MessageId = id,
         ThreadId = thread,
         AllMailUid = uid,
@@ -96,5 +99,66 @@ public class HeaderStoreTests
         _ = await store.DeleteMessagesByUidAsync(fixture.AccountA.Id, [1]);
         Assert.Empty(await store.GetAllMailUidsAsync(fixture.AccountA.Id));
         Assert.Equal([1u], await store.GetAllMailUidsAsync(fixture.AccountB.Id));
+    }
+
+    [Fact]
+    public async Task TheAttachmentFlagFromTheHeadersShowsOnTheThreadBeforeAnyBody()
+    {
+        using var fixture = new Fixture();
+        var store = fixture.Store;
+        var account = fixture.AccountA.Id;
+        _ = await store.UpsertHeadersAsync(account, [Header("c1", "t1", 1, 1, true, "INBOX"), Header("c2", "t2", 2, 2, "INBOX")]);
+        var list = (await store.GetThreadsAsync(StoreMailbox.ForLabel(account, SystemLabel.Inbox), 10)).Threads;
+        Assert.True(list.Single(thread => thread.Id == "t1").HasAttachments);
+        Assert.False(list.Single(thread => thread.Id == "t2").HasAttachments);
+
+        // Reading the body makes the answer exact: no real attachment, so the flag goes away.
+        await store.SetAttachmentsAsync(account, "c1", []);
+        var after = (await store.GetThreadsAsync(StoreMailbox.ForLabel(account, SystemLabel.Inbox), 10)).Threads;
+        Assert.False(after.Single(thread => thread.Id == "t1").HasAttachments);
+    }
+
+    [Fact]
+    public async Task ARefetchNeverClearsTheFlagButCanRaiseIt()
+    {
+        using var fixture = new Fixture();
+        var store = fixture.Store;
+        var account = fixture.AccountA.Id;
+        _ = await store.UpsertHeadersAsync(account, [Header("c1", "t1", 1, 1, true, "INBOX"), Header("c2", "t2", 2, 2, "INBOX")]);
+        _ = await store.UpsertHeadersAsync(account, [Header("c1", "t1", 1, 1, false, "INBOX"), Header("c2", "t2", 2, 2, true, "INBOX")]);
+        var list = (await store.GetThreadsAsync(StoreMailbox.ForLabel(account, SystemLabel.Inbox), 10)).Threads;
+        Assert.True(list.Single(thread => thread.Id == "t1").HasAttachments);
+        Assert.True(list.Single(thread => thread.Id == "t2").HasAttachments);
+    }
+
+    [Fact]
+    public async Task AliasesKeepTheirOrderAndDropBlanksAndRepeats()
+    {
+        using var fixture = new Fixture();
+        var store = fixture.Store;
+        var account = fixture.AccountA.Id;
+        await store.SetAliasesAsync(account,
+        [
+            new EmailAddress("sales@example.test", "Sales"),
+            new EmailAddress(" "),
+            new EmailAddress("ops@example.test"),
+            new EmailAddress("SALES@example.test", "Again"),
+        ]);
+        var stored = await store.GetAliasesAsync(account);
+        Assert.Equal(["sales@example.test", "ops@example.test"], stored.Select(alias => alias.Email));
+        Assert.Equal(["Sales", null], stored.Select(alias => alias.Name));
+        Assert.Empty(await store.GetAliasesAsync(fixture.AccountB.Id));
+        await store.SetAliasesAsync(account, []);
+        Assert.Empty(await store.GetAliasesAsync(account));
+    }
+
+    [Fact]
+    public async Task RemovingTheAccountRemovesItsAliases()
+    {
+        using var fixture = new Fixture();
+        var store = fixture.Store;
+        await store.SetAliasesAsync(fixture.AccountA.Id, [new EmailAddress("sales@example.test")]);
+        await store.RemoveAccountAsync(fixture.AccountA.Id);
+        Assert.Empty(await store.GetAliasesAsync(fixture.AccountA.Id));
     }
 }

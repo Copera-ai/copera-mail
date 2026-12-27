@@ -195,4 +195,77 @@ public class AppServicesTests
         Assert.Equal("Gmail refused", failed.Message);
     }
 
+
+    [Fact]
+    public async Task AliasesAreTrimmedDedupedAndNeverIncludeTheAccountAddress()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        await rig.Services.SetAliasesAsync(
+        [
+            new GNative.Core.Model.EmailAddress("  sales@example.test ", " Sales "),
+            new GNative.Core.Model.EmailAddress("   "),
+            new GNative.Core.Model.EmailAddress("SALES@example.test"),
+            new GNative.Core.Model.EmailAddress(rig.Account.Email.ToUpperInvariant()),
+            new GNative.Core.Model.EmailAddress("ops@example.test", ""),
+        ], rig.Id);
+        var aliases = await rig.Services.AliasesAsync(rig.Id);
+        Assert.Equal(["sales@example.test", "ops@example.test"], aliases.Select(alias => alias.Email));
+        Assert.Equal(["Sales", null], aliases.Select(alias => alias.Name));
+        var senders = await rig.Services.SenderAddressesAsync(rig.Id);
+        Assert.Equal([rig.Account.Email, "sales@example.test", "ops@example.test"], senders.Select(sender => sender.Email));
+        Assert.Equal([false, true, true], senders.Select(sender => sender.IsAlias));
+    }
+
+    [Theory]
+    [InlineData("nobody")]
+    [InlineData("a@b")]
+    [InlineData("@example.test")]
+    [InlineData("a b@example.test")]
+    [InlineData("a@@example.test")]
+    [InlineData("a@.example.test")]
+    [InlineData("a@example.test.")]
+    [InlineData("<a@example.test>")]
+    [InlineData("a,b@example.test")]
+    public async Task AnAliasThatIsNotAnAddressIsRefusedAndNothingIsSaved(string bad)
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        await rig.Services.SetAliasesAsync([new GNative.Core.Model.EmailAddress("keep@example.test")], rig.Id);
+        var failure = await Assert.ThrowsAsync<AppServicesException>(() =>
+            rig.Services.SetAliasesAsync([new GNative.Core.Model.EmailAddress("new@example.test"), new GNative.Core.Model.EmailAddress(bad)], rig.Id));
+        Assert.Equal(AppServicesErrorKind.InvalidAlias, failure.Kind);
+        Assert.Equal(["keep@example.test"], (await rig.Services.AliasesAsync(rig.Id)).Select(alias => alias.Email));
+    }
+
+    [Fact]
+    public async Task AliasesOfAnUnknownAccountAreRefused()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        var failure = await Assert.ThrowsAsync<AppServicesException>(() => rig.Services.SetAliasesAsync([], new AccountId("gone")));
+        Assert.Equal(AppServicesErrorKind.UnknownAccount, failure.Kind);
+        Assert.Empty(await rig.Services.AliasesAsync(new AccountId("gone")));
+    }
+
+    [Theory]
+    [InlineData("sales@example.test", "sales@example.test")]
+    [InlineData("SALES@Example.test", "sales@example.test")]
+    [InlineData("stranger@example.test", "alice@example.test")]
+    public async Task ASendIsFromTheAccountOrAnAliasAndTheEnvelopeIsAlwaysTheAccount(string requested, string expectedFrom)
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 0);
+        await rig.Services.SetAliasesAsync([new GNative.Core.Model.EmailAddress("sales@example.test", "Sales")], rig.Id);
+        var message = new GNative.Core.Mime.OutgoingMessage(new GNative.Core.Mime.Mailbox("Alice Test", requested))
+        {
+            To = [new GNative.Core.Mime.Mailbox("bob@example.test")],
+            Subject = "Hello",
+            Html = "<p>Hi.</p>",
+        };
+        _ = await rig.Services.QueueSendAsync(message, rig.Id, TimeSpan.Zero);
+        Assert.True(await ServiceRig.UntilAsync(() => Task.FromResult(rig.Submitter.Sent.Count == 1)));
+        var sent = rig.Submitter.Sent[0];
+        Assert.Equal("alice@example.test", sent.Sender);
+        var text = System.Text.Encoding.UTF8.GetString(sent.Data);
+        var from = text.Split("\r\n").First(line => line.StartsWith("From:", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(expectedFrom, from, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("stranger", text, StringComparison.OrdinalIgnoreCase);
+    }
 }

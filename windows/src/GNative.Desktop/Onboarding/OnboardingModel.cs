@@ -218,6 +218,18 @@ public sealed class OnboardingModel : ObservableObject
             Problem = AccountConnectorMessages.Onboarding(error.Error);
             Entry = InboxEntry.Password;
         }
+#pragma warning disable CA1031 // The window must never stay on "Connecting": whatever else the effects throw (storage, sync start) is shown as a generic problem.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            if (source.IsCancellationRequested || Entry != InboxEntry.Connecting)
+            {
+                return;
+            }
+
+            Problem = AccountConnectorMessages.Onboarding(AccountConnectorError.Other);
+            Entry = InboxEntry.Password;
+        }
         finally
         {
             Flow.CancelConnecting();

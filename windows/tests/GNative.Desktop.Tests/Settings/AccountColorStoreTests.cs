@@ -108,6 +108,59 @@ public class AccountColorStoreTests
     }
 }
 
+public class AccountColorStoreGuardTests
+{
+    [Fact]
+    public void ADefaultAccountIdNeverGetsAnEntry()
+    {
+        var backend = new MemoryPreferencesBackend();
+        var store = new AccountColorStore(backend);
+        var tint = store.EnsureTint(default);
+        Assert.NotNull(tint);
+        Assert.Empty(store.Colors);
+        Assert.Null(backend.Read(AccountColorStore.StorageKey));
+        Assert.Throws<ArgumentException>(() => store.SetTint(tint, default));
+        Assert.Throws<ArgumentException>(() => store.SetTint(tint, new AccountId(" ")));
+        Assert.Null(store.SetCustomColor("#336699", default));
+        Assert.Empty(store.Colors);
+    }
+
+    [Fact]
+    public void ABlankKeyAlreadyOnDiskIsDroppedAndRewritten()
+    {
+        var backend = new MemoryPreferencesBackend();
+        backend.Write(AccountColorStore.StorageKey, "{\"\":\"#112233|#445566\",\"a1\":\"#112233|#445566\"}");
+        var store = new AccountColorStore(backend);
+        Assert.Equal([new AccountId("a1")], store.Colors.Keys);
+        Assert.DoesNotContain("\"\":", backend.Read(AccountColorStore.StorageKey), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RemovingAnAccountDropsItsEntryFromStorage()
+    {
+        var backend = new MemoryPreferencesBackend();
+        var store = new AccountColorStore(backend);
+        _ = store.EnsureTint(new AccountId("a1"));
+        _ = store.EnsureTint(new AccountId("a2"));
+        store.RemoveTint(new AccountId("a1"));
+        var stored = backend.Read(AccountColorStore.StorageKey);
+        Assert.DoesNotContain("\"a1\"", stored, StringComparison.Ordinal);
+        Assert.Contains("\"a2\"", stored, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RetainDropsTheColoursOfAccountsThatAreGone()
+    {
+        var backend = new MemoryPreferencesBackend();
+        var store = new AccountColorStore(backend);
+        _ = store.EnsureTint(new AccountId("a1"));
+        _ = store.EnsureTint(new AccountId("a2"));
+        store.Retain([new AccountId("a2")]);
+        Assert.Equal([new AccountId("a2")], store.Colors.Keys);
+        Assert.DoesNotContain("\"a1\"", backend.Read(AccountColorStore.StorageKey), StringComparison.Ordinal);
+    }
+}
+
 public class ThreadColourModelTests
 {
     [Fact]

@@ -16,7 +16,7 @@ namespace GNative.Core.Store;
 internal static class Schema
 {
     /// <summary>Stored in <c>PRAGMA user_version</c>.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     public const string CurrentVersion = "v1";
 
@@ -127,6 +127,7 @@ internal static class Schema
             in_reply_to     TEXT,
             references_json TEXT    NOT NULL DEFAULT '[]',
             list_id         TEXT,
+            has_attachments INTEGER NOT NULL DEFAULT 0, -- from BODYSTRUCTURE at header time; the attachments table is exact once the body is read
             UNIQUE (account_id, id)
         );
         CREATE INDEX messages_by_thread ON messages (thread_pk, internal_date, pk);
@@ -356,6 +357,15 @@ internal static class Schema
             address        TEXT NOT NULL COLLATE NOCASE,
             new_message_id TEXT,
             reply_id       TEXT,
+            PRIMARY KEY (account_id, address)
+        ) WITHOUT ROWID;
+
+        -- "Send mail as" addresses the user verified in Gmail (IMAP cannot list them), entered by hand.
+        CREATE TABLE account_aliases (
+            account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            address    TEXT    NOT NULL COLLATE NOCASE,
+            name       TEXT,
+            position   INTEGER NOT NULL,
             PRIMARY KEY (account_id, address)
         ) WITHOUT ROWID;
         """;

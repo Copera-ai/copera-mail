@@ -108,6 +108,9 @@ public interface IAccountColors
     void Assign(AccountId account);
 
     void Remove(AccountId account);
+
+    /// <summary>Drops the colours of every account not in <paramref name="accounts"/> (accounts removed while the app was not running).</summary>
+    void Retain(IReadOnlyCollection<AccountId> accounts);
 }
 
 public sealed class NoAccountColors : IAccountColors
@@ -117,6 +120,10 @@ public sealed class NoAccountColors : IAccountColors
     }
 
     public void Remove(AccountId account)
+    {
+    }
+
+    public void Retain(IReadOnlyCollection<AccountId> accounts)
     {
     }
 }
@@ -129,6 +136,9 @@ public enum AppServicesErrorKind
     /// <summary>The sign-in came back for a different address than the account being reconnected.</summary>
     WrongAccount,
     InvalidOrder,
+
+    /// <summary>A "send mail as" entry is not an email address.</summary>
+    InvalidAlias,
 }
 
 public sealed class AppServicesException : Exception

@@ -110,7 +110,9 @@ public sealed class SettingsModel : ObservableObject
 
     public string MenuSubtitle => SelectedAccount?.Email ?? "All accounts";
 
-    public AccountTint Tint(AccountId account) => Colors.Tint(account) ?? Colors.EnsureTint(account);
+    /// <summary>The colour of an account. Only an account that is in the rail gets one assigned: a late lookup for a removed account must not bring its entry back.</summary>
+    public AccountTint Tint(AccountId account) =>
+        Colors.Tint(account) ?? (Accounts.Any(item => item.Id == account) ? Colors.EnsureTint(account) : AccountPalette.Entries[0].Tint);
 
     /// <summary>Selects what the account bar points at. A view has no page of its own: Settings shows the app panels for it.</summary>
     public void Select(AccountScope scope)

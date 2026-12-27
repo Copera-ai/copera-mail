@@ -162,6 +162,7 @@ internal static class HeaderMapping
             References = headers.References.Select(Bracketed).ToValueList(),
             ListId = headers.ListId,
             Snippet = string.Empty,
+            HasAttachments = data.HasAttachments ?? false,
             LabelIds = LabelMapping.LabelIds(data.Labels ?? [], data.Flags ?? [], binLabel is null ? null : [binLabel]).ToValueList(),
         };
     }

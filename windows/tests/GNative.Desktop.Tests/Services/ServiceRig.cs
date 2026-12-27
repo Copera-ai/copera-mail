@@ -174,6 +174,14 @@ internal sealed class ServiceRig : IAsyncDisposable
         };
         var services = new AppServices(configuration);
         await services.StartAsync();
+        if (withCredential)
+        {
+            // The first cycle ends before a test injects its own status events: otherwise the real sync's "syncing" can land after them.
+            _ = await UntilAsync(async () =>
+                await store.GetMailboxSyncStateAsync(account.Id, "[Gmail]/All Mail") is not null
+                && services.AggregateStatus().Kind == SyncStatusKind.Synced);
+        }
+
         return new ServiceRig(services, store, gmail, submitter, connector, messages, account, credentials, center, preferences);
     }
 

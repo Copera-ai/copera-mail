@@ -154,6 +154,8 @@ internal sealed class AccountColorsAdapter(AccountColorStore store) : IAccountCo
     public void Assign(AccountId account) => _ = store.EnsureTint(account);
 
     public void Remove(AccountId account) => store.RemoveTint(account);
+
+    public void Retain(IReadOnlyCollection<AccountId> accounts) => store.Retain(accounts);
 }
 
 /// <summary>The production setup: opens the store, builds the services and loads the first snapshot (AppServicesConfiguration.live).</summary>

@@ -22,7 +22,7 @@ public sealed class MailKitGmailServer : IGmailServer
 
     private const MessageSummaryItems HeaderItems =
         MessageSummaryItems.UniqueId | MessageSummaryItems.Flags | MessageSummaryItems.InternalDate | MessageSummaryItems.Size
-        | MessageSummaryItems.GMailMessageId | MessageSummaryItems.GMailThreadId | MessageSummaryItems.GMailLabels;
+        | MessageSummaryItems.GMailMessageId | MessageSummaryItems.GMailThreadId | MessageSummaryItems.GMailLabels | MessageSummaryItems.BodyStructure;
 
     private readonly ImapEndpoint _endpoint;
     private readonly string _email;
@@ -395,6 +395,7 @@ public sealed class MailKitGmailServer : IGmailServer
             InternalDate = summary.InternalDate,
             Size = summary.Size is { } size ? (int)Math.Min(size, int.MaxValue) : null,
             HeaderFields = summary.Headers is { Count: > 0 } headers ? HeaderBytes(headers) : null,
+            HasAttachments = summary.Body is { } body ? BodyStructureRules.HasAttachments(body) : null,
         };
 
     internal static IReadOnlyList<string> FlagNames(MessageFlags flags)

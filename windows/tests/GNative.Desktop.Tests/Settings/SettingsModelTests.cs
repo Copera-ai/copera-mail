@@ -84,6 +84,15 @@ public class SettingsModelTests
     }
 
     [Fact]
+    public void ALateColourLookupForAnAccountOutsideTheRailStoresNothing()
+    {
+        var harness = new SettingsHarness();
+        var ghost = new AccountId("ghost");
+        _ = harness.Model.Tint(ghost);
+        Assert.Null(harness.Colors.Tint(ghost));
+    }
+
+    [Fact]
     public async Task RemovingTheSelectedAccountRemovesItsPreferencesAndItsColour()
     {
         var harness = new SettingsHarness();

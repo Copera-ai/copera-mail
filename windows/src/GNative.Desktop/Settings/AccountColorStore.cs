@@ -33,9 +33,17 @@ public sealed class AccountColorStore
 
     public AccountTint? Tint(AccountId account) => _colors.TryGetValue(account, out var tint) ? tint : null;
 
+    /// <summary>A default or blank id names no account: it never gets a colour (it would be an entry nothing can remove).</summary>
+    private static bool IsAccount(AccountId account) => !string.IsNullOrWhiteSpace(account.Value);
+
     public void SetTint(AccountTint tint, AccountId account)
     {
         ArgumentNullException.ThrowIfNull(tint);
+        if (!IsAccount(account))
+        {
+            throw new ArgumentException("An account id is required.", nameof(account));
+        }
+
         _colors[account] = tint;
         Persist();
     }
@@ -43,7 +51,7 @@ public sealed class AccountColorStore
     /// <summary>Custom colour: stores the pair derived from <paramref name="hex"/>. Returns it, or null when the hex is invalid.</summary>
     public AccountTint? SetCustomColor(string hex, AccountId account)
     {
-        if (CustomTint.Derive(hex) is not { } tint)
+        if (!IsAccount(account) || CustomTint.Derive(hex) is not { } tint)
         {
             return null;
         }
@@ -54,7 +62,23 @@ public sealed class AccountColorStore
 
     public void RemoveTint(AccountId account)
     {
-        if (_colors.Remove(account))
+        if (IsAccount(account) && _colors.Remove(account))
+        {
+            Persist();
+        }
+    }
+
+    /// <summary>Keeps only the colours of these accounts (the others were removed while the app was not running).</summary>
+    public void Retain(IReadOnlyCollection<AccountId> accounts)
+    {
+        ArgumentNullException.ThrowIfNull(accounts);
+        var gone = _colors.Keys.Where(key => !accounts.Contains(key)).ToList();
+        foreach (var key in gone)
+        {
+            _ = _colors.Remove(key);
+        }
+
+        if (gone.Count > 0)
         {
             Persist();
         }
@@ -63,6 +87,12 @@ public sealed class AccountColorStore
     /// <summary>The colour of an account; a new account gets a random palette colour no other account uses.</summary>
     public AccountTint EnsureTint(AccountId account)
     {
+        if (!IsAccount(account))
+        {
+            // Nothing is stored for it: the first palette colour keeps a stray lookup from failing.
+            return AccountPalette.Entries[0].Tint;
+        }
+
         if (_colors.TryGetValue(account, out var existing))
         {
             return existing;
@@ -89,12 +119,24 @@ public sealed class AccountColorStore
                 return;
             }
 
+            var poisoned = false;
             foreach (var (key, value) in stored)
             {
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    poisoned = true;
+                    continue;
+                }
+
                 if (value is JsonValue text && text.TryGetValue<string>(out var pair) && Parse(pair) is { } tint)
                 {
                     _colors[new AccountId(key)] = tint;
                 }
+            }
+
+            if (poisoned)
+            {
+                Persist();
             }
         }
         catch (JsonException)

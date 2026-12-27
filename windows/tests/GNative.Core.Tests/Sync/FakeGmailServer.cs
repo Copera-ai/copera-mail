@@ -52,6 +52,8 @@ internal sealed class FakeGmailServer : IGmailServer
 
         public HashSet<string> Labels { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        public bool HasAttachment { get; init; }
+
         public bool InTrash { get; set; }
 
         public bool InSpam { get; set; }
@@ -87,7 +89,8 @@ internal sealed class FakeGmailServer : IGmailServer
         string from = "carol@example.test",
         string body = "Hello from a fictitious sender.",
         string[]? labels = null,
-        string? messageId = null)
+        string? messageId = null,
+        bool attachment = false)
     {
         lock (_gate)
         {
@@ -99,6 +102,7 @@ internal sealed class FakeGmailServer : IGmailServer
                 Raw = Mime(subject, from, Email, messageId ?? $"{id}@example.test", body),
                 Date = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000).AddSeconds(-ageSeconds),
                 ModSeq = ++_modSeq,
+                HasAttachment = attachment,
             };
             if (inbox)
             {
@@ -341,6 +345,7 @@ internal sealed class FakeGmailServer : IGmailServer
         InternalDate = entry.Date,
         Size = entry.Raw.Length,
         HeaderFields = headers ? HeaderBytes(entry.Raw) : null,
+        HasAttachments = headers ? entry.HasAttachment : null,
     };
 
     // MARK: IGmailServer

@@ -64,20 +64,10 @@ public sealed partial class AppServices
         return await sync.RawMessageAsync(messageId, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The addresses the account can send from: its own address. Gmail's IMAP cannot list the "Send mail as" addresses, so there are no others
-    /// yet (the Mac keeps the ones the user types in; the Windows store does not have that table yet).
-    /// </summary>
-    public Task<IReadOnlyList<SenderAddress>> SenderAddressesAsync(AccountId id, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<SenderAddress>>(Account(id) is { } account ? [new SenderAddress(account.Email, null, false)] : []);
-    }
-
     // Sending
 
     /// <summary>Queues the message behind the undo window (or for a date). Offline, it waits in the queue and goes out when the network is back.</summary>
-    public Task<OutboxSend> QueueSendAsync(
+    public async Task<OutboxSend> QueueSendAsync(
         OutgoingMessage message,
         AccountId account,
         TimeSpan undoDelay,
@@ -87,9 +77,10 @@ public sealed partial class AppServices
         CancellationToken cancellationToken = default)
     {
         var sync = Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);
+        message = message with { From = await AllowedSenderAsync(message.From, account, cancellationToken).ConfigureAwait(false) };
         return scheduledAt is { } at && draftId is not null
-            ? sync.ScheduleAsync(message, draftId, at, threadId, cancellationToken)
-            : sync.SendAsync(message, draftId, threadId, undoDelay, cancellationToken);
+            ? await sync.ScheduleAsync(message, draftId, at, threadId, cancellationToken).ConfigureAwait(false)
+            : await sync.SendAsync(message, draftId, threadId, undoDelay, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Undo send. False when the window is over.</summary>

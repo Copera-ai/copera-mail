@@ -42,6 +42,9 @@ public sealed record MessageHeaderRecord
 
     public string Snippet { get; init; } = string.Empty;
 
+    /// <summary>From the <c>BODYSTRUCTURE</c> fetched with the headers: the message has a part that is an attachment.</summary>
+    public bool HasAttachments { get; init; }
+
     /// <summary>
     /// Label ids as the store keeps them: system ids (<c>INBOX</c>, <c>SENT</c>...) and user labels by IMAP name, plus <c>UNREAD</c>
     /// (no \Seen) and <c>STARRED</c> (\Flagged).
@@ -128,7 +131,7 @@ public sealed partial class MailStore
                     touched.Add(existing.ThreadPk);
                 }
 
-                db.Execute("UPDATE messages SET allmail_uid = ?, thread_pk = ? WHERE pk = ?", uid, threadPk, messagePk);
+                db.Execute("UPDATE messages SET allmail_uid = ?, thread_pk = ?, has_attachments = MAX(has_attachments, ?) WHERE pk = ?", uid, threadPk, record.HasAttachments, messagePk);
                 db.Execute("DELETE FROM message_labels WHERE message_pk = ?", messagePk);
                 updated++;
             }
@@ -137,12 +140,12 @@ public sealed partial class MailStore
                 db.Execute(
                     """
                     INSERT INTO messages (account_id, id, thread_pk, internal_date, allmail_uid, size_estimate, snippet, subject, from_name, from_email,
-                        to_json, cc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        to_json, cc_json, reply_to_json, date_header, rfc_message_id, in_reply_to, references_json, list_id, has_attachments)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     account, record.MessageId, threadPk, date, uid, record.SizeEstimate, record.Snippet, record.Subject,
                     record.From?.Name, record.From?.Email, StoreJson.Encode(record.To), StoreJson.Encode(record.Cc), StoreJson.Encode(record.ReplyTo),
-                    Ms(record.DateHeader), record.RfcMessageId, record.InReplyTo, StoreJson.Encode(record.References), record.ListId);
+                    Ms(record.DateHeader), record.RfcMessageId, record.InReplyTo, StoreJson.Encode(record.References), record.ListId, record.HasAttachments);
                 messagePk = db.LastInsertRowId;
                 inserted.Add(record.MessageId);
                 IndexNew(db, messagePk, record);
@@ -440,6 +443,8 @@ public sealed partial class MailStore
                 }
 
                 StoreAttachments(db, row.Int64("pk"), attachments);
+                // The parsed body is exact: it replaces what the header-time BODYSTRUCTURE guessed.
+                db.Execute("UPDATE messages SET has_attachments = ? WHERE pk = ?", attachments.Any(item => !item.IsInline), row.Int64("pk"));
                 RefreshThread(db, row.Int64("thread_pk"));
             },
             cancellationToken);
