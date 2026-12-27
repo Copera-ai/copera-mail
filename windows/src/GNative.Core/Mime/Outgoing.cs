@@ -418,7 +418,7 @@ public static partial class MessageBuilder
 
     private static string GenerateId(string? domain)
     {
-        var host = string.IsNullOrEmpty(domain) ? "gnative.invalid" : domain;
+        var host = string.IsNullOrEmpty(domain) ? "copera-mail.invalid" : domain;
         return Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + "@" + host;
     }
 

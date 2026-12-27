@@ -29,8 +29,8 @@ internal sealed class WindowsSystemSettings : ISystemSettings
 
             using var key = Registry.ClassesRoot.OpenSubKey(progId);
             var name = key?.GetValue(null) as string;
-            var isGNative = progId.Contains("gnative", StringComparison.OrdinalIgnoreCase);
-            return new DefaultMailReader(isGNative ? "gnative" : (string.IsNullOrWhiteSpace(name) ? progId : name), isGNative);
+            var isGNative = progId.Equals(GNative.Desktop.Shell.MailtoRegistration.ProgId, StringComparison.OrdinalIgnoreCase);
+            return new DefaultMailReader(isGNative ? "Copera Mail" : (string.IsNullOrWhiteSpace(name) ? progId : name), isGNative);
         }
         catch (Exception exception) when (exception is System.Security.SecurityException or UnauthorizedAccessException or IOException)
         {

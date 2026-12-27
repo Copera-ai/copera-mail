@@ -47,7 +47,7 @@ public sealed class AdvancedPaneModel : ObservableObject
     public string ConfirmButton => _confirm == Maintenance.ResetCache ? "Reset Cache" : "Reset Favorites";
 
     public string ConfirmMessage => _confirm == Maintenance.ResetCache
-        ? "gnative deletes its local copy of your mail and downloads it again. Nothing is deleted from Google."
+        ? "Copera Mail deletes its local copy of your mail and downloads it again. Nothing is deleted from Google."
         : "The sidebar favorites go back to the standard list.";
 
     /// <summary>The slices of the bar, in rail order, for the accounts that have a number.</summary>

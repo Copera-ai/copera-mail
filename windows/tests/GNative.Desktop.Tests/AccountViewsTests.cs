@@ -12,7 +12,7 @@ public sealed class AccountViewsTests : IDisposable
     private static readonly AccountId Atelier = FixtureMailSource.Atelier;
     private static readonly AccountId[] Rail = [Personal, Nodo, Atelier];
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "gnative-views-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "copera-mail-views-" + Guid.NewGuid().ToString("N"));
 
     public void Dispose()
     {
@@ -22,7 +22,7 @@ public sealed class AccountViewsTests : IDisposable
         }
     }
 
-    private string File_ => Path.Combine(_folder, "gnative Data", "views.json");
+    private string File_ => Path.Combine(_folder, "Copera Mail Data", "views.json");
 
     private static MainWindowViewModel Make(AccountViewStore? store = null, IMailSource? source = null) =>
         new(source ?? new FixtureMailSource(), TimeZoneInfo.Utc, FixtureMailSource.TintOf, views: store);

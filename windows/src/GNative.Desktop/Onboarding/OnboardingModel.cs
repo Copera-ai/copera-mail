@@ -52,7 +52,7 @@ public static class AccountConnectorMessages
         AccountConnectorError.ImapDisabled =>
             "IMAP is turned off for this account, or your Workspace admin doesn't allow it. Ask your admin to turn IMAP on, then try again.",
         AccountConnectorError.Network => "Couldn't reach Google. Check your connection and try again.",
-        AccountConnectorError.NotReady => "The password works, but gnative couldn't add the account. Try again in a moment.",
+        AccountConnectorError.NotReady => "The password works, but Copera Mail couldn't add the account. Try again in a moment.",
         _ => "Something went wrong while connecting. Try again.",
     };
 }

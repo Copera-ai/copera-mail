@@ -196,7 +196,7 @@ internal sealed partial class ShellHost : IShellHost, IDisposable
         RunDemoIfRequested();
     }
 
-    /// <summary>"Quit gnative", File > Exit and the updater's restart: really close, whatever the tray setting.</summary>
+    /// <summary>"Quit Copera Mail", File > Exit and the updater's restart: really close, whatever the tray setting.</summary>
     public void QuitNow()
     {
         _quitting = true;
@@ -342,7 +342,7 @@ internal sealed partial class ShellHost : IShellHost, IDisposable
         }
     }
 
-    /// <summary>A second launch (a mailto link clicked while gnative runs) is redirected here by Program; the link is in its arguments.</summary>
+    /// <summary>A second launch (a mailto link clicked while Copera Mail runs) is redirected here by Program; the link is in its arguments.</summary>
     private void OnActivated(object? sender, Microsoft.Windows.AppLifecycle.AppActivationArguments args)
     {
         if (args.Kind != Microsoft.Windows.AppLifecycle.ExtendedActivationKind.Launch

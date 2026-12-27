@@ -114,7 +114,7 @@ public sealed partial class MailStore : IDisposable
     /// <summary>An in-memory database for tests; blobs go to <paramref name="blobDirectory"/> or a fresh temp folder (removed on dispose).</summary>
     public static MailStore InMemory(string? blobDirectory = null)
     {
-        var directory = blobDirectory ?? Path.Combine(Path.GetTempPath(), "gnative-blobs-" + Guid.NewGuid().ToString("N"));
+        var directory = blobDirectory ?? Path.Combine(Path.GetTempPath(), "copera-mail-blobs-" + Guid.NewGuid().ToString("N"));
         var connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = ":memory:",
@@ -136,7 +136,7 @@ public sealed partial class MailStore : IDisposable
     /// <summary>A temporary on-disk WAL database (for tests that need real connections). Returns the store and its root folder.</summary>
     public static (MailStore Store, string Root) Temporary()
     {
-        var root = Path.Combine(Path.GetTempPath(), "gnative-store-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "copera-mail-store-" + Guid.NewGuid().ToString("N"));
         return (Open(Path.Combine(root, "mail.sqlite")), root);
     }
 

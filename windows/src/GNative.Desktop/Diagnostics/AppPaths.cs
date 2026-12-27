@@ -1,12 +1,12 @@
 namespace GNative.Desktop.Diagnostics;
 
 /// <summary>
-/// Where the app keeps its data: <c>%LOCALAPPDATA%\gnative Data</c>. Not <c>%LOCALAPPDATA%\gnative</c>: Velopack empties the
+/// Where the app keeps its data: <c>%LOCALAPPDATA%\Copera Mail Data</c>. Not <c>%LOCALAPPDATA%\copera-mail</c>: Velopack empties the
 /// install folder on update (docs/plans/windows.md section 4).
 /// </summary>
 public sealed record AppPaths(string DataRoot)
 {
-    public const string DataFolderName = "gnative Data";
+    public const string DataFolderName = "Copera Mail Data";
 
     public string Logs => Path.Combine(DataRoot, "logs");
 

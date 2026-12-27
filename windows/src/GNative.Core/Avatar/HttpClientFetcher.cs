@@ -52,7 +52,8 @@ public sealed class HttpClientFetcher : IAvatarFetching
             ConnectCallback = ConnectToPublicAddressAsync,
         };
         var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(10) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("gnative", null));
+        // The Mac sends the bare "Copera Mail"; a product token cannot contain a space, so the header is written as is.
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Copera Mail");
         return client;
     }
 

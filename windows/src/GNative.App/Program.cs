@@ -9,12 +9,12 @@ namespace GNative.App;
 
 /// <summary>
 /// Entry point. Single instance per user: a second launch hands its activation to the running instance and exits.
-/// A crash writes a report without personal data to <c>%LOCALAPPDATA%\gnative Data\logs</c>.
+/// A crash writes a report without personal data to <c>%LOCALAPPDATA%\Copera Mail Data\logs</c>.
 /// </summary>
 public static class Program
 {
     /// <summary>AppInstance keys are per user, so two users on the same machine each get their own instance.</summary>
-    private const string InstanceKey = "dev.christiancuri.gnative.main";
+    private const string InstanceKey = "ai.copera.mail.main";
 
     [STAThread]
     private static int Main(string[] args)

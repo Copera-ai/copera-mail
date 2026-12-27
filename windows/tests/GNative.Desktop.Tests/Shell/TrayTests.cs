@@ -36,8 +36,8 @@ public class TrayTextTests
     [Fact]
     public void TheToolTipNamesTheAppAndTheCount()
     {
-        Assert.Equal("gnative", TrayText.ToolTip(0));
-        Assert.Equal("gnative: 7 Unread Messages", TrayText.ToolTip(7));
+        Assert.Equal("Copera Mail", TrayText.ToolTip(0));
+        Assert.Equal("Copera Mail: 7 Unread Messages", TrayText.ToolTip(7));
     }
 
     [Fact]
@@ -100,7 +100,7 @@ public class TrayMenuTests
         Assert.Equal("Sign-in link", linkRow.Primary);
         Assert.Equal("Notion", linkRow.Secondary);
         Assert.Equal(
-            ["New Message", "Check for Mail", "Open gnative", "Settings…", "Quit gnative"],
+            ["New Message", "Check for Mail", "Open Copera Mail", "Settings…", "Quit Copera Mail"],
             menu.OfType<TrayCommandRow>().Select(row => row.Title));
     }
 

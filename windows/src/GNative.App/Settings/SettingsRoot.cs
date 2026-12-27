@@ -259,7 +259,7 @@ internal sealed class SettingsRoot : IPaneHost
             _menuFooter.Children.Add(remove);
         }
 
-        _menuFooter.Children.Add(new TextBlock { Text = "gnative " + _model.Version, FontSize = GnFont.Hint, Foreground = _binder.Brush(GnToken.Text3) });
+        _menuFooter.Children.Add(new TextBlock { Text = "Copera Mail " + _model.Version, FontSize = GnFont.Hint, Foreground = _binder.Brush(GnToken.Text3) });
     }
 
     private Button MenuRow(string glyph, string title, bool selected, Action click, string? badge)

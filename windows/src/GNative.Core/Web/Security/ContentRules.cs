@@ -37,9 +37,9 @@ public sealed record ContentRule(string UrlFilter, IReadOnlyList<string>? Resour
 /// </summary>
 public static class ContentRules
 {
-    public const string BlockAllId = "dev.christiancuri.gnative.web.remote.block-all.v1";
-    public const string BlockExceptImagesId = "dev.christiancuri.gnative.web.remote.block-except-images.v1";
-    public const string BlockTrackersId = "dev.christiancuri.gnative.web.remote.block-trackers.v1";
+    public const string BlockAllId = "ai.copera.mail.web.remote.block-all.v1";
+    public const string BlockExceptImagesId = "ai.copera.mail.web.remote.block-except-images.v1";
+    public const string BlockTrackersId = "ai.copera.mail.web.remote.block-trackers.v1";
 
     /// <summary>Resource types "Load images" still blocks (everything but <c>image</c>).</summary>
     internal static readonly string[] NonImageTypes =

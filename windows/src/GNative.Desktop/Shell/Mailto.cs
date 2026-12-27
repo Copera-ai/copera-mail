@@ -94,7 +94,7 @@ public static class MailtoParser
     }
 
     /// <summary>
-    /// The first <c>mailto:</c> argument of a launch (a link clicked in the browser starts <c>gnative.exe "mailto:..."</c>), or null.
+    /// The first <c>mailto:</c> argument of a launch (a link clicked in the browser starts <c>copera-mail.exe "mailto:..."</c>), or null.
     /// </summary>
     public static MailtoDraft? FromArguments(IEnumerable<string> arguments)
     {

@@ -45,7 +45,7 @@ internal sealed class CodeHudWindow : IHudPresenter
     {
         if (_window is null)
         {
-            _window = new Window { Title = "gnative" };
+            _window = new Window { Title = "Copera Mail" };
             _hwnd = BorderlessWindow.Configure(_window, takesFocus: false);
         }
 

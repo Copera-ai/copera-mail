@@ -35,7 +35,7 @@ public static class CrashLog
     {
         ArgumentNullException.ThrowIfNull(exception);
         var text = new StringBuilder();
-        text.Append("gnative crash report\n");
+        text.Append("Copera Mail crash report\n");
         text.Append(CultureInfo.InvariantCulture, $"time: {now.UtcDateTime:O}\n");
         text.Append(CultureInfo.InvariantCulture, $"app: {appVersion}\n");
         text.Append(CultureInfo.InvariantCulture, $"os: {Environment.OSVersion.VersionString}\n");

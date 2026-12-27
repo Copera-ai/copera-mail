@@ -88,7 +88,7 @@ public interface IBlobProtector
 
 /// <summary>
 /// One protected file per provider (<c>&lt;directory&gt;\&lt;providerId&gt;.bin</c>), for example in
-/// <c>%LOCALAPPDATA%\gnative Data\ai-keys</c>. The Windows counterpart of the Keychain store: keys are never written in plain text.
+/// <c>%LOCALAPPDATA%\Copera Mail Data\ai-keys</c>. The Windows counterpart of the Keychain store: keys are never written in plain text.
 /// </summary>
 public sealed partial class ProtectedFileApiKeyStore : IApiKeyStore
 {

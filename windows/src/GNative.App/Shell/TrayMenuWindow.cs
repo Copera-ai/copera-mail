@@ -21,7 +21,7 @@ internal sealed class TrayMenuWindow
     private const double TitleHeight = 30;
     private const double SeparatorHeight = 9;
 
-    private readonly Window _window = new() { Title = "gnative" };
+    private readonly Window _window = new() { Title = "Copera Mail" };
     private readonly nint _hwnd;
     private readonly ElementTheme _theme;
     private Action<TrayEntry>? _onPick;

@@ -34,7 +34,7 @@ public sealed partial class MainWindow
     private static readonly HttpClient UnsubscribeHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     private readonly HashSet<Guid> _composerWindows = [];
-    private readonly string _attachmentTemp = Path.Combine(Path.GetTempPath(), "gnative-attachments-" + Guid.NewGuid().ToString("N"));
+    private readonly string _attachmentTemp = Path.Combine(Path.GetTempPath(), "copera-mail-attachments-" + Guid.NewGuid().ToString("N"));
     private ConversationViewModel? _reader;
     private ConversationView? _readerView;
     private ComposerHub? _hub;

@@ -165,7 +165,7 @@ public class ReaderServicesTests
     [Fact]
     public void ASavedAttachmentNeverOverwritesAFile()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "gnative-test-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Path.GetTempPath(), "copera-mail-test-" + Guid.NewGuid().ToString("N"));
         _ = Directory.CreateDirectory(folder);
         try
         {
@@ -182,7 +182,7 @@ public class ReaderServicesTests
     [Fact]
     public void TheTrustedSendersSurviveARestartAndABadFileIsEmpty()
     {
-        var path = Path.Combine(Path.GetTempPath(), "gnative-test-" + Guid.NewGuid().ToString("N"), "trusted.json");
+        var path = Path.Combine(Path.GetTempPath(), "copera-mail-test-" + Guid.NewGuid().ToString("N"), "trusted.json");
         try
         {
             var store = new FileTrustedSenderStore(path);

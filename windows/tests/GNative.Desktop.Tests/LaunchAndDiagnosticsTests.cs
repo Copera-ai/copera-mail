@@ -71,16 +71,16 @@ public class LaunchAndDiagnosticsTests
     [Fact]
     public void LogsLiveInTheDataFolderThatVelopackLeavesAlone()
     {
-        var paths = new AppPaths(Path.Combine("root", "gnative Data"));
-        Assert.Equal(Path.Combine("root", "gnative Data", "logs"), paths.Logs);
-        Assert.Equal("gnative Data", AppPaths.DataFolderName);
-        Assert.EndsWith("gnative Data", AppPaths.ForCurrentUser().DataRoot, StringComparison.Ordinal);
+        var paths = new AppPaths(Path.Combine("root", "Copera Mail Data"));
+        Assert.Equal(Path.Combine("root", "Copera Mail Data", "logs"), paths.Logs);
+        Assert.Equal("Copera Mail Data", AppPaths.DataFolderName);
+        Assert.EndsWith("Copera Mail Data", AppPaths.ForCurrentUser().DataRoot, StringComparison.Ordinal);
     }
 
     [Fact]
     public void ACrashReportHoldsNoMessageAndNoPaths()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "gnative-crash-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(Path.GetTempPath(), "copera-mail-crash-" + Guid.NewGuid().ToString("N"));
         try
         {
             Exception thrown;

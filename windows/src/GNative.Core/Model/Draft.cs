@@ -171,7 +171,7 @@ public sealed record OutboxSend
 
     public string MessageIdHeader { get; init; }
 
-    /// <summary>Value of the X-Gnative-Send-Id header, to look the message up in Sent after an ambiguous send.</summary>
+    /// <summary>Value of the X-Copera-Mail-Send-Id header, to look the message up in Sent after an ambiguous send.</summary>
     public string Token { get; init; }
 
     public ReadOnlyMemory<byte> Mime { get; init; }

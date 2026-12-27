@@ -319,7 +319,7 @@ internal sealed class AdvancedPane : PaneBase
         _ = _advanced.LoadAsync();
         var behaviour = Card(
             SwitchRow("Verbose logging", Advanced.VerboseLogging, on => Model.Edit(app => app with { Advanced = app.Advanced with { VerboseLogging = on } }), "Logs stay on this PC. No message text is written."),
-            SwitchRow("Snooze on this PC", Advanced.ClientSideSnoozing, on => Model.Edit(app => app with { Advanced = app.Advanced with { ClientSideSnoozing = on } }), "Snoozed conversations come back only while gnative runs."),
+            SwitchRow("Snooze on this PC", Advanced.ClientSideSnoozing, on => Model.Edit(app => app with { Advanced = app.Advanced with { ClientSideSnoozing = on } }), "Snoozed conversations come back only while Copera Mail runs."),
             SwitchRow("Adaptive cache management", Advanced.AdaptiveCacheManagement, on => Model.Edit(app => app with { Advanced = app.Advanced with { AdaptiveCacheManagement = on } })),
             SwitchRow("Download mail in the background", Advanced.DownloadInBackground, on => Model.Edit(app => app with { Advanced = app.Advanced with { DownloadInBackground = on } })));
         return Stack(Group("Behaviour", behaviour), dynamic.Root);
@@ -334,7 +334,7 @@ internal sealed class AdvancedPane : PaneBase
         parts.Add(Group("Troubleshooting", troubleshooting, _advanced.Done));
         if (_advanced.HasUpdates)
         {
-            parts.Add(Group("Updates", Card(Row("gnative " + Model.Version, SecondaryButton("Check for Updates", () => _ = _advanced.CheckForUpdatesAsync()), _advanced.UpdateLine))));
+            parts.Add(Group("Updates", Card(Row("Copera Mail " + Model.Version, SecondaryButton("Check for Updates", () => _ = _advanced.CheckForUpdatesAsync()), _advanced.UpdateLine))));
         }
 
         return Column(GnSpacing.Xl, [.. parts]);

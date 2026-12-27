@@ -1,4 +1,4 @@
-# Releasing gnative for Windows
+# Releasing Copera Mail for Windows
 
 Installer and updates are made with [Velopack](https://velopack.io) and hosted on one GitHub release with a fixed tag,
 `windows-feed`. The app reads it 30 seconds after launch and then every hour, downloads a new version in the background,
@@ -17,21 +17,21 @@ Windows tags of the form `win-v<x.y.z>` are not used for releases: there is one 
 | Asset of `windows-feed` | Rule |
 |---|---|
 | `releases.win-x64.json` | The feed. Replaced each time; always lists every version |
-| `gnative-<v>-win-x64-delta.nupkg` | Never replaced, never deleted: a client that skipped versions needs them all |
-| `gnative-<v>-win-x64-full.nupkg` | Never replaced. The current and the previous one stay |
-| `gnative-win-x64-Setup.exe` | The download link for users. Replaced each time |
-| `gnative-win-x64-checksums.txt` | SHA-256 of the files of the newest version. Replaced each time |
+| `copera-mail-<v>-win-x64-delta.nupkg` | Never replaced, never deleted: a client that skipped versions needs them all |
+| `copera-mail-<v>-win-x64-full.nupkg` | Never replaced. The current and the previous one stay |
+| `copera-mail-win-x64-Setup.exe` | The download link for users. Replaced each time |
+| `copera-mail-win-x64-checksums.txt` | SHA-256 of the files of the newest version. Replaced each time |
 
 Download link:
-`https://github.com/christiancuri/gnative/releases/download/windows-feed/gnative-win-x64-Setup.exe`
+`https://github.com/Copera-ai/copera-mail/releases/download/windows-feed/copera-mail-win-x64-Setup.exe`
 
 Keep GitHub's "immutable releases" setting off: it would freeze this release. Never reuse a version number, not even for a
 release that was withdrawn or never finished: installed apps patch from their own copy of it.
 
 ## Names
 
-- PackId `gnative`: the install folder is `%LOCALAPPDATA%\gnative`. Velopack empties it on every update.
-- The user's data is in `%LOCALAPPDATA%\gnative Data`. No install or uninstall step touches it.
+- PackId `copera-mail`: the install folder is `%LOCALAPPDATA%\copera-mail`. Velopack empties it on every update.
+- The user's data is in `%LOCALAPPDATA%\Copera Mail Data`. No install or uninstall step touches it.
 - Publisher shown in Settings › Apps: Copera LLC. Shortcut: Start menu only.
 - The version is `<Version>` in `windows/Directory.Build.props`; `build.ps1 -Version` overrides it. The first public version is 0.1.0.
 
@@ -77,7 +77,7 @@ The same, with `--first-release` for both `pack.sh` and `publish.sh`. That creat
 feed is an error, because starting a new one by accident would drop every older version.
 
 Before it, try the installer on a real Windows 11 PC. Afterwards, check that
-`gh release view --repo christiancuri/gnative --json tagName` still shows the macOS version.
+`gh release view --repo Copera-ai/copera-mail --json tagName` still shows the macOS version.
 
 ## Signing
 
@@ -106,7 +106,7 @@ version** made from the old code (`git revert`, then a normal release). To stop 
 meanwhile, take it out of the feed:
 
 ```bash
-R=christiancuri/gnative; BAD=0.1.2; F=releases.win-x64.json
+R=Copera-ai/copera-mail; BAD=0.1.2; F=releases.win-x64.json
 gh release download windows-feed --repo $R --pattern $F --dir rollback
 jq -c --arg v "$BAD" '.Assets |= map(select(.Version != $v))' rollback/$F > rollback/new.json
 mv rollback/new.json rollback/$F
@@ -114,7 +114,7 @@ gh release upload windows-feed rollback/$F --repo $R --clobber
 ```
 
 Then put back the previous Setup.exe and checksums, from that version's `build/windows-<version>`:
-`gh release upload windows-feed <folder>/gnative-win-x64-Setup.exe <folder>/gnative-win-x64-checksums.txt --repo $R --clobber`.
+`gh release upload windows-feed <folder>/copera-mail-win-x64-Setup.exe <folder>/copera-mail-win-x64-checksums.txt --repo $R --clobber`.
 Leave the bad version's packages alone. The next release must have a number above the bad one, even though the feed no longer
 lists it.
 
@@ -128,15 +128,15 @@ downloaded opened with no warning; Windows 11, Smart App Control and other antiv
 ## Install and uninstall
 
 Setup needs no administrator rights and asks nothing: it shows a small progress window for a few seconds. It installs to
-`%LOCALAPPDATA%\gnative`, adds a Start menu shortcut and an entry in Settings › Apps, and opens the app. Uninstalling removes
-those three. The data in `%LOCALAPPDATA%\gnative Data` stays. The program folder disappears a few seconds after the uninstaller
+`%LOCALAPPDATA%\copera-mail`, adds a Start menu shortcut and an entry in Settings › Apps, and opens the app. Uninstalling removes
+those three. The data in `%LOCALAPPDATA%\Copera Mail Data` stays. The program folder disappears a few seconds after the uninstaller
 ends; installing again within those seconds can fail once.
 
 ## Tests
 
 - `dotnet test windows/GNative.Portable.slnf` includes `windows/tests/GNative.Updates.Tests`.
 - `windows/scripts/test-publish.sh` runs `publish.sh` against a stand-in for GitHub.
-- `gnative.exe --update-feed http://127.0.0.1:<port>/` makes that one launch read updates from a server on the same machine,
+- `copera-mail.exe --update-feed http://127.0.0.1:<port>/` makes that one launch read updates from a server on the same machine,
   to rehearse an update of the installed app. Only plain `http` to a loopback address is accepted, and it is neither stored nor
   passed on when the app restarts.
 - `FEED_URL=http://127.0.0.1:<port> windows/scripts/pack.sh <build> --out <folder>` rehearses a release against a local feed.

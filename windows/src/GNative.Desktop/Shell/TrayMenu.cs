@@ -54,10 +54,10 @@ public static class TrayMenu
         entries.Add(new TrayCommandRow("New Message", TrayAction.NewMessage));
         entries.Add(new TrayCommandRow("Check for Mail", TrayAction.CheckMail));
         entries.Add(new TraySeparator());
-        entries.Add(new TrayCommandRow("Open gnative", TrayAction.OpenApp));
+        entries.Add(new TrayCommandRow("Open Copera Mail", TrayAction.OpenApp));
         entries.Add(new TrayCommandRow("Settings…", TrayAction.Settings));
         entries.Add(new TraySeparator());
-        entries.Add(new TrayCommandRow("Quit gnative", TrayAction.Quit));
+        entries.Add(new TrayCommandRow("Quit Copera Mail", TrayAction.Quit));
         return entries;
     }
 }

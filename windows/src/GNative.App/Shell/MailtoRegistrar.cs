@@ -4,8 +4,8 @@ using Microsoft.Win32;
 namespace GNative.App.Shell;
 
 /// <summary>
-/// Writes the per-user registration that makes gnative appear under Settings > Apps > Default apps > Email (the entries are in
-/// <see cref="MailtoRegistration"/>). Windows protects the choice itself: only the user can make gnative the default there.
+/// Writes the per-user registration that makes Copera Mail appear under Settings > Apps > Default apps > Email (the entries are in
+/// <see cref="MailtoRegistration"/>). Windows protects the choice itself: only the user can make Copera Mail the default there.
 /// </summary>
 internal static class MailtoRegistrar
 {

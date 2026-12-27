@@ -27,7 +27,7 @@ public sealed class MemoryPreferencesBackend : IPreferencesBackend
 }
 
 /// <summary>
-/// One JSON file (<c>%LOCALAPPDATA%\gnative Data\preferences.json</c>), an object whose keys are the <c>gn.pref.*</c> names. Every write
+/// One JSON file (<c>%LOCALAPPDATA%\Copera Mail Data\preferences.json</c>), an object whose keys are the <c>gn.pref.*</c> names. Every write
 /// goes to a temporary file that replaces the real one, so a crash never leaves half a file. An unreadable file is moved aside
 /// (<c>.bad</c>) and the app starts from its defaults.
 /// </summary>

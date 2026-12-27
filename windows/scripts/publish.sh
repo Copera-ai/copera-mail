@@ -12,7 +12,7 @@
 # "latest" belongs to the macOS app: Sparkle reads releases/latest/download/appcast.xml. windows-feed is created with
 # --prerelease --latest=false, and "latest" must be the same release afterwards.
 #
-# Env: GH_REPO   default christiancuri/gnative
+# Env: GH_REPO   default Copera-ai/copera-mail
 #      FEED_URL  default https://github.com/$GH_REPO/releases/download/windows-feed (tests)
 #      RETRY_DELAY  seconds between attempts (default 5)
 # Runs on macOS (bash 3.2) and Linux. Needs gh (logged in), jq and curl.
@@ -20,8 +20,9 @@ set -euo pipefail
 
 TAG=windows-feed
 CHANNEL=win-x64
-APP=gnative
-GH_REPO="${GH_REPO:-christiancuri/gnative}"
+APP=copera-mail
+TITLE="Copera Mail"
+GH_REPO="${GH_REPO:-Copera-ai/copera-mail}"
 FEED_URL="${FEED_URL:-https://github.com/$GH_REPO/releases/download/$TAG}"
 RETRY_DELAY="${RETRY_DELAY:-5}"
 JSON="releases.$CHANNEL.json"
@@ -196,8 +197,8 @@ main() {
 
   if [[ "$exists" == 0 ]]; then
     step "Creating $TAG"
-    gh release create "$TAG" --repo "$GH_REPO" --prerelease --latest=false --title "$APP for Windows: update feed" \
-      --notes "Files the Windows app updates itself from. To install $APP for Windows, download $SETUP."
+    gh release create "$TAG" --repo "$GH_REPO" --prerelease --latest=false --title "$TITLE for Windows: update feed" \
+      --notes "Files the Windows app updates itself from. To install $TITLE for Windows, download $SETUP."
     assert_latest
   fi
 
@@ -220,7 +221,7 @@ main() {
   step "Cleaning up"
   for name in ${old[@]+"${old[@]}"}; do gh release delete-asset "$TAG" "$name" --repo "$GH_REPO" --yes; done
   assert_latest
-  printf '\n%s %s for Windows is live: %s/%s\n' "$APP" "$version" "$FEED_URL" "$SETUP"
+  printf '\n%s %s for Windows is live: %s/%s\n' "$TITLE" "$version" "$FEED_URL" "$SETUP"
 }
 
 main "$@"

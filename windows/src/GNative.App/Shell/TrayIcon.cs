@@ -19,7 +19,7 @@ internal sealed unsafe class TrayIcon : IDisposable
     private readonly nint _hwnd;
     private readonly uint _taskbarCreated;
     private nint _icon;
-    private string _toolTip = "gnative";
+    private string _toolTip = "Copera Mail";
     private bool _visible;
     private bool _subclassed;
 

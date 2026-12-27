@@ -124,7 +124,7 @@ public sealed class UpdatesModelTests
     [Fact]
     public void The_update_log_keeps_one_line_per_event_and_never_throws()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "gnative-updatelog-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Path.GetTempPath(), "copera-mail-updatelog-" + Guid.NewGuid().ToString("N"));
         try
         {
             UpdateLog.Append(folder, "update 1.3.0: ready", new DateTimeOffset(2026, 12, 24, 10, 0, 0, TimeSpan.Zero));

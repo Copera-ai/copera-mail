@@ -22,9 +22,9 @@ internal static class AppPasswordViews
     [
         "Turn on 2-Step Verification for your Google account.",
         "Open the App passwords page in your Google account.",
-        "Name the app password \u201Cgnative\u201D.",
+        "Name the app password \u201CCopera Mail\u201D.",
         "Copy the 16 letters Google shows.",
-        "Paste them into gnative.",
+        "Paste them into Copera Mail.",
     ];
 
     public static IReadOnlyList<string> Notes { get; } =

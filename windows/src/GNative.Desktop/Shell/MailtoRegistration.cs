@@ -4,21 +4,21 @@ namespace GNative.Desktop.Shell;
 public sealed record RegistryEntry(string KeyPath, string? Name, string Value);
 
 /// <summary>
-/// What registering gnative as a mail app takes (nothing is machine-wide: all under <c>HKCU</c>). Windows does not let an app make itself the
-/// default: the registration makes gnative appear in Settings > Apps > Default apps, and the user picks it there. The app writes these
+/// What registering Copera Mail as a mail app takes (nothing is machine-wide: all under <c>HKCU</c>). Windows does not let an app make itself the
+/// default: the registration makes Copera Mail appear in Settings > Apps > Default apps, and the user picks it there. The app writes these
 /// entries; Setup and uninstall hooks write or remove them too. Pure, so the exact keys are tested.
 /// </summary>
 public static class MailtoRegistration
 {
-    public const string ProgId = "gnative.mailto";
-    public const string AppKey = @"Software\gnative";
-    public const string CapabilitiesKey = @"Software\gnative\Capabilities";
+    public const string ProgId = "copera-mail.mailto";
+    public const string AppKey = @"Software\Copera Mail";
+    public const string CapabilitiesKey = @"Software\Copera Mail\Capabilities";
     public const string RegisteredApplicationsKey = @"Software\RegisteredApplications";
-    public const string RegisteredName = "gnative";
+    public const string RegisteredName = "Copera Mail";
     public const string Description = "A native Gmail client.";
 
-    /// <summary>The Settings page of the default mail app, with gnative selected.</summary>
-    public const string DefaultAppsUri = "ms-settings:defaultapps?registeredAppUser=gnative";
+    /// <summary>The Settings page of the default mail app, with Copera Mail selected.</summary>
+    public const string DefaultAppsUri = "ms-settings:defaultapps?registeredAppUser=Copera%20Mail";
 
     public static IReadOnlyList<RegistryEntry> Entries(string exePath)
     {

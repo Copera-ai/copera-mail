@@ -98,7 +98,7 @@ public class MailtoTests
     [Fact]
     public void AnActivationCommandLineIsSplitWithQuotes()
     {
-        Assert.Equal(["a@example.com"], MailtoParser.FromCommandLine("gnative.exe --size 1280x800 mailto:a@example.com")!.To);
+        Assert.Equal(["a@example.com"], MailtoParser.FromCommandLine("copera-mail.exe --size 1280x800 mailto:a@example.com")!.To);
         Assert.Equal("Two words", MailtoParser.FromCommandLine("\"mailto:a@example.com?subject=Two words\"")!.Subject);
         Assert.Null(MailtoParser.FromCommandLine("--fixtures"));
         Assert.Null(MailtoParser.FromCommandLine(null));
@@ -113,13 +113,13 @@ public class MailtoTests
     [Fact]
     public void TheRegistrationWritesOnlyPerUserKeys()
     {
-        var entries = MailtoRegistration.Entries(@"C:\Users\lia\AppData\Local\gnative\current\gnative.exe");
+        var entries = MailtoRegistration.Entries(@"C:\Users\lia\AppData\Local\copera-mail\current\copera-mail.exe");
         Assert.All(entries, entry => Assert.StartsWith("Software\\", entry.KeyPath, StringComparison.Ordinal));
-        Assert.Contains(entries, entry => entry.KeyPath == @"Software\gnative\Capabilities\URLAssociations" && entry.Name == "mailto" && entry.Value == "gnative.mailto");
+        Assert.Contains(entries, entry => entry.KeyPath == @"Software\Copera Mail\Capabilities\URLAssociations" && entry.Name == "mailto" && entry.Value == "copera-mail.mailto");
         var command = Assert.Single(entries, entry => entry.KeyPath.EndsWith(@"shell\open\command", StringComparison.Ordinal));
-        Assert.Equal("\"C:\\Users\\lia\\AppData\\Local\\gnative\\current\\gnative.exe\" \"%1\"", command.Value);
+        Assert.Equal("\"C:\\Users\\lia\\AppData\\Local\\copera-mail\\current\\copera-mail.exe\" \"%1\"", command.Value);
         Assert.Contains(entries, entry => entry.KeyPath == MailtoRegistration.RegisteredApplicationsKey && entry.Value == MailtoRegistration.CapabilitiesKey);
-        Assert.Equal([@"Software\Classes\gnative.mailto", @"Software\gnative"], MailtoRegistration.RemovableKeys);
+        Assert.Equal([@"Software\Classes\copera-mail.mailto", @"Software\Copera Mail"], MailtoRegistration.RemovableKeys);
         Assert.Throws<ArgumentException>(() => MailtoRegistration.Entries(" "));
     }
 }

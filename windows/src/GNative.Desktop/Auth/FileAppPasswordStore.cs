@@ -22,7 +22,7 @@ public sealed class FileAppPasswordStore : IAppPasswordStore
         _protector = protector;
     }
 
-    /// <summary>The store of the app: <c>%LOCALAPPDATA%\gnative Data\credentials</c>, protected with DPAPI for the current user. Windows only.</summary>
+    /// <summary>The store of the app: <c>%LOCALAPPDATA%\Copera Mail Data\credentials</c>, protected with DPAPI for the current user. Windows only.</summary>
     public static FileAppPasswordStore ForCurrentUser(Diagnostics.AppPaths paths)
     {
         ArgumentNullException.ThrowIfNull(paths);

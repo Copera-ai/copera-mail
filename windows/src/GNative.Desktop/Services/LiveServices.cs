@@ -14,7 +14,7 @@ using GNative.Desktop.Views;
 namespace GNative.Desktop.Services;
 
 /// <summary>
-/// Where each file of the app lives under <c>%LOCALAPPDATA%\gnative Data\</c> (never <c>%LOCALAPPDATA%\gnative</c>, which is the install
+/// Where each file of the app lives under <c>%LOCALAPPDATA%\Copera Mail Data\</c> (never <c>%LOCALAPPDATA%\copera-mail</c>, which is the install
 /// folder the updater empties).
 /// </summary>
 public sealed record DataLocations(string Root)

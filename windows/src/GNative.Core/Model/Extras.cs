@@ -104,7 +104,7 @@ public sealed record Snooze
     /// <summary>The journal entry that archived it: undoing that entry cancels the snooze.</summary>
     public long? OperationId { get; init; }
 
-    /// <summary>Gmail label <c>gnative/Snoozed/&lt;epoch&gt;</c> that carries the time on the server.</summary>
+    /// <summary>Gmail label <c>Copera Mail/Snoozed/&lt;epoch&gt;</c> that carries the time on the server.</summary>
     public string? RemoteLabelId { get; init; }
 }
 

@@ -6,7 +6,7 @@
     xmlns:controls="using:GNative.App.Controls"
     xmlns:theming="using:GNative.App.Theming"
     xmlns:vm="using:GNative.Desktop.ViewModels"
-    Title="gnative">
+    Title="Copera Mail">
 
   <Grid x:Name="Root" Background="{ThemeResource GN.BgSurface}" KeyboardAcceleratorPlacementMode="Hidden" SizeChanged="Root_SizeChanged">
     <Grid.ColumnDefinitions>
@@ -437,7 +437,7 @@
         <TextBlock Text="No Accounts" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" />
         <TextBlock
             x:Name="NoAccountsText" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{ThemeResource GN.Text2}"
-            Text="Add a Gmail or Google Workspace inbox to read your mail here. gnative signs in with an app password that stays on this PC." />
+            Text="Add a Gmail or Google Workspace inbox to read your mail here. Copera Mail signs in with an app password that stays on this PC." />
         <Button x:Name="NoAccountsButton" Content="Add Account" HorizontalAlignment="Center" Margin="0,8,0,0" Click="AddAccount_Click" AutomationProperties.Name="Add Account" />
       </StackPanel>
     </Grid>

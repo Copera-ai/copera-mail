@@ -55,14 +55,14 @@ pack() {
   rm -rf "$dir"; mkdir -p "$dir"
   if [[ -n "${2:-}" ]]; then kinds="full delta"; older="$(jq .Assets "$T/$2/releases.win-x64.json")"; fi
   for kind in $kinds; do
-    file="gnative-$1-win-x64-$kind.nupkg"
+    file="copera-mail-$1-win-x64-$kind.nupkg"
     echo "$1 $kind ${CONTENT:-}" >"$dir/$file"
     entries="$(jq --arg v "$1" --arg f "$file" --arg k "$kind" --arg s "$(sha "$dir/$file" | tr a-f A-F)" --argjson z "$(($(wc -c <"$dir/$file")))" \
       '. + [{Version: $v, Type: (if $k == "full" then "Full" else "Delta" end), FileName: $f, SHA256: $s, Size: $z}]' <<<"$entries")"
   done
   jq -n --argjson a "$entries" --argjson b "$older" '{Assets: ($a + $b)}' >"$dir/releases.win-x64.json"
-  echo "setup $1" >"$dir/gnative-win-x64-Setup.exe"
-  (cd "$dir" && for file in *; do echo "$(sha "$file")  $file"; done >"$T/sums" && mv "$T/sums" gnative-win-x64-checksums.txt)
+  echo "setup $1" >"$dir/copera-mail-win-x64-Setup.exe"
+  (cd "$dir" && for file in *; do echo "$(sha "$file")  $file"; done >"$T/sums" && mv "$T/sums" copera-mail-win-x64-checksums.txt)
 }
 run() { "$HERE/publish.sh" "$@" >"$T/out" 2>&1; }
 ok() { run "$@" || { cat "$T/out"; echo "FAILED: publish.sh $*"; exit 1; }; }
@@ -70,7 +70,7 @@ fails() { local text="$1"; shift; if run "$@" || ! grep -q -- "$text" "$T/out"; 
 # log_is <writes so far, short names>
 log_is() {
   local log
-  log="$(sed -e 's/gnative-//' -e 's/-win-x64-\([a-z]*\)\.nupkg/-\1/' \
+  log="$(sed -e 's/copera-mail-//' -e 's/-win-x64-\([a-z]*\)\.nupkg/-\1/' \
     -e 's/releases.win-x64.json/feed/' -e 's/win-x64-Setup.exe/setup/' -e 's/win-x64-checksums.txt/sums/' "$STATE/log" | paste -sd, -)"
   [[ "$log" == "$1" ]] || { cat "$T/out"; echo "FAILED: wrote \"$log\", expected \"$1\""; exit 1; }
 }
@@ -92,7 +92,7 @@ passed "first release, in the safe order"
 log_is "upload 1.0.1-full,upload 1.0.1-delta,upload feed,upload setup,upload sums"
 : >"$STATE/log"; ok "$T/1.0.2" --publish
 log_is "upload 1.0.2-full,upload 1.0.2-delta,upload feed,upload setup,upload sums,delete 1.0.0-full"
-[[ -f "$STORE/gnative-1.0.1-win-x64-delta.nupkg" && -f "$STORE/gnative-1.0.1-win-x64-full.nupkg" ]]
+[[ -f "$STORE/copera-mail-1.0.1-win-x64-delta.nupkg" && -f "$STORE/copera-mail-1.0.1-win-x64-full.nupkg" ]]
 passed "the current and previous full packages stay, and every delta"
 
 : >"$STATE/log"
@@ -104,7 +104,7 @@ log_is ""
 passed "refuses an old version, a second first release and a stale feed"
 
 pack 1.0.3 1.0.2
-echo gnative-1.0.3-win-x64-delta.nupkg >"$STATE/corrupt"
+echo copera-mail-1.0.3-win-x64-delta.nupkg >"$STATE/corrupt"
 fails "Nothing is live yet" "$T/1.0.3" --publish
 grep -q 1.0.3 "$STORE/releases.win-x64.json" && { echo "FAILED: 1.0.3 went live"; exit 1; }
 rm "$STATE/corrupt"
@@ -121,8 +121,8 @@ ok "$T/1.0.1" --publish
 log_is "upload feed,upload setup,upload sums"
 passed "a failed feed upload is finished by running again"
 
-: >"$STATE/log"; echo gnative-win-x64-Setup.exe >"$STATE/fail"
-fails "could not upload gnative-win-x64-Setup.exe" "$T/1.0.2" --publish
+: >"$STATE/log"; echo copera-mail-win-x64-Setup.exe >"$STATE/fail"
+fails "could not upload copera-mail-win-x64-Setup.exe" "$T/1.0.2" --publish
 rm "$STATE/fail"; : >"$STATE/log"
 ok "$T/1.0.2" --publish
 log_is "upload feed,upload setup,upload sums,delete 1.0.0-full"
@@ -136,7 +136,7 @@ pack 1.0.3 1.0.1; : >"$STATE/log"; ok "$T/1.0.3" --publish
 log_is "upload 1.0.3-full,upload 1.0.3-delta,upload feed,upload setup,upload sums,delete 1.0.2-full"
 passed "publishing after a rollback"
 
-echo x >>"$T/1.0.3/gnative-win-x64-Setup.exe"
+echo x >>"$T/1.0.3/copera-mail-win-x64-Setup.exe"
 fails "does not match" "$T/1.0.3"
 passed "a changed file is refused"
 

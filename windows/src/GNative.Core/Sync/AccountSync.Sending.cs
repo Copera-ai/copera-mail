@@ -25,7 +25,7 @@ public sealed partial class AccountSync
         return EnqueueAsync(message, draftId, threadId, Clock.Now() + (delay > TimeSpan.Zero ? delay : TimeSpan.Zero), scheduled: false, cancellationToken);
     }
 
-    /// <summary>Queues a message for <paramref name="at"/>. The <c>X-Gnative-Send-At</c> header marks it, and the schedule row survives restarts.</summary>
+    /// <summary>Queues a message for <paramref name="at"/>. The <c>X-Copera-Mail-Send-At</c> header marks it, and the schedule row survives restarts.</summary>
     public Task<OutboxSend> ScheduleAsync(
         OutgoingMessage message,
         string draftId,

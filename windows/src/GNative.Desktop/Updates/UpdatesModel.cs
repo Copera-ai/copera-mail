@@ -29,7 +29,7 @@ public sealed class UpdatesModel : ObservableObject, IDisposable
     public string PreviewLabel => "Preview · sample data";
 
     /// <summary>Shown when hovering the preview label.</summary>
-    public string PreviewToolTip => $"gnative {_version}. A preview with sample data: Gmail arrives in a later version.";
+    public string PreviewToolTip => $"Copera Mail {_version}. A preview with sample data: Gmail arrives in a later version.";
 
     /// <summary>A newer version is downloaded and waits for a restart.</summary>
     public bool IsReady => _service.Status.Phase == UpdatePhase.ReadyToRestart;

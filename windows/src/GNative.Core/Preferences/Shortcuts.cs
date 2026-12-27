@@ -134,7 +134,7 @@ public static class ShortcutTable
 {
     private const KeyModifiers Cmd = KeyModifiers.Command;
 
-    /// <summary>The menu shortcuts (gnative's own set, ported from the legacy menu).</summary>
+    /// <summary>The menu shortcuts (Copera Mail's own set, ported from the legacy menu).</summary>
     private static readonly ShortcutBinding[] Menu =
     [
         new(ShortcutCommand.NewMessage, new("n", Cmd)),

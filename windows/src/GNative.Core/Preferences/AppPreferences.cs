@@ -47,7 +47,7 @@ public sealed record GeneralPreferences
 
     public UpdateChannel SoftwareUpdates { get; init; } = UpdateChannel.Stable;
 
-    /// <summary>"Hide taskbar icon": gnative keeps running in the tray (the Mac's "Hide Dock icon").</summary>
+    /// <summary>"Hide taskbar icon": Copera Mail keeps running in the tray (the Mac's "Hide Dock icon").</summary>
     public bool HideDockIcon { get; init; }
 
     /// <summary>"Clear the clipboard 90 seconds after copying a code".</summary>

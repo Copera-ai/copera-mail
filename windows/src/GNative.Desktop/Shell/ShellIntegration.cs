@@ -135,7 +135,7 @@ public sealed class ShellIntegration : IDisposable
         var content = new HudContent
         {
             Kind = HudKind.Notice,
-            Source = name.Length == 0 ? "gnative" : "gnative, to " + name,
+            Source = name.Length == 0 ? "Copera Mail" : "Copera Mail, to " + name,
             TintKey = _host.TintKeyOf(account),
             Headline = "Sent late",
             Detail = "A scheduled message went out later than planned because your PC was off or asleep.",
@@ -150,7 +150,7 @@ public sealed class ShellIntegration : IDisposable
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(text);
         _hud.Show(
-            new HudContent { Kind = HudKind.Notice, Source = "gnative", Headline = title, Detail = text, Glyph = HudGlyph.Paperplane },
+            new HudContent { Kind = HudKind.Notice, Source = "Copera Mail", Headline = title, Detail = text, Glyph = HudGlyph.Paperplane },
             Settings.HudPosition,
             Settings.HudOffset);
     }

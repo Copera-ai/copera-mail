@@ -49,7 +49,7 @@ public sealed class AvatarResolver
     private readonly Func<ulong> _clock;
     private volatile bool _showLogos = true;
 
-    /// <param name="directory">The avatar cache folder (<c>%LOCALAPPDATA%\gnative Data\avatars</c> in the app).</param>
+    /// <param name="directory">The avatar cache folder (<c>%LOCALAPPDATA%\Copera Mail Data\avatars</c> in the app).</param>
     /// <param name="dns">The TXT resolver (<see cref="SystemDns.FromSystem"/> in production).</param>
     /// <param name="fetcher">The download client (<see cref="HttpClientFetcher"/> over <see cref="HttpClientFetcher.CreateClient"/> in production).</param>
     /// <param name="clock">Unix seconds; tests inject one to pass the deadlines.</param>

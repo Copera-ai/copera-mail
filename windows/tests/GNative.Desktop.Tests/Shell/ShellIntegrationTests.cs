@@ -131,7 +131,7 @@ public class ShellIntegrationTests
         using var rig = new Rig();
         rig.Shell.ShowNotice("Settings", "Settings arrive with the preferences phase.");
         var content = rig.Hud.Shown.Single().Content;
-        Assert.Equal((HudKind.Notice, "gnative", "Settings"), (content.Kind, content.Source, content.Headline));
+        Assert.Equal((HudKind.Notice, "Copera Mail", "Settings"), (content.Kind, content.Source, content.Headline));
         Assert.Null(content.ButtonText);
     }
 
@@ -168,7 +168,7 @@ public class ShellIntegrationTests
         var content = rig.Hud.Shown.Single().Content;
         Assert.Equal(HudKind.Notice, content.Kind);
         Assert.Equal("Sent late", content.Headline);
-        Assert.Equal("gnative, to Nodo", content.Source);
+        Assert.Equal("Copera Mail, to Nodo", content.Source);
         Assert.Contains("PC was off or asleep", content.Detail, StringComparison.Ordinal);
         Assert.Null(content.ButtonText);
     }
@@ -198,11 +198,11 @@ public class ShellIntegrationTests
     public void TheToolTipAndTheBadgeFollowTheirSettings()
     {
         using var plain = new Rig();
-        Assert.Equal("gnative", plain.Shell.TrayToolTip);
+        Assert.Equal("Copera Mail", plain.Shell.TrayToolTip);
         Assert.Equal(6, plain.Shell.TaskbarBadge);
 
         using var counting = new Rig(new ShellSettings { ShowUnreadInTray = true, ShowTaskbarBadge = false });
-        Assert.Equal("gnative: 6 Unread Messages", counting.Shell.TrayToolTip);
+        Assert.Equal("Copera Mail: 6 Unread Messages", counting.Shell.TrayToolTip);
         Assert.Equal(0, counting.Shell.TaskbarBadge);
     }
 

@@ -15,7 +15,7 @@ namespace GNative.Desktop.Services;
 [SupportedOSPlatform("windows")]
 public sealed class DpapiBlobProtector : IBlobProtector
 {
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("gnative.ai.v1");
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("copera-mail.ai.v1");
 
     public byte[] Protect(byte[] plain)
     {

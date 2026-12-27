@@ -26,12 +26,12 @@ internal sealed class GeneralPane : PaneBase
         var readerRow = Row(
             "Default email reader",
             RowOf(GnSpacing.S, Text(reader.Name, GnToken.Text2), SecondaryButton("Make Default…", system.OpenDefaultApps)),
-            reader.IsGNative ? "gnative opens mailto: links." : "Windows decides which app opens mailto: links. This opens Default apps.");
+            reader.IsGNative ? "Copera Mail opens mailto: links." : "Windows decides which app opens mailto: links. This opens Default apps.");
 
         RebuildHost? tray = null;
         tray = Region(() => Card(
             SwitchRow("Show unread badge on the taskbar icon", App.General.ShowDockBadge, on => Model.Edit(app => app with { General = app.General with { ShowDockBadge = on } })),
-            SwitchRow("Show gnative in the notification area", App.General.ShowMenuBarItem, on =>
+            SwitchRow("Show Copera Mail in the notification area", App.General.ShowMenuBarItem, on =>
             {
                 Model.Edit(app => app with { General = app.General with { ShowMenuBarItem = on, ShowUnreadCountInMenuBar = on && app.General.ShowUnreadCountInMenuBar, HideDockIcon = on && app.General.HideDockIcon } });
                 tray?.Rebuild();

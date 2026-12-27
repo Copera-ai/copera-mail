@@ -2,12 +2,12 @@ using System.Text;
 
 namespace GNative.Core.Mime;
 
-/// <summary>The app's own headers on queued messages (<c>X-Gnative-Send-Id</c>, <c>X-Gnative-Send-At</c>), and edits of a header block.</summary>
+/// <summary>The app's own headers on queued messages (<c>X-Copera-Mail-Send-Id</c>, <c>X-Copera-Mail-Send-At</c>), and edits of a header block.</summary>
 public static class MessageHeaderEditor
 {
-    public const string SendIdHeader = "X-Gnative-Send-Id";
+    public const string SendIdHeader = "X-Copera-Mail-Send-Id";
 
-    public const string SendAtHeader = "X-Gnative-Send-At";
+    public const string SendAtHeader = "X-Copera-Mail-Send-At";
 
     private static int HeaderEnd(byte[] mime)
     {

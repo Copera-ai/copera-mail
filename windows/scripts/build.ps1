@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the release app folder of gnative for Windows (windows/RELEASING.md). pack.sh signs and packs it on a Mac.
+    Builds the release app folder of Copera Mail for Windows (windows/RELEASING.md). pack.sh signs and packs it on a Mac.
 
 .DESCRIPTION
     Publishes the app self-contained for x64 and leaves in <Out>:
@@ -34,10 +34,10 @@ New-Item -ItemType Directory -Force $app | Out-Null
 & dotnet publish (Join-Path $windows 'src/GNative.App/GNative.App.csproj') -c Release -r win-x64 --self-contained `
     '-p:Platform=x64' "-p:Version=$Version" -o $app --nologo
 if ($LASTEXITCODE) { throw "dotnet publish failed ($LASTEXITCODE)" }
-foreach ($needed in 'gnative.exe') {
+foreach ($needed in 'copera-mail.exe') {
     if (-not (Test-Path (Join-Path $app $needed))) { throw "the published app has no $needed" }
 }
-$built = (Get-Item (Join-Path $app 'gnative.exe')).VersionInfo.ProductVersion
+$built = (Get-Item (Join-Path $app 'copera-mail.exe')).VersionInfo.ProductVersion
 if (($built -split '\+')[0] -ne $Version) { throw "the app says version $built, not $Version" }
 
 # Last: without this file pack.sh refuses the folder.

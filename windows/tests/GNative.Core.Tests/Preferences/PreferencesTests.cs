@@ -262,7 +262,7 @@ public class PreferencesStoreTests
 
 public class JsonFilePreferencesBackendTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "gnative-prefs-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "copera-mail-prefs-" + Guid.NewGuid().ToString("N"));
 
     private string FilePath => Path.Combine(_folder, "preferences.json");
 

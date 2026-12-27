@@ -4,11 +4,11 @@
 # Usage: windows/scripts/pack.sh <build-folder> [--first-release] [--out <folder>]
 #
 # Leaves in <out> (default build/windows-<version>) exactly what publish.sh uploads:
-#   gnative-<version>-win-x64-full.nupkg
-#   gnative-<version>-win-x64-delta.nupkg   (not on the first release)
+#   copera-mail-<version>-win-x64-full.nupkg
+#   copera-mail-<version>-win-x64-delta.nupkg   (not on the first release)
 #   releases.win-x64.json                     (this version plus every entry of the live feed)
-#   gnative-win-x64-Setup.exe
-#   gnative-win-x64-checksums.txt
+#   copera-mail-win-x64-Setup.exe
+#   copera-mail-win-x64-checksums.txt
 #
 # The signing account comes from the gitignored .azure-signing (KEY=value lines):
 #   AZURE_SIGN_ENDPOINT   host only, such as <region>.codesigning.azure.net
@@ -20,9 +20,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/windows/scripts"
-APP=gnative
+APP=copera-mail
+TITLE="Copera Mail"
 CHANNEL=win-x64
-FEED_URL="${FEED_URL:-https://github.com/christiancuri/gnative/releases/download/windows-feed}"
+FEED_URL="${FEED_URL:-https://github.com/Copera-ai/copera-mail/releases/download/windows-feed}"
 JSON="releases.$CHANNEL.json"
 SETUP="$APP-$CHANNEL-Setup.exe"
 export PATH="$PATH:$HOME/.dotnet:$HOME/.dotnet/tools"
@@ -102,7 +103,7 @@ main() {
   step "Signing and packing $version"
   # vpk takes quotes in the template literally, so a path with spaces cannot be written there: find sign.sh through PATH.
   PATH="$HERE:$PATH" vpk '[win]' --skip-updates pack --packId "$APP" --packVersion "$version" --packDir "$build/app" --mainExe "$APP.exe" \
-    --packTitle "$APP" --packAuthors "$AZURE_SIGN_PUBLISHER" --icon "$ROOT/windows/src/GNative.App/Assets/$APP.ico" \
+    --packTitle "$TITLE" --packAuthors "$AZURE_SIGN_PUBLISHER" --icon "$ROOT/windows/Branding/AppIcon.ico" \
     --channel "$CHANNEL" --runtime "$CHANNEL" --shortcuts StartMenuRoot --noPortable --outputDir "$work/pack" \
     --signTemplate 'sign.sh {{file}}' >"$work/vpk.log" 2>&1 || { tail -20 "$work/vpk.log" >&2; die "vpk failed ($work/vpk.log)"; }
   unset AZURE_SIGN_TOKEN

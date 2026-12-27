@@ -8,7 +8,7 @@ namespace GNative.Desktop.Auth;
 [SupportedOSPlatform("windows")]
 public sealed class DpapiSecretProtector : ISecretProtector
 {
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("gnative.apppassword.v2");
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("copera-mail.apppassword.v2");
 
     public byte[] Protect(byte[] plain)
     {

@@ -29,7 +29,7 @@ public static class TrayText
     };
 
     /// <summary>The tooltip of the tray icon: the app name, then the unread total when there is one.</summary>
-    public static string ToolTip(int unread) => unread <= 0 ? "gnative" : "gnative: " + Title(unread);
+    public static string ToolTip(int unread) => unread <= 0 ? "Copera Mail" : "Copera Mail: " + Title(unread);
 }
 
 /// <summary>A sign-in code or link that arrived in a message.</summary>

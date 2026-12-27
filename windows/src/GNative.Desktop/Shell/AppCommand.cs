@@ -166,10 +166,10 @@ public static class HelpLinks
 {
     public static Uri Address(HelpLink link) => link switch
     {
-        HelpLink.Faqs => new Uri("https://github.com/christiancuri/gnative#readme"),
-        HelpLink.Feedback => new Uri("https://github.com/christiancuri/gnative/issues/new"),
-        HelpLink.Support => new Uri("https://github.com/christiancuri/gnative/issues"),
-        HelpLink.Acknowledgements => new Uri("https://github.com/christiancuri/gnative/blob/main/LICENSE"),
+        HelpLink.Faqs => new Uri("https://github.com/Copera-ai/copera-mail#readme"),
+        HelpLink.Feedback => new Uri("https://github.com/Copera-ai/copera-mail/issues/new"),
+        HelpLink.Support => new Uri("https://github.com/Copera-ai/copera-mail/issues"),
+        HelpLink.Acknowledgements => new Uri("https://github.com/Copera-ai/copera-mail/blob/main/LICENSE"),
         _ => throw new ArgumentOutOfRangeException(nameof(link)),
     };
 }

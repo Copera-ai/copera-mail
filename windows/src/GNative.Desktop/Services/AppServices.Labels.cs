@@ -37,7 +37,7 @@ public sealed partial class AppServices
 
         await _configuration.NotificationCenter.PostAsync(new Shell.MailNotification(
             "gn.test." + Guid.NewGuid().ToString("N"),
-            "gnative",
+            "Copera Mail",
             "This is a test notification.",
             new Shell.NotificationPayload(first.Id, SystemLabel.Inbox, "gn-test"))).ConfigureAwait(false);
     }

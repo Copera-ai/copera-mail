@@ -53,12 +53,12 @@ public class CalendarInviteTests
 
 public class HeaderEditorTests
 {
-    private static readonly byte[] Mime = Bytes("From: a@example.com\r\nX-Gnative-Send-At: 1\r\n 2\r\nSubject: hi\r\n\r\nX-Gnative-Send-At: body\r\n");
+    private static readonly byte[] Mime = Bytes("From: a@example.com\r\nX-Copera-Mail-Send-At: 1\r\n 2\r\nSubject: hi\r\n\r\nX-Copera-Mail-Send-At: body\r\n");
 
     [Fact]
     public void ReadsTheUnfoldedValueOfTheFirstHeaderOnly()
     {
-        Assert.Equal("1 2", MessageHeaderEditor.Value(Mime, "x-gnative-send-at"));
+        Assert.Equal("1 2", MessageHeaderEditor.Value(Mime, "x-copera-mail-send-at"));
         Assert.Equal("hi", MessageHeaderEditor.Value(Mime, "Subject"));
         Assert.Null(MessageHeaderEditor.Value(Mime, "Missing"));
     }
@@ -67,7 +67,7 @@ public class HeaderEditorTests
     public void AddingPrependsWhenAbsentAndKeepsWhenPresent()
     {
         var added = MessageHeaderEditor.Adding(Mime, MessageHeaderEditor.SendIdHeader, "abc");
-        Assert.StartsWith("X-Gnative-Send-Id: abc\r\nFrom:", Lossy(added), StringComparison.Ordinal);
+        Assert.StartsWith("X-Copera-Mail-Send-Id: abc\r\nFrom:", Lossy(added), StringComparison.Ordinal);
         Assert.Equal(Mime, MessageHeaderEditor.Adding(Mime, "Subject", "other"));
     }
 
@@ -75,7 +75,7 @@ public class HeaderEditorTests
     public void RemovingTakesTheContinuationLinesAndOnlyTheHeaderBlock()
     {
         var removed = MessageHeaderEditor.Removing(Mime, MessageHeaderEditor.SendAtHeader);
-        Assert.Equal("From: a@example.com\r\nSubject: hi\r\n\r\nX-Gnative-Send-At: body\r\n", Lossy(removed));
+        Assert.Equal("From: a@example.com\r\nSubject: hi\r\n\r\nX-Copera-Mail-Send-At: body\r\n", Lossy(removed));
         Assert.Equal(Mime, MessageHeaderEditor.Removing(Mime, "Missing"));
     }
 
@@ -84,15 +84,15 @@ public class HeaderEditorTests
     {
         var updated = MessageHeaderEditor.Setting(Mime, MessageHeaderEditor.SendAtHeader, "99");
         Assert.Equal("99", MessageHeaderEditor.Value(updated, MessageHeaderEditor.SendAtHeader));
-        Assert.Equal(3, Lossy(updated).Split("X-Gnative-Send-At").Length);
+        Assert.Equal(3, Lossy(updated).Split("X-Copera-Mail-Send-At").Length);
     }
 
     [Fact]
     public void WorksWithLfOnlyMessages()
     {
-        var lf = Bytes("From: a@example.com\nX-Gnative-Send-Id: z\nSubject: hi\n\nbody");
-        Assert.Equal("z", MessageHeaderEditor.Value(lf, "X-Gnative-Send-Id"));
-        Assert.Equal("From: a@example.com\nSubject: hi\n\nbody", Lossy(MessageHeaderEditor.Removing(lf, "X-Gnative-Send-Id")));
+        var lf = Bytes("From: a@example.com\nX-Copera-Mail-Send-Id: z\nSubject: hi\n\nbody");
+        Assert.Equal("z", MessageHeaderEditor.Value(lf, "X-Copera-Mail-Send-Id"));
+        Assert.Equal("From: a@example.com\nSubject: hi\n\nbody", Lossy(MessageHeaderEditor.Removing(lf, "X-Copera-Mail-Send-Id")));
     }
 
     [Fact]

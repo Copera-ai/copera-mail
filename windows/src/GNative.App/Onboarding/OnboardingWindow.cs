@@ -44,7 +44,7 @@ internal sealed class OnboardingWindow : Window
         _model = model;
         _theme = theme;
         var firstRun = model.Mode == OnboardingMode.FirstRun;
-        Title = firstRun ? "Welcome to gnative" : "Add your inboxes";
+        Title = firstRun ? "Welcome to Copera Mail" : "Add your inboxes";
         _root.RequestedTheme = theme;
         _root.Background = Tok(GnToken.BgSurface);
         if (firstRun)
@@ -200,16 +200,16 @@ internal sealed class OnboardingWindow : Window
         var step = _model.Step;
         AddTitle(step switch
         {
-            OnboardingStep.Welcome => "Welcome to gnative",
+            OnboardingStep.Welcome => "Welcome to Copera Mail",
             OnboardingStep.Notifications => "Stay in the Loop",
-            OnboardingStep.DefaultMail => "Make gnative Your Mail App",
+            OnboardingStep.DefaultMail => "Make Copera Mail Your Mail App",
             _ => "You\u2019re All Set",
         });
         AddSubtitle(step switch
         {
             OnboardingStep.Welcome => "A fast, native Gmail client for your PC.",
             OnboardingStep.Notifications => "Get a notification when new mail arrives, with quick actions to archive, mark as read or trash. You can change this anytime in Settings.",
-            OnboardingStep.DefaultMail => "Open email links from your browser and other apps in gnative. Windows asks you to choose the app yourself; you can change this anytime in Settings, under General.",
+            OnboardingStep.DefaultMail => "Open email links from your browser and other apps in Copera Mail. Windows asks you to choose the app yourself; you can change this anytime in Settings, under General.",
             _ => "Your mail is syncing. Your messages will show up in the window in a moment.",
         });
         if (step != OnboardingStep.Welcome && _model.Account is { } account)
@@ -251,7 +251,7 @@ internal sealed class OnboardingWindow : Window
         });
         AddSubtitle(_model.Entry switch
         {
-            InboxEntry.Email => "Gmail and Google Workspace for now. gnative signs in with an app password, so Google never needs to approve it.",
+            InboxEntry.Email => "Gmail and Google Workspace for now. Copera Mail signs in with an app password, so Google never needs to approve it.",
             InboxEntry.Password => "Paste the app password Google gave you. Spaces are fine.",
             InboxEntry.Connecting => "Checking the app password with Google.",
             _ => "Your mail starts syncing as soon as you continue.",

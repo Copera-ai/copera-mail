@@ -44,7 +44,7 @@ public static class SettingsTitles
 
     /// <summary>Windows has no "internal folder": the choice is the app's own attachments folder or Downloads.</summary>
     public static string Title(this AttachmentOpener value) =>
-        value == AttachmentOpener.InternalFolder ? "gnative's Attachments Folder" : "Downloads Folder";
+        value == AttachmentOpener.InternalFolder ? "Copera Mail's Attachments Folder" : "Downloads Folder";
 
     public static string Title(this MessageDarkMode value) => value == MessageDarkMode.Automatic ? "Automatic" : "Always light";
 

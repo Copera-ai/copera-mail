@@ -49,7 +49,7 @@ public class ServiceRulesTests
         Assert.False(one.Allows("c@example.test"));
         var many = TestAccountAllowlist.Parse("accounts = [\n  \"d@example.test\",\n  \"e@example.test\",\n]\nx = 1");
         Assert.True(many.Allows("e@example.test"));
-        Assert.Null(TestAccountAllowlist.Load(Path.Combine(Path.GetTempPath(), "gnative-missing-" + Guid.NewGuid() + ".toml")));
+        Assert.Null(TestAccountAllowlist.Load(Path.Combine(Path.GetTempPath(), "copera-mail-missing-" + Guid.NewGuid() + ".toml")));
     }
 
     [Fact]
