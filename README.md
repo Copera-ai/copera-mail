@@ -1,35 +1,41 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="128" alt="gnative app icon">
+<img src="docs/images/icon.png" width="128" alt="Copera Mail app icon">
 
-# gnative
+# Copera Mail
 
-**A fast, native Gmail client for the Mac, built for more than one account.**
+**A fast, native Gmail client for the Mac and Windows, built for more than one account.**
 
 [![macOS 26+](https://img.shields.io/badge/macOS-26%2B-5B3FD9?logo=apple&logoColor=white)](#requirements)
-[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-5B3FD9)](#requirements)
+[![Windows 11](https://img.shields.io/badge/Windows-11-5B3FD9?logo=windows&logoColor=white)](#windows)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](https://www.swift.org)
-[![Latest release](https://img.shields.io/github/v/release/christiancuri/gnative?color=7A5CFF&label=release)](https://github.com/christiancuri/gnative/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/Copera-ai/copera-mail?color=7A5CFF&label=release)](https://github.com/Copera-ai/copera-mail/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
-  <img src="docs/images/hero.png" alt="gnative's main window: the account rail with three colored accounts, the sidebar with mailboxes and labels by account, the unified inbox, and a conversation with attachments, reply suggestions and a reply box sending from the Personal account" width="100%">
+  <img src="docs/images/hero.png" alt="Copera Mail's main window: the account rail with three colored accounts, the sidebar with mailboxes and labels by account, the unified inbox, and a conversation with attachments, reply suggestions and a reply box sending from the Personal account" width="100%">
 </picture>
 
 </div>
 
+Copera Mail continues [gnative](https://github.com/christiancuri/gnative), which is no longer maintained.
+
 ## Download
 
-**[Download the latest release](https://github.com/christiancuri/gnative/releases/latest)**: open the `.dmg` and drag gnative to Applications.
+**[Download the latest release](https://github.com/Copera-ai/copera-mail/releases/latest)**: open the `.dmg` and drag Copera Mail to Applications.
 
 - Signed with a Developer ID and notarized by Apple, so it opens without Gatekeeper warnings.
 - Updates itself through [Sparkle](https://sparkle-project.org). It checks once an hour; you can turn automatic checks off in Settings › Advanced › Software Updates.
-- On first launch, a short onboarding signs you in with Google in your browser, asks for notifications and offers to make gnative your default mail app.
+- On first launch, add your inboxes: type your address, then paste a Google **App Password** (a step-by-step guide shows how to create one). It also asks for notifications and offers to make Copera Mail your default mail app.
 
 ### Requirements
 
-macOS 26 (Tahoe) or later on an Apple Silicon Mac (M1 or newer), and one or more Gmail or Google Workspace accounts.
+macOS 26 (Tahoe) or later on an Apple Silicon Mac (M1 or newer), and one or more Gmail or Google Workspace accounts with 2-Step Verification (needed for App Passwords; in Workspace, the admin must allow IMAP and App Passwords).
+
+### Windows
+
+Windows 11 x64: **[download the installer](https://github.com/Copera-ai/copera-mail/releases/download/windows-feed/copera-mail-win-x64-Setup.exe)**. It is signed by Copera LLC and updates itself.
 
 ## Features
 
@@ -38,10 +44,10 @@ macOS 26 (Tahoe) or later on an Apple Silicon Mac (M1 or newer), and one or more
 - **Native and fast.** Built in Swift with SwiftUI and AppKit. A local cache with full-text search keeps the list instant, offline included.
 - **Conversations that read well.** Messages stack as a conversation with quoted text folded, attachments with previews, remote images and trackers blocked until you allow them, and one-click unsubscribe.
 - **Write without leaving the list.** Compose and reply in the side panel, or pop the draft out into its own window. Undo Send, Send Later, templates, signatures and an offline outbox are built in.
-- **Triage at a glance.** Hover actions, configurable swipes, snooze, labels, favorites and Gmail filters, with ⌘Z to undo any action.
-- **Login codes, handled.** Verification codes and sign-in links show up in a small HUD and in the menu bar, ready to copy.
+- **Triage at a glance.** Hover actions, configurable swipes, snooze, labels (create, rename, nest), favorites and send-as aliases, with ⌘Z to undo any action.
+- **Login codes, handled.** Verification codes that arrive while you work in another app show up in the MacBook notch (or a HUD, or a notification), and in the menu bar, ready to copy.
 - **AI that you control.** Draft, summarize and get reply suggestions with your own Anthropic or OpenAI key, or your local `claude` and `codex` CLI. Nothing is sent anywhere unless you set it up.
-- **Fits in.** Three shortcut sets (gnative, Apple Mail, Gmail with single keys), a menu bar extra, a Focus Filter that picks which accounts show and notify, `mailto:` links and settings per account.
+- **Fits in.** Three shortcut sets (Copera Mail, Apple Mail, Gmail with single keys), a menu bar extra, a Focus Filter that picks which accounts show and notify, `mailto:` links and settings per account.
 
 <table>
   <tr>
@@ -72,7 +78,7 @@ macOS 26 (Tahoe) or later on an Apple Silicon Mac (M1 or newer), and one or more
 
 ## Keyboard shortcuts
 
-The default (gnative) set. Settings › Shortcuts switches to the Apple Mail or Gmail set.
+The default (Copera Mail) set. Settings › Shortcuts switches to the Apple Mail or Gmail set.
 
 | Shortcut | Action |
 | --- | --- |
@@ -94,12 +100,12 @@ The Gmail set adds single keys when no text field has focus: `c` compose, `r` `a
 
 ## Privacy
 
-- **Your mail goes between your Mac and Google.** gnative talks to the Gmail and People APIs directly with an OAuth token that stays in your Keychain. There is no gnative account, no analytics and no tracking.
-- **New-mail push.** To learn about new mail within seconds, gnative keeps a WebSocket open to a small push relay. The relay receives a hash of your address and a Google ID token to verify it, and only ever sends "something changed". It never sees your mail.
+- **Your mail goes between your computer and Google.** Copera Mail talks to Gmail directly over IMAP and SMTP (`imap.gmail.com`, `smtp.gmail.com`) with an App Password that stays in your Keychain. There is no Copera Mail account, no server in the middle, no analytics and no tracking.
+- **New mail in seconds.** IMAP IDLE keeps a connection to Gmail open, so new mail arrives without any push relay.
 - **Sender logos.** Logos come from the sender's own domain (BIMI and the site icon), with no third-party service. Turn them off in Settings › Reading & Privacy.
 - **AI is opt-in.** Messages are only sent to Anthropic or OpenAI with your own key, or to your local CLI, and only when you use an AI feature.
 - **Updates.** The update check reads this repository's GitHub Releases.
-- Data lives on your Mac: the mail cache in `~/Library/Application Support/gnative/mail.sqlite`, tokens and AI keys in the Keychain (services `dev.christiancuri.gnative` and `dev.christiancuri.gnative.ai`), preferences under `gn.pref.*`. Removing an account deletes its cache and its token from this Mac; revoking gnative's access at Google is optional (a checkbox in the removal dialog) because it may sign out your other devices.
+- Data lives on your Mac: the mail cache in `~/Library/Application Support/Copera Mail/mail.sqlite`, App Passwords and AI keys in the Keychain (services `ai.copera.mail` and `ai.copera.mail.ai`), preferences under `gn.pref.*`. Removing an account deletes its cache and its password from this Mac. To revoke access entirely, delete the App Password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
 
 ## Build from source
 
@@ -110,11 +116,9 @@ brew install xcodegen swiftlint
 echo "<your team id>" > .team-id   # gitignored; or export TEAM_ID
 ```
 
-To sign in from a build of your own you need a Google OAuth client of type Desktop with the Gmail API and People API enabled. Put it in `~/.config/gnative/oauth-client.json` (the JSON Google Cloud Console downloads), or set `GNATIVE_OAUTH_CLIENT_ID` and `GNATIVE_OAUTH_CLIENT_SECRET`. It is never read from the repository.
-
 | Command | What it does |
 | --- | --- |
-| `make gen` | Generate `gnative.xcodeproj` from `project.yml` (the project is not committed) |
+| `make gen` | Generate `copera-mail.xcodeproj` from `project.yml` (the project is not committed) |
 | `make build` | Signed Debug build (arm64) into `build/DerivedData` |
 | `make run` | `make build`, then open the app |
 | `make test` | Run the `GNativeKit` test suite (`swift test`) |
@@ -124,10 +128,10 @@ To sign in from a build of your own you need a Google OAuth client of type Deskt
 
 Run with `GN_FIXTURES=1` to open the app on fictitious accounts and mail, with no network, for UI work and screenshots.
 
-Logs use the subsystem `dev.christiancuri.gnative`:
+Logs use the subsystem `ai.copera.mail`:
 
 ```sh
-log stream --info --predicate 'subsystem == "dev.christiancuri.gnative"'
+log stream --info --predicate 'subsystem == "ai.copera.mail"'
 ```
 
 ## Project structure
@@ -139,7 +143,7 @@ GNative/                 The app (SwiftUI + AppKit)
   Reader/                Conversation view, reply box, message window
   Composer/              Side panel and window composer
   AIHome/                Draft with AI
-  Settings/              App panes, per-account pages, filters
+  Settings/              App panes, per-account pages, aliases
   Onboarding/            First-run steps
   Menus/                 Menu bar commands and single-key shortcuts
   MenuBarExtra/          Status item menu
@@ -149,11 +153,10 @@ GNative/                 The app (SwiftUI + AppKit)
 Packages/GNativeKit/     All logic and its tests
   GNCore                 Ids, models, preferences, shortcuts, selection
   GNStore                SQLite cache (GRDB), full-text search, outbox
-  GNGmail                Gmail and People API client, batching, quota
-  GNAuth                 Google sign-in (PKCE, loopback), Keychain tokens
+  GNImap                 IMAP client (pipelining, IDLE, CONDSTORE, COMPRESS, Gmail extensions)
+  GNSmtp                 SMTP submission
   GNMime                 MIME parsing and building, quotes, login codes
-  GNSync                 One sync actor per account
-  GNPush                 Push relay client
+  GNSync                 One IMAP sync actor per account
   GNSearch               Gmail query parser and local search
   GNAI                   Anthropic, OpenAI and local CLI providers
   GNAvatar               Contact photos, BIMI and domain logos
@@ -161,6 +164,7 @@ Packages/GNativeKit/     All logic and its tests
   GNDesign               Colors, account palette, components
   GNAppCore              Services that tie it together
 web/composer/            The composer's rich-text editor
+windows/                 The Windows app (C#, .NET 10, WinUI 3): see windows/RELEASING.md
 Branding/                App icon source
 scripts/                 release.sh, publish.sh, sparkle-tools.sh
 project.yml              XcodeGen spec
@@ -171,14 +175,14 @@ project.yml              XcodeGen spec
 Releases are tagged `v<x.y.z>` and published as GitHub Releases. The build number is the commit count, so it always grows.
 
 ```sh
-make release VERSION=0.3.0              # signed, notarized and stapled DMG + zip + checksums in build/release/dist
-make publish VERSION=0.3.0 DRY_RUN=1    # preview the whole publish without building or uploading
-make publish VERSION=0.3.0              # build, extend the Sparkle appcast, tag, push and create the release
+make release VERSION=0.6.0              # signed, notarized and stapled DMG + zip + checksums in build/release/dist
+make publish VERSION=0.6.0 DRY_RUN=1    # preview the whole publish without building or uploading
+make publish VERSION=0.6.0              # build, extend the Sparkle appcast, tag, push and create the release
 ```
 
-Before publishing, add a `## 0.3.0` section to [`CHANGELOG.md`](CHANGELOG.md): it becomes both the GitHub Release notes and the Sparkle update notes. `make publish` runs on a clean `main` that matches `origin/main`.
+Before publishing, add a `## 0.6.0` section to [`CHANGELOG.md`](CHANGELOG.md): it becomes both the GitHub Release notes and the Sparkle update notes. `make publish` runs on a clean `main` that matches `origin/main`.
 
-Every release carries the full Sparkle appcast (`appcast.xml`, all versions, newest first) as an asset, so the app's feed is always `https://github.com/christiancuri/gnative/releases/latest/download/appcast.xml`. Each item points at that version's DMG and is signed with the EdDSA key.
+Every release carries the full Sparkle appcast (`appcast.xml`, all versions, newest first) as an asset, so the app's feed is always `https://github.com/Copera-ai/copera-mail/releases/latest/download/appcast.xml`. Each item points at that version's DMG and is signed with the EdDSA key.
 
 One-time setup:
 
@@ -191,6 +195,7 @@ See [`scripts/release.sh`](scripts/release.sh) and [`scripts/publish.sh`](script
 ## Acknowledgements
 
 - [GRDB](https://github.com/groue/GRDB.swift) by Gwendal Roué.
+- [MailKit](https://github.com/jstedfast/MailKit) on Windows.
 - [Sparkle](https://sparkle-project.org) for updates.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) and [SwiftLint](https://github.com/realm/SwiftLint).
 
