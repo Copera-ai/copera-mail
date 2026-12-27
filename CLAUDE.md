@@ -53,6 +53,12 @@ A native Gmail client. Name **Copera Mail**, bundle id `ai.copera.mail`, repo `C
 - **Data:** `%LOCALAPPDATA%\Copera Mail Data\` (never the Velopack install folder `%LOCALAPPDATA%\copera-mail`). Tokens and AI keys in DPAPI files, never in plain text.
 - **Two devices, one account:** removing an account on one device must not affect the other.
 - **Releases:** one fixed GitHub release `windows-feed` (prerelease, `--latest=false`) holding the Velopack feed; `windows/RELEASING.md` and `windows/scripts/publish.sh`. It must never be "latest": the Mac's Sparkle feed is read from the "latest" release. Signed with Azure Artifact Signing (Copera LLC) from the Mac.
+
+## Releases: both apps, always paired
+- **Every release ships macOS and Windows together, with the same version number**, even when only one of them changed. A Mac-only change still builds and publishes Windows, and a Windows-only change still builds and publishes the Mac.
+- **One release page per version:** the `v<x.y.z>` release (the "latest" one, which Sparkle reads) carries the Mac DMG and zip **and** the Windows `Setup.exe`, so people find both downloads in one place. The `windows-feed` release stays the Velopack update feed (`windows/RELEASING.md`), still prerelease and never "latest".
+- **Version:** one number for both, above the newest of either app. Set it in `project.yml`/`make publish VERSION=` and in `windows/Directory.Build.props`; `CHANGELOG.md` has one section per version covering both apps.
+- A release is not done until both apps are published and their update feeds list the new version.
 - **Building and testing:** Core and Desktop on the Mac with `~/.dotnet/dotnet`; the app and every screen on the remote machine through the `windows-native-testing` user skill. Only allowlisted test accounts may sign in there, and they are removed afterwards.
 
 ## Stable contracts (don't change)

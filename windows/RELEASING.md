@@ -40,8 +40,9 @@ release that was withdrawn or never finished: installed apps patch from their ow
 There is no GitHub workflow for Windows. The app is built on a Windows machine; signing, packing and publishing happen on the
 owner's Mac, so no signing credential reaches GitHub or a Windows machine.
 
-1. Commit everything to `main`. Pick a version greater than the live one (Windows has its own numbers) and set it in
-   `windows/Directory.Build.props`.
+1. Commit everything to `main`. Use the same version as the Mac release it ships with (both apps always release
+   together with one number; see "Releases: both apps, always paired" in `CLAUDE.md`) and set it in
+   `windows/Directory.Build.props`. Also attach `Setup.exe` to that `v<x.y.z>` release.
 2. On the Windows machine, with the .NET 10 SDK and the repository at that commit:
 
    ```powershell
