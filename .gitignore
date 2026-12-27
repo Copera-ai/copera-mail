@@ -2,7 +2,7 @@
 .DS_Store
 
 # Xcode: generated project (regenerate with `make gen`)
-gnative.xcodeproj
+copera-mail.xcodeproj
 *.xcworkspace
 xcuserdata/
 DerivedData/

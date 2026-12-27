@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build, sign (Developer ID), notarize and package gnative.
+# Build, sign (Developer ID), notarize and package Copera Mail.
 #
 # Usage: scripts/release.sh <version> [--build N] [--skip-notarize]
 #        (or: make release VERSION=x.y.z [BUILD=N] [SKIP_NOTARIZE=1])
@@ -18,7 +18,7 @@
 # automatically (-allowProvisioningUpdates), then `xcodebuild -exportArchive`
 # with method developer-id re-signs it with the cloud-managed Developer ID cert.
 #
-# Output (build/release/dist): gnative-<v>.dmg, gnative-<v>.zip (ditto of the
+# Output (build/release/dist): Copera-Mail-<v>.dmg, Copera-Mail-<v>.zip (ditto of the
 # stapled app) and checksums.txt. The build number is the git commit count by
 # default, so it only ever grows.
 set -euo pipefail
@@ -60,14 +60,14 @@ ROOT="$PWD"
 [[ "$BUILD" =~ ^[0-9]+$ ]] || die "build number must be an integer (got \"$BUILD\"); pass --build N"
 
 NOTARY_PROFILE="${NOTARY_PROFILE:-apple-notary}"
-BUNDLE_ID="dev.christiancuri.gnative"
-APP_NAME="gnative"              # PRODUCT_NAME: "gnative.app"
-FILE_BASE="gnative-$VERSION"
-DMG_VOLNAME="gnative"
+BUNDLE_ID="ai.copera.mail"
+APP_NAME="Copera Mail"        # PRODUCT_NAME: "Copera Mail.app"
+FILE_BASE="Copera-Mail-$VERSION"
+DMG_VOLNAME="Copera Mail"
 BRANDING="${BRANDING_DIR:-$ROOT/Branding}"
 
 OUT="$ROOT/build/release"
-ARCHIVE="$OUT/gnative.xcarchive"
+ARCHIVE="$OUT/Copera-Mail.xcarchive"
 EXPORT="$OUT/export"
 DIST="$OUT/dist"
 STAGE="$OUT/dmg-stage"
@@ -244,7 +244,7 @@ rm -rf "$ARCHIVE" "$EXPORT" "$STAGE" "$DIST"
 mkdir -p "$OUT" "$DIST"
 # project.yml sets DEVELOPMENT_TEAM = $(TEAM_ID), so the team only lives on this
 # command line. -quiet plus mask keep it out of the output.
-masked xcodebuild archive -project gnative.xcodeproj -scheme gnative -configuration Release \
+masked xcodebuild archive -project copera-mail.xcodeproj -scheme copera-mail -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$ARCHIVE" \
   -derivedDataPath "$OUT/DerivedData" -allowProvisioningUpdates \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO TEAM_ID="$TEAM_ID" DEVELOPMENT_TEAM="$TEAM_ID" \
@@ -344,7 +344,7 @@ else
 fi
 
 step "Checking DMG contents"
-MNT="$(mktemp -d "${TMPDIR:-/tmp}/gnative-dmg.XXXXXX")"
+MNT="$(mktemp -d "${TMPDIR:-/tmp}/copera-mail-dmg.XXXXXX")"
 hdi attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$MNT" >/dev/null
 dmg_ok=1
 [[ -d "$MNT/$APP_NAME.app" ]] || dmg_ok=0

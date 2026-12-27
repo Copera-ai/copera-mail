@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>gnative</string>
+	<string>Copera Mail</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,7 +22,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.christiancuri.gnative.mailto</string>
+			<string>ai.copera.mail.mailto</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>mailto</string>
@@ -36,11 +36,11 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© Christian Curi</string>
+	<string>© Copera</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/christiancuri/gnative/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/Copera-ai/copera-mail/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>5f7iWPZDUcmowXPI9SfxKVEvZ1Ks/wz5AJ1a1M+3S+Y=</string>
 	<key>SUScheduledCheckInterval</key>

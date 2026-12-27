@@ -1,8 +1,8 @@
-# gnative for macOS. Requires Xcode, xcodegen and swiftlint (Homebrew).
-PROJECT      := gnative.xcodeproj
-SCHEME       := gnative
+# Copera Mail for macOS. Requires Xcode, xcodegen and swiftlint (Homebrew).
+PROJECT      := copera-mail.xcodeproj
+SCHEME       := copera-mail
 DERIVED_DATA := build/DerivedData
-APP          := $(DERIVED_DATA)/Build/Products/Debug/gnative.app
+APP          := $(DERIVED_DATA)/Build/Products/Debug/Copera Mail.app
 KIT          := Packages/GNativeKit
 
 # Development team for signing: $TEAM_ID, else the gitignored .team-id file. Never echoed.
@@ -25,7 +25,7 @@ build: gen
 		DEVELOPMENT_TEAM="$(TEAM_ID)" build 2>&1 | sed "s/$(TEAM_ID)/<team>/g"
 
 run: build
-	-@pkill -x gnative 2>/dev/null; true
+	-@pkill -x "Copera Mail" 2>/dev/null; true
 	open "$(APP)"
 
 # All logic (and its tests) lives in the GNativeKit package.

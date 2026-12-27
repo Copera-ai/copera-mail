@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Publish an gnative release to GitHub Releases end to end: preflight, build +
+# Publish a Copera Mail release to GitHub Releases end to end: preflight, build +
 # notarize (scripts/release.sh), extend the Sparkle appcast, tag, push the tag,
 # create the release with the DMG + zip + checksums.txt + appcast.xml, verify.
 #
 # Usage: make publish VERSION=x.y.z [YES=1] [DRY_RUN=1]
 # Env:   TEAM_ID         Apple team (else the gitignored .team-id); passed to release.sh
 #        NOTARY_PROFILE  notarytool keychain profile (default: apple-notary)
-#        GH_REPO         GitHub repo (default: christiancuri/gnative)
+#        GH_REPO         GitHub repo (default: Copera-ai/copera-mail)
 #        MIN_SYSTEM_VERSION  sparkle:minimumSystemVersion (default: 26.0)
 #
 # Tags are v<x.y.z>; the build number is `git rev-list --count HEAD` (always
@@ -22,11 +22,11 @@
 set -euo pipefail
 
 TAG_PREFIX="v"
-GH_REPO="${GH_REPO:-christiancuri/gnative}"
+GH_REPO="${GH_REPO:-Copera-ai/copera-mail}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-apple-notary}"
 MIN_SYSTEM_VERSION="${MIN_SYSTEM_VERSION:-26.0}"
 SPARKLE_ACCOUNT="gnative"
-APP_TITLE="gnative"
+APP_TITLE="Copera Mail"
 
 step() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -224,7 +224,7 @@ $dirty"
   (create it with: make sparkle-key; or import it with: $sparkle_bin/generate_keys --account $SPARKLE_ACCOUNT -f <private-key-file>)"
   if [[ "$DRY" != 1 ]]; then
     # Sign a scratch file now so the one-time keychain prompt ("sign_update wants
-    # to use ... gnative": click Always Allow) appears before the build.
+    # to use ... Copera Mail": click Always Allow) appears before the build.
     echo "sign_update: checking keychain access (allow it if macOS asks)"
     printf 'probe' >"$WORK/sign-probe"
     "$sparkle_bin/sign_update" --account "$SPARKLE_ACCOUNT" "$WORK/sign-probe" >/dev/null \
@@ -234,11 +234,11 @@ $dirty"
   local build dmg zip sums appcast dmg_url
   build="$(git rev-list --count HEAD 2>/dev/null || echo 0)"
   [[ "$DRY" == 1 && -n "${BUILD:-}" ]] && build="$BUILD"
-  dmg="$DIST/gnative-$version.dmg"
-  zip="$DIST/gnative-$version.zip"
+  dmg="$DIST/Copera-Mail-$version.dmg"
+  zip="$DIST/Copera-Mail-$version.zip"
   sums="$DIST/checksums.txt"
   appcast="$DIST/appcast.xml"
-  dmg_url="https://github.com/$GH_REPO/releases/download/$tag/gnative-$version.dmg"
+  dmg_url="https://github.com/$GH_REPO/releases/download/$tag/Copera-Mail-$version.dmg"
   echo "repo:     $GH_REPO"
   echo "previous: ${prev_version:-none (first release)}"
   echo "next:     $version (build $build, tag $tag)"

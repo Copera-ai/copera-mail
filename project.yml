@@ -1,7 +1,7 @@
-# gnative for macOS: XcodeGen spec. Single source of truth for identifiers, signing,
+# Copera Mail for macOS: XcodeGen spec. Single source of truth for identifiers, signing,
 # entitlements and Info.plist keys. Run `make gen` after editing; never edit the generated
-# gnative.xcodeproj (it is gitignored).
-name: gnative
+# copera-mail.xcodeproj (it is gitignored).
+name: copera-mail
 
 options:
   bundleIdPrefix: dev.christiancuri
@@ -82,26 +82,26 @@ targets:
           fi
     settings:
       base:
-        PRODUCT_NAME: gnative
+        PRODUCT_NAME: Copera Mail
         PRODUCT_MODULE_NAME: GNative
-        PRODUCT_BUNDLE_IDENTIFIER: dev.christiancuri.gnative
+        PRODUCT_BUNDLE_IDENTIFIER: ai.copera.mail
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         COMBINE_HIDPI_IMAGES: "YES"
         ENABLE_PREVIEWS: "YES"
     info:
       path: GNative/Info.plist
       properties:
-        CFBundleDisplayName: gnative
+        CFBundleDisplayName: Copera Mail
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
-          - CFBundleURLName: dev.christiancuri.gnative.mailto
+          - CFBundleURLName: ai.copera.mail.mailto
             CFBundleURLSchemes:
               - mailto
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
-        NSHumanReadableCopyright: © Christian Curi
-        SUFeedURL: https://github.com/christiancuri/gnative/releases/latest/download/appcast.xml
+        NSHumanReadableCopyright: © Copera
+        SUFeedURL: https://github.com/Copera-ai/copera-mail/releases/latest/download/appcast.xml
         # EdDSA public key; the private key lives in the login keychain (`make sparkle-key`).
         SUPublicEDKey: 5f7iWPZDUcmowXPI9SfxKVEvZ1Ks/wz5AJ1a1M+3S+Y=
         SUEnableAutomaticChecks: true
@@ -113,7 +113,7 @@ targets:
       properties: {}
 
 schemes:
-  gnative:
+  copera-mail:
     build:
       targets:
         GNative: all
