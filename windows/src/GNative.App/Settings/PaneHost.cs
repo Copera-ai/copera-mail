@@ -1,3 +1,4 @@
+using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
 using Microsoft.UI.Xaml;
 
@@ -18,4 +19,4 @@ internal interface IPaneHost
 }
 
 /// <summary>Everything a pane is built from.</summary>
-internal sealed record PaneContext(SettingsModel Model, ThemeBinder Binder, IPaneHost Host);
+internal sealed record PaneContext(SettingsModel Model, ThemeBinder Binder, IPaneHost Host, AppServices? Services = null);

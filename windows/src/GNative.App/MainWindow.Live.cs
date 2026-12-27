@@ -500,7 +500,11 @@ public sealed partial class MainWindow
 
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_settingsModel, ApplyThemePreference);
+            _settingsWindow = new SettingsWindow(
+                _settingsModel,
+                ApplyThemePreference,
+                live.Services,
+                _options.Theme is { } forced ? (forced == GnTheme.Dark ? ElementTheme.Dark : ElementTheme.Light) : null);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

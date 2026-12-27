@@ -1,6 +1,8 @@
 using GNative.App.Onboarding;
 using GNative.App.Shell;
 using GNative.Core.Accounts;
+using GNative.Core.Model;
+using GNative.Desktop.Services;
 using GNative.Core.Preferences;
 using GNative.Desktop.Design;
 using GNative.Desktop.Settings;
@@ -19,6 +21,13 @@ internal sealed class AccountPane : PaneBase
     private RebuildHost? _colour;
     private RebuildHost? _signatures;
     private RebuildHost? _signIn;
+    private RebuildHost? _aliases;
+    private readonly AppServices? _services;
+    private IReadOnlyList<EmailAddress> _aliasList = [];
+    private string _aliasAddress = string.Empty;
+    private string _aliasName = string.Empty;
+    private string? _aliasProblem;
+    private bool _aliasSaving;
     private bool _showsPasswordForm;
     private string _newPassword = string.Empty;
 
@@ -26,6 +35,7 @@ internal sealed class AccountPane : PaneBase
         : base(context)
     {
         _page = new AccountPageModel(context.Model, account);
+        _services = context.Services;
     }
 
     private GNative.Desktop.Mail.RailAccount Account => _page.Account;
@@ -50,6 +60,13 @@ internal sealed class AccountPane : PaneBase
             Row("Notify for", Popup([.. Enum.GetValues<NotifyScope>().Select(scope => (scope.Title(), scope))], current.Notify, _page.SetNotify, "Notify for")),
             Row("Sound", Popup([.. Enum.GetValues<NotificationSound>().Select(sound => (sound.Title(), sound))], current.Sound, _page.SetSound, "Sound")));
         parts.Add(Group("Notifications", notify));
+        if (_services is not null)
+        {
+            _aliases = Region(AliasesCard);
+            parts.Add(Group("Aliases", _aliases.Root));
+            _ = LoadAliasesAsync();
+        }
+
         _signatures = Region(SignatureCard);
         parts.Add(Group("Signature", _signatures.Root));
         _ = LoadAsync();
@@ -256,6 +273,108 @@ internal sealed class AccountPane : PaneBase
 
         var columns = Columns(Sample(GnTheme.Dark), Sample(GnTheme.Light));
         return columns;
+    }
+
+    private async Task LoadAliasesAsync()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        _aliasList = await _services.AliasesAsync(Account.Id);
+        _aliases?.Rebuild();
+    }
+
+    private UIElement AliasesCard()
+    {
+        var rows = new List<UIElement>();
+        foreach (var alias in _aliasList)
+        {
+            var chosen = alias;
+            var remove = SecondaryButton("Remove", () => _ = UiTasks.RunAsync(() => SaveAliasesAsync([.. _aliasList.Where(item => item != chosen)], clearsFields: false)), "Remove " + alias.Email);
+            remove.IsEnabled = !_aliasSaving;
+            rows.Add(Row(alias.Name ?? "No name", RowOf(GnSpacing.M, Text(alias.Email, GnToken.Text2), remove)));
+        }
+
+        var address = Field("name@example.com", _aliasAddress, value => _aliasAddress = value, width: 200);
+        var name = Field("Name (optional)", _aliasName, value => _aliasName = value, width: 140);
+        foreach (var box in new[] { address, name })
+        {
+            box.KeyDown += (_, args) =>
+            {
+                if (args.Key == Windows.System.VirtualKey.Enter)
+                {
+                    args.Handled = true;
+                    _ = UiTasks.RunAsync(AddAliasAsync);
+                }
+            };
+        }
+
+        var add = PrimaryButton("Add", () => _ = UiTasks.RunAsync(AddAliasAsync), "Add alias");
+        add.IsEnabled = !_aliasSaving;
+        rows.Add(Row("Add an alias", RowOf(GnSpacing.S, address, name, add)));
+        var notes = new StackPanel { Spacing = 4, Margin = new Thickness(GnSpacing.M, 10, GnSpacing.M, 0) };
+        if (_aliasProblem is not null)
+        {
+            notes.Children.Add(Text(_aliasProblem, GnToken.Danger, GnFont.Hint, wrap: true));
+        }
+
+        notes.Children.Add(Hint("Add addresses you verified in Gmail under Settings → Accounts → Send mail as."));
+        return Column(GnSpacing.S, Card([.. rows]), notes);
+    }
+
+    private async Task AddAliasAsync()
+    {
+        var email = _aliasAddress.Trim();
+        if (email.Length == 0 || _aliasSaving)
+        {
+            return;
+        }
+
+        if (_aliasList.Any(item => string.Equals(item.Email, email, StringComparison.OrdinalIgnoreCase)))
+        {
+            _aliasProblem = "This address is already in the list.";
+            _aliases?.Rebuild();
+            return;
+        }
+
+        var name = _aliasName.Trim();
+        await SaveAliasesAsync([.. _aliasList, new EmailAddress(email, name.Length == 0 ? null : name)], clearsFields: true);
+    }
+
+    private async Task SaveAliasesAsync(IReadOnlyList<EmailAddress> next, bool clearsFields)
+    {
+        if (_services is null || _aliasSaving)
+        {
+            return;
+        }
+
+        _aliasSaving = true;
+        _aliasProblem = null;
+        try
+        {
+            await _services.SetAliasesAsync(next, Account.Id);
+            _aliasList = await _services.AliasesAsync(Account.Id);
+            if (clearsFields)
+            {
+                _aliasAddress = string.Empty;
+                _aliasName = string.Empty;
+            }
+        }
+        catch (AppServicesException error) when (error.Kind == AppServicesErrorKind.InvalidAlias)
+        {
+            _aliasProblem = "Enter a valid email address, like name@example.com.";
+        }
+        catch (AppServicesException)
+        {
+            _aliasProblem = "Couldn't save the aliases. Try again.";
+        }
+        finally
+        {
+            _aliasSaving = false;
+            _aliases?.Rebuild();
+        }
     }
 
     private UIElement SignatureCard()

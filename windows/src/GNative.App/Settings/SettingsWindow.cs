@@ -1,6 +1,7 @@
 using GNative.App.Theming;
 using GNative.Core.Preferences;
 using GNative.Desktop.Design;
+using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -22,15 +23,17 @@ public sealed class SettingsWindow : Window
     private readonly Action<AppTheme>? _themeChanged;
     private readonly SettingsRoot _content;
     private readonly Grid _frame = new();
+    private readonly ElementTheme? _forcedTheme;
 
-    public SettingsWindow(SettingsModel model, Action<AppTheme>? themeChanged = null)
+    public SettingsWindow(SettingsModel model, Action<AppTheme>? themeChanged = null, AppServices? services = null, ElementTheme? forcedTheme = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         _model = model;
         _themeChanged = themeChanged;
+        _forcedTheme = forcedTheme;
         Title = "Settings";
-        var theme = SettingsTheme.ElementOf(model.Preferences.App.Appearance.Theme);
-        _content = new SettingsRoot(model, () => Win32Interop.GetWindowFromWindowId(AppWindow.Id), OnThemePreferenceChanged, theme);
+        var theme = forcedTheme ?? SettingsTheme.ElementOf(model.Preferences.App.Appearance.Theme);
+        _content = new SettingsRoot(model, () => Win32Interop.GetWindowFromWindowId(AppWindow.Id), OnThemePreferenceChanged, theme, services);
         _frame.Children.Add(_content.Root);
         _frame.RequestedTheme = theme;
         Content = _frame;
@@ -60,7 +63,12 @@ public sealed class SettingsWindow : Window
     private void OnThemePreferenceChanged()
     {
         var preference = _model.Preferences.App.Appearance.Theme;
-        SettingsTheme.Apply(_frame, preference);
+        // A forced --theme (screenshots) wins over the preference, like in the main window.
+        if (_forcedTheme is null)
+        {
+            SettingsTheme.Apply(_frame, preference);
+        }
+
         _themeChanged?.Invoke(preference);
     }
 

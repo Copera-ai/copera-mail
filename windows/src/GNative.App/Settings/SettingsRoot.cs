@@ -3,6 +3,7 @@ using GNative.App.Shell;
 using GNative.Core.Mail;
 using GNative.Desktop.Design;
 using GNative.Desktop.Mail;
+using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
 using GNative.Desktop.ViewModels;
 using Microsoft.UI.Text;
@@ -26,6 +27,7 @@ internal sealed class SettingsRoot : IPaneHost
     private readonly SettingsModel _model;
     private readonly Func<nint> _window;
     private readonly Action _themeChanged;
+    private readonly AppServices? _services;
     private readonly ThemeBinder _binder;
     private readonly Grid _root = new();
     private readonly StackPanel _rail = new() { Spacing = 6, Padding = new Thickness(0, 44, 0, 12) };
@@ -39,9 +41,10 @@ internal sealed class SettingsRoot : IPaneHost
     private (bool Account, int Page) _built = (false, -1);
     private AccountId? _builtAccount;
 
-    public SettingsRoot(SettingsModel model, Func<nint> window, Action themeChanged, ElementTheme initial)
+    public SettingsRoot(SettingsModel model, Func<nint> window, Action themeChanged, ElementTheme initial, AppServices? services = null)
     {
         _model = model;
+        _services = services;
         _window = window;
         _themeChanged = themeChanged;
         Theme = initial;
@@ -302,7 +305,7 @@ internal sealed class SettingsRoot : IPaneHost
         _built = key;
         _builtAccount = account?.Id;
         _pane?.Close();
-        var context = new PaneContext(_model, _binder, this);
+        var context = new PaneContext(_model, _binder, this, _services);
         _pane = account is { } selected
             ? new AccountPane(context, selected)
             : _model.AppPane switch
