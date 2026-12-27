@@ -3,6 +3,8 @@ using System.Security;
 using System.Text;
 using GNative.Core.Mail;
 using GNative.Core.Model;
+using GNative.Core.Preferences;
+using GNative.Desktop.Settings;
 
 namespace GNative.Desktop.Shell;
 
@@ -30,11 +32,12 @@ public static class NotificationActions
 
     public const string Archive = "gn.notification.archive";
     public const string Trash = "gn.notification.trash";
+    public const string MarkRead = "gn.notification.mark-read";
     public const string CopyCode = "gn.notification.copy-code";
 }
 
 /// <summary>A mail notification as the services hand it over.</summary>
-public sealed record MailNotification(string Id, string Title, string Body, NotificationPayload Payload, bool HasCode = false);
+public sealed record MailNotification(string Id, string Title, string Body, NotificationPayload Payload, bool HasCode = false, BannerAction Primary = BannerAction.Archive);
 
 /// <summary>What the services need from the Windows notification centre; tests use a fake.</summary>
 public interface INotificationCenter
@@ -131,7 +134,7 @@ public static class NotificationArguments
 }
 
 /// <summary>
-/// The toast XML of a mail notification. Archive and Trash on every one, Copy Code when it carries a sign-in code; the account is the
+/// The toast XML of a mail notification. The "Banner button" choice first (Archive, Trash or Mark as Read), then the other two of Archive and Trash, Copy Code when it carries a sign-in code; the account is the
 /// toast's group, so two accounts never merge into one stack. All text is escaped (a subject can hold markup).
 /// </summary>
 public static class ToastXml
@@ -149,11 +152,25 @@ public static class ToastXml
             AppendAction(xml, "Copy Code", notification.Payload, NotificationActions.CopyCode, critical: false);
         }
 
-        AppendAction(xml, "Archive", notification.Payload, NotificationActions.Archive, critical: false);
-        AppendAction(xml, "Trash", notification.Payload, NotificationActions.Trash, critical: true);
+        AppendAction(xml, notification.Primary.ButtonTitle(), notification.Payload, ActionId(notification.Primary), critical: notification.Primary == BannerAction.Trash);
+        foreach (var other in new[] { BannerAction.Archive, BannerAction.Trash })
+        {
+            if (other != notification.Primary)
+            {
+                AppendAction(xml, other.ButtonTitle(), notification.Payload, ActionId(other), critical: other == BannerAction.Trash);
+            }
+        }
+
         _ = xml.Append("</actions></toast>");
         return xml.ToString();
     }
+
+    private static string ActionId(BannerAction action) => action switch
+    {
+        BannerAction.Archive => NotificationActions.Archive,
+        BannerAction.MarkRead => NotificationActions.MarkRead,
+        _ => NotificationActions.Trash,
+    };
 
     private static void AppendAction(StringBuilder xml, string title, NotificationPayload payload, string action, bool critical)
     {

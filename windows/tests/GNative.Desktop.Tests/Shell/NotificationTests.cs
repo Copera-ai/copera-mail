@@ -1,4 +1,5 @@
 using GNative.Core.Mail;
+using GNative.Core.Preferences;
 using GNative.Desktop.Shell;
 
 namespace GNative.Desktop.Tests.Shell;
@@ -95,6 +96,19 @@ public class NotificationTests
         var actions = System.Xml.Linq.XDocument.Parse(ToastXml.Build(note)).Descendants("action").ToList();
         Assert.Equal(["Copy Code", "Archive", "Trash"], actions.Select(action => (string?)action.Attribute("content")));
         Assert.Equal(NotificationActions.CopyCode, NotificationArguments.Parse((string?)actions[0].Attribute("arguments"))!.Value.Action);
+    }
+
+    [Fact]
+    public void TheBannerChoiceIsTheFirstButtonAndTheOthersFollow()
+    {
+        var payload = new NotificationPayload(A, "INBOX", "t");
+        string[] Buttons(BannerAction primary, bool code = false) => [.. System.Xml.Linq.XDocument.Parse(ToastXml.Build(new MailNotification("n", "T", "B", payload, code, primary))).Descendants("action").Select(action => (string)action.Attribute("content")!)];
+        Assert.Equal(["Mark as Read", "Archive", "Trash"], Buttons(BannerAction.MarkRead));
+        Assert.Equal(["Trash", "Archive"], Buttons(BannerAction.Trash));
+        Assert.Equal(["Copy Code", "Mark as Read", "Archive", "Trash"], Buttons(BannerAction.MarkRead, code: true));
+        var read = System.Xml.Linq.XDocument.Parse(ToastXml.Build(new MailNotification("n", "T", "B", payload, Primary: BannerAction.MarkRead))).Descendants("action").First();
+        Assert.Equal(NotificationActions.MarkRead, NotificationArguments.Parse((string?)read.Attribute("arguments"))!.Value.Action);
+        Assert.Null(read.Attribute("hint-buttonStyle"));
     }
 
     private sealed class Responder(NavigationIntent? answer) : INotificationResponder

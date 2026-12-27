@@ -57,7 +57,7 @@ public sealed partial class AppServices
         return await sync.AttachmentBytesAsync(messageId, partId, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>The message as Gmail holds it (RFC 822 source): for "Raw Source" and "Forward as Attachment".</summary>
+    /// <summary>The message as Gmail holds it (RFC 822 source): for "Show Original" and "Forward as Attachment".</summary>
     public async Task<byte[]> RawMessageAsync(AccountId account, string messageId, CancellationToken cancellationToken = default)
     {
         var sync = Sync(account) ?? throw new AppServicesException(AppServicesErrorKind.UnknownAccount);

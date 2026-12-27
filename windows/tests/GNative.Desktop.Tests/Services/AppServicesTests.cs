@@ -104,6 +104,19 @@ public class AppServicesTests
     }
 
     [Fact]
+    public async Task MarkReadFromABannerReadsTheWholeThreadAndKeepsItInTheInbox()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 2);
+        Assert.True(await rig.InboxHasAsync(2));
+        var threads = (await rig.Store.GetThreadsAsync(StoreMailbox.ForLabel(rig.Id, SystemLabel.Inbox), 10)).Threads;
+        var target = threads.First(thread => thread.UnreadCount > 0).Id;
+        Assert.Null(await rig.Services.HandleAsync(NotificationActions.MarkRead, new NotificationPayload(rig.Id, SystemLabel.Inbox, target)));
+        var after = (await rig.Store.GetThreadsAsync(StoreMailbox.ForLabel(rig.Id, SystemLabel.Inbox), 10)).Threads;
+        Assert.Equal(2, after.Count);
+        Assert.Equal(0, after.Single(thread => thread.Id == target).UnreadCount);
+    }
+
+    [Fact]
     public async Task APayloadOfAnUnknownAccountDoesNothing()
     {
         await using var rig = await ServiceRig.CreateAsync(threads: 0);

@@ -189,6 +189,16 @@ struct ShortcutTests {
         }
     }
 
+    @Test func markReadIsABannerActionAndUnknownValuesFallBackToArchive() throws {
+        #expect(BannerAction.allCases == [.archive, .trash, .markRead])
+        #expect(BannerAction.markRead.rawValue == "markRead" && BannerAction.markRead.title == "Mark as Read")
+        #expect(BannerAction.markRead.symbol == "envelope.open" && BannerAction.markRead.confirmation == "Marked as read")
+        let chosen = try JSONDecoder().decode(NotificationPreferences.self, from: Data(#"{"bannerAction":"markRead","sound":"none"}"#.utf8))
+        #expect(chosen.bannerAction == .markRead && chosen.sound == .none)
+        let unknown = TolerantCoding.decode(default: NotificationPreferences(), from: Data(#"{"bannerAction":"snooze","sound":"none"}"#.utf8))
+        #expect(unknown.bannerAction == .archive && unknown.sound == .none)
+    }
+
     @Test func settingsSavedBeforeDeliveryExistedKeepWorkingAndDefaultToTheSystem() throws {
         let old = Data(
             #"{"enabled":false,"bannerAction":"trash","sound":"none","schedule":{"enabled":true,"startMinute":540,"endMinute":1080,"weekdays":[2]}}"#.utf8

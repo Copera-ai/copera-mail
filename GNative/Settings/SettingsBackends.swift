@@ -41,6 +41,19 @@ final class FixtureAccountAdmin: AccountAdmin {
     func retryFailedActions() async { log.append("retryFailedActions") }
     func testNotification() async { log.append("testNotification") }
     func removeAccount(_ id: AccountID) async throws { removed.append(id) }
+    /// Mailbox numbers per account (fictional; the capture shows one download in flight and one finished).
+    var summaries: [AccountID: AccountMailboxSummary] = [
+        AccountID("fixture-nodo"): AccountMailboxSummary(
+            allMailMessages: 44_904, inboxMessages: 12_480, inboxUnread: 1_284, downloadedMessages: 4_200,
+            download: .init(done: 4_200, total: 44_904), lastSync: Date().addingTimeInterval(-120), storageBytes: 700_000_000
+        ),
+        AccountID("fixture-personal"): AccountMailboxSummary(
+            allMailMessages: 8_120, inboxMessages: 640, inboxUnread: 12, downloadedMessages: 8_120,
+            lastSync: Date().addingTimeInterval(-30), storageBytes: 900_000_000
+        ),
+    ]
+    func mailboxSummary(for id: AccountID, includeStorage: Bool) async -> AccountMailboxSummary? { summaries[id] }
+    func mailboxUpdates(for id: AccountID) -> AsyncStream<Void> { AsyncStream { $0.finish() } }
     /// Aliases per account, in memory (the capture seeds them).
     var aliasList: [AccountID: [EmailAddress]] = [:]
     func aliases(for id: AccountID) async -> [EmailAddress] { aliasList[id] ?? [] }

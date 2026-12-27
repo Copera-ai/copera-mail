@@ -53,6 +53,10 @@ public sealed class LiveAccountAdmin(AppServices services) : IAccountAdmin
 
     public Task<IReadOnlyList<CacheUsageItem>> CacheUsageAsync() => services.CacheUsageAsync();
 
+    public Task<AccountMailboxSummary?> MailboxSummaryAsync(AccountId account, bool includeStorage) => services.MailboxSummaryAsync(account, includeStorage);
+
+    public IAsyncEnumerable<AccountId> MailboxUpdatesAsync(AccountId account, CancellationToken cancellation) => services.MailboxUpdatesAsync(account, cancellation);
+
     public Task ResetCacheAsync() => services.ResetCacheAsync();
 
     public Task ResetFavoritesAsync()

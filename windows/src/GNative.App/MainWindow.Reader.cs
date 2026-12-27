@@ -482,6 +482,26 @@ public sealed partial class MainWindow
         using var process = System.Diagnostics.Process.Start(start);
     }
 
+    /// <summary>A fictitious message (example.com, documentation IPs) for the fixture mailbox.</summary>
+    private const string FixtureOriginal =
+        "Delivered-To: lia@example.org\r\n"
+        + "Received: by 2002:a05:6000:1 with SMTP id x1;\r\n        Sun, 27 Dec 2026 08:30:03 -0800 (PST)\r\n"
+        + "Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@example.com header.s=sel1 header.b=abc123;\r\n"
+        + "       spf=pass (google.com: domain of bounce@example.com designates 192.0.2.41 as permitted sender) smtp.mailfrom=bounce@example.com;\r\n"
+        + "       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.com\r\n"
+        + "Date: Sun, 27 Dec 2026 08:30:00 -0800\r\n"
+        + "From: Ana Example <ana@example.com>\r\n"
+        + "To: Lia Example <lia@example.org>\r\n"
+        + "Subject: Quarterly report\r\n"
+        + "Message-ID: <abc.123@mail.example.com>\r\n"
+        + "MIME-Version: 1.0\r\n"
+        + "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+        + "Hello Lia,\r\n\r\nThe quarterly report is ready.\r\n";
+
+    /// <summary><c>--show-original</c> (screenshots): the Show Original window for a fictitious message, with no Gmail behind it.</summary>
+    private void OpenFixtureOriginal() =>
+        new RawSourceWindow(System.Text.Encoding.UTF8.GetBytes(FixtureOriginal), Root.ActualTheme, text => ViewModel.ShowToast(text)).Activate();
+
     private async Task ShowOriginalAsync(ConversationIntent.ShowOriginal request)
     {
         if (_live is not { } live)
@@ -492,7 +512,7 @@ public sealed partial class MainWindow
         try
         {
             var raw = await live.Services.RawMessageAsync(request.Key.Account, request.MessageId);
-            new RawSourceWindow(System.Text.Encoding.UTF8.GetString(raw), Root.ActualTheme).Activate();
+            new RawSourceWindow(raw, Root.ActualTheme, text => ViewModel.ShowToast(text)).Activate();
         }
         catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Imap.ImapException or GNative.Core.Smtp.SmtpException or GNative.Core.Sync.SyncException)
         {
@@ -510,7 +530,17 @@ public sealed partial class MainWindow
         center.Register(AppCommand.Reply, () => ReplyToLast(ComposerMode.Reply), HasConversation);
         center.Register(AppCommand.ReplyAll, () => ReplyToLast(ComposerMode.ReplyAll), HasConversation);
         center.Register(AppCommand.Forward, () => ReplyToLast(ComposerMode.Forward), HasConversation);
+        center.Register(AppCommand.RawSource, ShowOriginalOfLast, HasConversation);
         shell.ComposeRequested += draft => DispatcherQueue.TryEnqueue(() => ComposeMailto(draft));
+    }
+
+    /// <summary>View, Show Original (Ctrl+Alt+U): the latest message of the open conversation, through the same path as the message's own menu.</summary>
+    private void ShowOriginalOfLast()
+    {
+        if (_reader?.Content is { } content && LastMessageId(_reader) is { } id)
+        {
+            _ = ShowOriginalAsync(new ConversationIntent.ShowOriginal(content.Key, id));
+        }
     }
 
     private void ReplyToLast(ComposerMode mode)

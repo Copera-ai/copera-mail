@@ -37,6 +37,12 @@ public interface IAccountAdmin
 
     Task<IReadOnlyList<CacheUsageItem>> CacheUsageAsync();
 
+    /// <summary>The account's mailbox numbers for its page. <paramref name="includeStorage"/> also measures the cached bodies and attachments (ask once, not on every update). Null for an account that is not here.</summary>
+    Task<AccountMailboxSummary?> MailboxSummaryAsync(AccountId account, bool includeStorage);
+
+    /// <summary>Yields when something about the account moved (counts, download progress, last sync); ends when <paramref name="cancellation"/> does.</summary>
+    IAsyncEnumerable<AccountId> MailboxUpdatesAsync(AccountId account, CancellationToken cancellation);
+
     Task ResetCacheAsync();
 
     Task ResetFavoritesAsync();

@@ -220,7 +220,7 @@ public sealed partial class AppServices : INotificationResponder
                 _delivered[id] = new DeliveredNotification(account, message.ThreadId, message.MessageId);
             }
 
-            await _configuration.NotificationCenter.PostAsync(new MailNotification(id, title, body, payload, code is not null)).ConfigureAwait(false);
+            await _configuration.NotificationCenter.PostAsync(new MailNotification(id, title, body, payload, code is not null, _preferences.BannerAction)).ConfigureAwait(false);
         }
     }
 
@@ -260,7 +260,7 @@ public sealed partial class AppServices : INotificationResponder
     }
 
     /// <summary>
-    /// A click or an action button on a mail notification. Archive, Trash and Copy Code act and return null; a plain click returns the
+    /// A click or an action button on a mail notification. Archive, Trash, Mark as Read and Copy Code act and return null; a plain click returns the
     /// intent to navigate to (that account, that thread), never a unified view.
     /// </summary>
     public async Task<NavigationIntent?> HandleAsync(string action, NotificationPayload payload)
@@ -280,6 +280,10 @@ public sealed partial class AppServices : INotificationResponder
                 return null;
             case NotificationActions.Trash:
                 _ = await BestEffort(() => Sync(payload.Account)?.TrashAsync([thread]) ?? Task.FromResult<MailOperation?>(null)).ConfigureAwait(false);
+                return null;
+            case NotificationActions.MarkRead:
+                // The whole thread, by account and thread id, through the same path as the list's "Mark as read"; it stays in the Inbox.
+                _ = await BestEffort(() => Sync(payload.Account)?.MarkReadAsync([thread]) ?? Task.FromResult<MailOperation?>(null)).ConfigureAwait(false);
                 return null;
             case NotificationActions.CopyCode:
                 var messages = await BestEffort(() => _store.GetMessagesAsync(payload.Account, thread)).ConfigureAwait(false);

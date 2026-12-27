@@ -115,9 +115,27 @@ public static class SettingsTitles
         _ => "Quote the selected text",
     };
 
-    public static string Title(this BannerAction value) => value == BannerAction.Archive ? "Archive" : "Move to Trash";
+    public static string Title(this BannerAction value) => value switch
+    {
+        BannerAction.Archive => "Archive",
+        BannerAction.MarkRead => "Mark as Read",
+        _ => "Move to Trash",
+    };
 
-    public static string Glyph(this BannerAction value) => value == BannerAction.Archive ? "\uE7B8" : "\uE74D";
+    /// <summary>The toast button and the banner preview.</summary>
+    public static string ButtonTitle(this BannerAction value) => value switch
+    {
+        BannerAction.Archive => "Archive",
+        BannerAction.MarkRead => "Mark as Read",
+        _ => "Trash",
+    };
+
+    public static string Glyph(this BannerAction value) => value switch
+    {
+        BannerAction.Archive => "\uE7B8",
+        BannerAction.MarkRead => "\uE8C3",
+        _ => "\uE74D",
+    };
 
     public static string Title(this NotificationSound value) => value == NotificationSound.Standard ? "Default" : "None";
 

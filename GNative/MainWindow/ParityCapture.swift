@@ -13,6 +13,11 @@ enum ParityCapture {
     private static let rawText = """
     Delivered-To: lia@atelier.example
     Received: by 2002:a05:6000:1 with SMTP id x1; Mon, 7 Dec 2026 09:12:03 -0800 (PST)
+    Authentication-Results: mx.google.com;
+           dkim=pass header.i=@harmoniaimoveis.example header.s=sel1 header.b=abc123;
+           spf=pass (google.com: domain of bounce@harmoniaimoveis.example designates 192.0.2.41 as permitted sender)
+           smtp.mailfrom=bounce@harmoniaimoveis.example;
+           dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=harmoniaimoveis.example
     From: Marina Sales <marina@harmoniaimoveis.example>
     To: Lia Duarte <lia@atelier.example>
     Subject: Viewing on Thursday

@@ -67,7 +67,7 @@ internal sealed class NotificationsPane : PaneBase
         var icon = Disc(Text("g", GnToken.OnAcc, 14, FontWeights.Bold), 30, GnToken.AccP);
         var texts = Column(2, Text("Lia Moreno", GnToken.Text, GnFont.Control, FontWeights.SemiBold), Text("Weekend plans", GnToken.Text2, GnFont.Hint), Text("Are we still on for Saturday?", GnToken.Text3, GnFont.Hint));
         Grid.SetColumn(texts, 1);
-        var button = Surface(RowOf(6, Icon(action.Glyph(), 12, GnToken.Text), Text(action.Title(), GnToken.Text, GnFont.Hint)), GnToken.BgHover, GnRadius.Control, edge: false, padding: new Thickness(10, 5, 10, 5));
+        var button = Surface(RowOf(6, Icon(action.Glyph(), 12, GnToken.Text), Text(action.ButtonTitle(), GnToken.Text, GnFont.Hint)), GnToken.BgHover, GnRadius.Control, edge: false, padding: new Thickness(10, 5, 10, 5));
         Grid.SetColumn(button, 2);
         banner.Children.Add(icon);
         banner.Children.Add(texts);

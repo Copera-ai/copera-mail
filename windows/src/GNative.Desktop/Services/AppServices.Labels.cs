@@ -39,7 +39,7 @@ public sealed partial class AppServices
             "gn.test." + Guid.NewGuid().ToString("N"),
             "Copera Mail",
             "This is a test notification.",
-            new Shell.NotificationPayload(first.Id, SystemLabel.Inbox, "gn-test"))).ConfigureAwait(false);
+            new Shell.NotificationPayload(first.Id, SystemLabel.Inbox, "gn-test"), Primary: _preferences.BannerAction)).ConfigureAwait(false);
     }
 
     /// <summary>What each account takes on this computer (the Advanced panel's bar).</summary>

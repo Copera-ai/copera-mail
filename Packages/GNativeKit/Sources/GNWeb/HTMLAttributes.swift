@@ -1,13 +1,21 @@
 import Foundation
+import Synchronization
 
 /// Small helpers over tag text. Not an HTML parser: they only read and rewrite attributes of one tag and walk the
 /// tags of a string, which is all that the clean-up and the `cid:` rewrite need (the CSP is the real wall).
 enum HTMLAttributes {
     private static let attributePattern = #"(?<![\w-])NAME\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#
 
+    /// Compiled attribute patterns by name. Compiling a pattern costs far more than running it, and a message touches thousands
+    /// of tags, so each name is compiled once. Called from several background tasks at once, hence the lock.
+    private static let compiled = Mutex<[String: NSRegularExpression]>([:])
+
     private static func regex(for name: String) -> NSRegularExpression? {
+        if let hit = compiled.withLock({ $0[name] }) { return hit }
         let pattern = attributePattern.replacingOccurrences(of: "NAME", with: NSRegularExpression.escapedPattern(for: name))
-        return try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        compiled.withLock { $0[name] = expression }
+        return expression
     }
 
     static func value(of name: String, in tag: String) -> String? {

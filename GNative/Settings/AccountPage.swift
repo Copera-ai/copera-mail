@@ -41,6 +41,9 @@ struct AccountPageView: View {
                     }
                 }
             }
+            TimelineSection(symbol: "tray.full", title: "Mailbox", tint: tint) {
+                AccountMailboxCard(accountID: account.id, admin: model.services.accounts)
+            }
             TimelineSection(symbol: "paintpalette", title: "Thread colour", tint: tint) { ThreadColourCard(model: model, account: account) }
             TimelineSection(symbol: "eye", title: "Where it shows", tint: tint) { WhereItShows(tint: tint, initial: account.initial) }
             TimelineSection(symbol: "bell", title: "Notifications", tint: tint) {

@@ -24,6 +24,7 @@ enum SettingsCapture {
         return panes + [
             Scenario(name: "19-account-nodo") { $0.scope = .account(FixtureDataSource.nodo) },
             Scenario(name: "64-remove-account-alert", apply: { $0.scope = .account(FixtureDataSource.nodo) }, removeAlert: true),
+            Scenario(name: "66-account-mailbox-done") { $0.scope = .account(FixtureDataSource.personal) },
             Scenario(name: "65-account-aliases", apply: { $0.scope = .account(FixtureDataSource.nodo) }, height: 1400),
             Scenario(name: "63-account-colour", apply: { $0.scope = .account(FixtureDataSource.nodo) }, customColour: true),
         ]
@@ -36,7 +37,33 @@ enum SettingsCapture {
             for scenario in scenarios {
                 for dark in [true, false] { await capture(scenario, dark: dark, directory: directory) }
             }
+            // The island card with the Banner Action chosen in GN_CAPTURE_BANNER (docs/evidence/SW-99).
+            if let banner = bannerOverride { for dark in [true, false] { await captureIsland(banner, dark: dark, directory: directory) } }
             NSApp.terminate(nil)
+        }
+    }
+
+    /// `GN_CAPTURE_BANNER=markRead` draws the Settings panels with that Banner Action.
+    private static var bannerOverride: BannerAction? {
+        ProcessInfo.processInfo.environment["GN_CAPTURE_BANNER"].flatMap { BannerAction(rawValue: $0) }
+    }
+
+    private static func captureIsland(_ banner: BannerAction, dark: Bool, directory: String) async {
+        let content = CodeHUDPreview.mailContent(action: banner)
+        let cards = VStack(spacing: 12) {
+            MailIslandCard(content: content, showsActions: true).background(Color.black, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            MailIslandCard(content: content, confirmation: banner.islandConfirmation)
+                .background(Color.black, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .padding(24).frame(width: 440).background(GNToken.bgRaised.color).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: cards)
+        host.setFrameSize(host.fittingSize)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("island-\(banner.rawValue)-\(dark ? "dark" : "light").png"))
         }
     }
 
@@ -51,6 +78,7 @@ enum SettingsCapture {
         preferences.app.shortcuts.set = .gmail
         preferences.app.general.showLoginCodeHUD = true
         preferences.app.notifications.delivery = .notchAndSystem
+        if let banner = bannerOverride { preferences.app.notifications.bannerAction = banner }
         preferences.setAccount(FixtureDataSource.atelier) { $0.notify = .none }
         let store = try? MailStore.inMemory()
         let library = store.map(StoreLibrary.init(store:))

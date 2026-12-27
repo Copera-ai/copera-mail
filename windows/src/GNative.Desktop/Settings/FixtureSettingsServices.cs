@@ -91,6 +91,47 @@ public sealed class FixtureAccountAdmin : IAccountAdmin
         new(new AccountId("fixture-atelier"), 200_000_000),
     ]);
 
+    /// <summary>What the account page shows under Mailbox (a download in flight, as a Gmail with thousands of messages first syncs).</summary>
+    public AccountMailboxSummary? Summary { get; set; } = new()
+    {
+        AllMailMessages = 44_904,
+        InboxMessages = 12_480,
+        InboxUnread = 1_284,
+        DownloadedMessages = 4_200,
+        Download = new MailboxDownload(4_200, 44_904),
+        LastSync = DateTimeOffset.UtcNow.AddMinutes(-2),
+        StorageBytes = 214_000_000,
+    };
+
+    /// <summary>Whether each reading asked for the storage, in order (tests).</summary>
+    public List<bool> SummaryReads { get; } = [];
+
+    private readonly System.Threading.Channels.Channel<AccountId> _pulses = System.Threading.Channels.Channel.CreateUnbounded<AccountId>();
+
+    public Task<AccountMailboxSummary?> MailboxSummaryAsync(AccountId account, bool includeStorage)
+    {
+        lock (SummaryReads)
+        {
+            SummaryReads.Add(includeStorage);
+        }
+
+        return Task.FromResult(Summary);
+    }
+
+    /// <summary>Moves the account's numbers: the page reads them again (tests). Fixtures never move by themselves.</summary>
+    public void Pulse(AccountId account) => _pulses.Writer.TryWrite(account);
+
+    public async IAsyncEnumerable<AccountId> MailboxUpdatesAsync(AccountId account, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellation)
+    {
+        await foreach (var moved in _pulses.Reader.ReadAllAsync(cancellation).ConfigureAwait(false))
+        {
+            if (moved == account)
+            {
+                yield return moved;
+            }
+        }
+    }
+
     public Task ResetCacheAsync() => Record("resetCache");
 
     public Task ResetFavoritesAsync() => Record("resetFavorites");

@@ -32,6 +32,7 @@ public struct NotificationPayload: Hashable, Sendable {
 public enum NotificationAction {
     public static let archive = "gn.notification.archive"
     public static let trash = "gn.notification.trash"
+    public static let markRead = "gn.notification.mark-read"
     public static let copyCode = "gn.notification.copy-code"
     public static let newMail = "gn.notification.category.mail"
     public static let loginCode = "gn.notification.category.code"
@@ -64,18 +65,31 @@ public protocol Pasteboarding: Sendable {
 public struct SystemNotificationCenter: NotificationCenterClient {
     public init() {}
 
-    /// Registers the Archive / Trash / Copy Code actions and asks for permission.
-    /// `true` when the user allows alerts (also when they did before).
-    @discardableResult
-    public func prepare() async -> Bool {
+    /// Registers the banner action / Archive / Trash / Copy Code actions: the Banner Action from Settings comes first.
+    public static func registerCategories(banner: BannerAction = .archive) {
         let center = UNUserNotificationCenter.current()
         let archive = UNNotificationAction(identifier: NotificationAction.archive, title: "Archive", options: [])
         let trash = UNNotificationAction(identifier: NotificationAction.trash, title: "Trash", options: [.destructive])
+        let markRead = UNNotificationAction(identifier: NotificationAction.markRead, title: "Mark as Read", options: [])
         let copy = UNNotificationAction(identifier: NotificationAction.copyCode, title: "Copy Code", options: [])
+        let primary = switch banner {
+        case .archive: archive
+        case .trash: trash
+        case .markRead: markRead
+        }
+        let rest = [archive, trash].filter { $0.identifier != primary.identifier }
         center.setNotificationCategories([
-            UNNotificationCategory(identifier: NotificationAction.newMail, actions: [archive, trash], intentIdentifiers: [], options: []),
-            UNNotificationCategory(identifier: NotificationAction.loginCode, actions: [copy, archive, trash], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: NotificationAction.newMail, actions: [primary] + rest, intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: NotificationAction.loginCode, actions: [copy, primary] + rest, intentIdentifiers: [], options: []),
         ])
+    }
+
+    /// Registers the actions and asks for permission.
+    /// `true` when the user allows alerts (also when they did before).
+    @discardableResult
+    public func prepare(banner: BannerAction = .archive) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        Self.registerCategories(banner: banner)
         return (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
     }
 

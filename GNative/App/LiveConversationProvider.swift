@@ -48,14 +48,34 @@ struct LiveConversationProvider: ConversationProviding {
         )
     }
 
+    /// Reads only what the sync already stored: no body download, no attachment previews, no network. A message whose body is not
+    /// in the store is left out. The messages are only used to prepare their documents.
+    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] {
+        guard count > 0, let stored = try? await services.mailStore.messages(accountID: key.accountID, threadID: key.threadID),
+              let account = await services.account(key.accountID) else { return [] }
+        let me = account.email.lowercased()
+        var result: [LocalMessage] = []
+        for (index, message) in stored.enumerated().reversed() {
+            guard result.count < count, !Task.isCancelled else { break }
+            guard let content = await services.messageContent(account: account.id, messageID: message.id) else { continue }
+            result.append(LocalMessage(index: index, message: await build(message, account: account.id, me: me, content: content, local: true)))
+        }
+        return result.reversed()
+    }
+
     private func build(_ message: Message, account: AccountID, me: String) async -> ConversationMessage {
         let content = await services.messageContent(account: account, messageID: message.id)
+        return await build(message, account: account, me: me, content: content, local: false)
+    }
+
+    /// `local` skips the attachment previews (they can be fetched from Gmail); it is for the prebuild, which never shows them.
+    private func build(_ message: Message, account: AccountID, me: String, content: MessageContent?, local: Bool) async -> ConversationMessage {
         let html = content?.html
         let plain = content?.plainText ?? HTMLText.decodeSnippet(message.snippet)
         let htmlSplit = html.map(QuoteDetector.splitHTML)
         let textSplit = (html == nil && content?.text != nil) ? QuoteDetector.splitText(plain) : nil
         let inline = await inlineResources(of: content, html: html, account: account, messageID: message.id)
-        let attachments = await attachmentList(message, account: account)
+        let attachments = local ? [] : await attachmentList(message, account: account)
         let unsubscribe = content.flatMap { Unsubscribe.parse($0.headers) }.flatMap(Self.map)
         let found = content?.loginCode
             ?? LoginCodeDetector.detect(subject: message.subject, text: plain, sender: message.from?.email)

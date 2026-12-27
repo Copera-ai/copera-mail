@@ -117,6 +117,7 @@ public enum BannerAction
 {
     Archive,
     Trash,
+    MarkRead,
 }
 
 public enum NotificationSound

@@ -48,7 +48,7 @@ struct AppMenuCommands: Commands {
         }
         CommandGroup(after: .toolbar) {
             Divider()
-            item("Raw Source", .rawSource, key: KeyStroke("u", [.command, .option]))
+            item("Show Original", .rawSource, key: KeyStroke("u", [.command, .option]))
             item("Expand Messages", .expandMessages, key: KeyStroke("e", [.command, .shift]))
             item("Show with Light Background", .lightBackground, key: KeyStroke("l", [.command, .control]))
             Divider()

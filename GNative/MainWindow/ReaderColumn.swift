@@ -15,6 +15,7 @@ struct ReaderColumn: View {
     @Environment(\.conversationModel) private var injected
     @Environment(\.composerHub) private var composer
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var scheme
 
     init(model: MainWindowModel) {
         self.model = model
@@ -56,11 +57,22 @@ struct ReaderColumn: View {
     private var content: some View {
         if model.selection.selected.count == 1, let focused = model.selection.focused {
             ConversationView(model: conversation, tint: model.tintFor(focused.accountID), fromOptions: fromOptions)
-                .task(id: focused) { conversation.show(focused) }
+                .task(id: focused) {
+                    conversation.show(focused)
+                    // J / K should find the next and previous conversation ready: their documents are built while idle.
+                    conversation.prebuildNeighbours(neighbours(of: focused), scheme: scheme)
+                }
         } else {
             ReaderPlaceholderView(model: model)
                 .onAppear { conversation.show(nil) }
         }
+    }
+
+    /// The conversations a J / K press would open: the next row and the previous one.
+    private func neighbours(of key: ThreadKey) -> [ThreadKey] {
+        let rows = model.selection.rows
+        guard let index = rows.firstIndex(where: { $0.key == key }) else { return [] }
+        return [index + 1, index - 1].filter { rows.indices.contains($0) }.map { rows[$0].key }
     }
 
     private var fromOptions: [ReplyFromOption] {

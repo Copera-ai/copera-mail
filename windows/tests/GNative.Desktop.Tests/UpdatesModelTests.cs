@@ -191,6 +191,8 @@ public sealed class UpdatesModelTests
     {
         Assert.True(LaunchOptions.Parse(["--fake-update"]).FakeUpdate);
         Assert.False(LaunchOptions.Parse([]).FakeUpdate);
+        Assert.True(LaunchOptions.Parse(["--show-original"]) is { ShowOriginal: true, Fixtures: true });
+        Assert.False(LaunchOptions.Parse([]).ShowOriginal);
         Assert.Equal(UpdatePhase.ReadyToRestart, new PreviewUpdates().Status.Phase);
     }
 

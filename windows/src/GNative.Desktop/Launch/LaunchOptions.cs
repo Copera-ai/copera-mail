@@ -10,7 +10,7 @@ namespace GNative.Desktop.Launch;
 /// (database, passwords, preferences) in that folder instead of <c>%LOCALAPPDATA%\Copera Mail Data</c> (rehearsals and screenshots never touch the real data),
 /// <c>--size WIDTHxHEIGHT</c> sizes the window, <c>--update-feed http://127.0.0.1:PORT/</c> reads updates from a server on this machine
 /// for this run only (rehearsals; local <c>http</c> only), <c>--threads N</c> fills the fixture mailbox with N generated conversations
-/// (list stress runs; `--fake-update` shows a fictitious ready update; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
+/// (list stress runs; `--fake-update` shows a fictitious ready update; `--show-original` opens Show Original on a fictitious message; `--account-settings` opens the first account's Settings page; without it the hand-written fixtures are used). <c>win run</c> cannot pass environment variables, so everything is an argument.
 /// </summary>
 public sealed record LaunchOptions
 {
@@ -41,6 +41,12 @@ public sealed record LaunchOptions
     /// for the screenshots of the real mailbox counts. Implies <c>--fixtures</c>.
     /// </summary>
     public bool ServerCounts { get; init; }
+
+    /// <summary>Opens the Show Original window on a fictitious message (screenshots). Implies <c>--fixtures</c>.</summary>
+    public bool ShowOriginal { get; init; }
+
+    /// <summary>Opens Settings on the first account's page (screenshots). Implies <c>--fixtures</c>.</summary>
+    public bool AccountSettings { get; init; }
 
     /// <summary>Arguments that were not understood; the app ignores them but tests can see them.</summary>
     public IReadOnlyList<string> Unrecognized { get; init; } = [];
@@ -76,6 +82,12 @@ public sealed record LaunchOptions
                     break;
                 case "--server-counts":
                     options = options with { ServerCounts = true, Fixtures = true };
+                    break;
+                case "--show-original":
+                    options = options with { ShowOriginal = true, Fixtures = true };
+                    break;
+                case "--account-settings":
+                    options = options with { AccountSettings = true, Fixtures = true };
                     break;
                 case "--fake-update":
                     options = options with { FakeUpdate = true };

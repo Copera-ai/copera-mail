@@ -9,6 +9,18 @@ public class PreferencesStorageTests
     private static string Key(string panel) => PreferencesStorage.Key(panel);
 
     [Fact]
+    public void TheBannerActionKeepsMarkReadAndFallsBackOnUnknownValues()
+    {
+        var read = TolerantCoding.Decode(new NotificationPreferences(), "{\"bannerAction\":\"markRead\",\"enabled\":false}");
+        Assert.Equal(BannerAction.MarkRead, read.BannerAction);
+        Assert.False(read.Enabled);
+        Assert.Contains("\"markRead\"", TolerantCoding.Encode(read), StringComparison.Ordinal);
+        var unknown = TolerantCoding.Decode(new NotificationPreferences(), "{\"bannerAction\":\"snooze\",\"enabled\":false}");
+        Assert.Equal(BannerAction.Archive, unknown.BannerAction);
+        Assert.False(unknown.Enabled);
+    }
+
+    [Fact]
     public void TheDefaultsMatchTheLegacyCaptures()
     {
         var prefs = new AppPreferences();

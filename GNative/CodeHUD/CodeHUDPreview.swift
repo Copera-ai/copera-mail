@@ -37,7 +37,7 @@ final class CodeHUDPreview {
         }
         guard delivery.showsInSystem else { return }
         Task { [weak self] in
-            let granted = await SystemNotificationCenter().prepare()
+            let granted = await SystemNotificationCenter().prepare(banner: action)
             self?.notificationsDenied = !granted
             guard granted else { return }
             let content = Self.mailContent(action: action)

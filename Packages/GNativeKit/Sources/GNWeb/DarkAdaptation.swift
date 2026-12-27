@@ -48,7 +48,7 @@ extension RGBColor {
 /// adjusts the lightness of anything that still reads badly (a light brand button keeps dark text, say).
 /// A mail that already ships dark styles (a dark outer background or a prefers-color-scheme: dark rule) passes through.
 enum DarkAdaptation {
-    private enum Role { case background, text, border }
+    private enum Role: Hashable { case background, text, border }
 
     private static let declaration = try? NSRegularExpression(
         pattern: #"(?<![\w-])(background(?:-color)?|color|border(?:-[a-z]+)*|outline(?:-color)?)\s*:\s*[^;{}"]+"#, options: [.caseInsensitive]
@@ -62,20 +62,35 @@ enum DarkAdaptation {
     private static let startTag = try? NSRegularExpression(pattern: #"<[a-zA-Z][a-zA-Z0-9]*(?:"[^"]*"|'[^']*'|[^>"'])*>"#)
     private static let surfaceTags = ["table", "tr", "td", "th", "div", "center", "body", "section"]
 
+    /// Results already worked out during one `adapt` call. A mail repeats the same few styles and colours thousands of times
+    /// (every row of a table), so working out each distinct one once removes most of the work. The page colour is fixed for the
+    /// call, so the keys need only the text (and the role for a single colour). A hit returns exactly what the first
+    /// computation returned, so the output is unchanged.
+    private final class Memo {
+        struct ColourKey: Hashable {
+            var token: String
+            var role: Role
+        }
+
+        var styles: [String: String] = [:]
+        var colours: [ColourKey: String?] = [:]
+    }
+
     /// - Parameter pageBackground: what the message sits on; style-sheet link and accent colours are lightened to read on it.
     static func adapt(_ html: String, pageBackground: RGBColor = RGBColor(red: 0x16 / 255, green: 0x18 / 255, blue: 0x1D / 255)) -> String {
         guard !shipsDarkStyles(html), !isAlreadyDark(html) else { return html }
         var result = html
+        let memo = Memo()
         if let styleBlock {
             result = HTMLAttributes.replace(styleBlock, in: result) { block in
                 guard let match = styleBlock.firstMatch(in: block, range: NSRange(block.startIndex..., in: block)),
                       let open = Range(match.range(at: 1), in: block), let sheet = Range(match.range(at: 2), in: block),
                       let close = Range(match.range(at: 3), in: block) else { return nil }
-                return String(block[open]) + mapDeclarations(String(block[sheet]), page: pageBackground) + String(block[close])
+                return String(block[open]) + mapDeclarations(String(block[sheet]), page: pageBackground, memo: memo) + String(block[close])
             }
         }
         guard let startTag else { return result }
-        return HTMLAttributes.replace(startTag, in: result) { tag in adaptTag(tag, page: pageBackground) }
+        return HTMLAttributes.replace(startTag, in: result) { tag in adaptTag(tag, page: pageBackground, memo: memo) }
     }
 
     // MARK: Detection
@@ -116,45 +131,57 @@ enum DarkAdaptation {
 
     // MARK: Rewriting
 
-    private static func adaptTag(_ tag: String, page: RGBColor) -> String {
+    private static func adaptTag(_ tag: String, page: RGBColor, memo: Memo) -> String {
         var result = tag
         let lowered = tag.lowercased()
         guard lowered.contains("color") || lowered.contains("background") || lowered.contains("border") else { return tag }
         if let style = HTMLAttributes.value(of: "style", in: result) {
             let decoded = HTMLAttributes.decodeEntities(style)
-            let mapped = mapDeclarations(decoded, page: page)
+            let mapped = mapDeclarations(decoded, page: page, memo: memo)
             if mapped != decoded { result = HTMLAttributes.setting("style", to: mapped, in: result) }
         }
         for (attribute, role) in [("bgcolor", Role.background), ("bordercolor", .border)] {
-            if let value = HTMLAttributes.value(of: attribute, in: result), let mapped = mapColour(value, role: role, page: page) {
+            if let value = HTMLAttributes.value(of: attribute, in: result), let mapped = mapColour(value, role: role, page: page, memo: memo) {
                 result = HTMLAttributes.setting(attribute, to: mapped, in: result)
             }
         }
-        if lowered.hasPrefix("<font"), let value = HTMLAttributes.value(of: "color", in: result), let mapped = mapColour(value, role: .text, page: page) {
+        if lowered.hasPrefix("<font"), let value = HTMLAttributes.value(of: "color", in: result),
+           let mapped = mapColour(value, role: .text, page: page, memo: memo) {
             result = HTMLAttributes.setting("color", to: mapped, in: result)
         }
         return result
     }
 
     /// Rewrites the colours of every colour-bearing declaration in a style attribute or style sheet text.
-    private static func mapDeclarations(_ text: String, page: RGBColor) -> String {
+    private static func mapDeclarations(_ text: String, page: RGBColor, memo: Memo) -> String {
         guard let declaration else { return text }
-        return HTMLAttributes.replace(declaration, in: text) { match in
+        if let known = memo.styles[text] { return known }
+        let mapped = HTMLAttributes.replace(declaration, in: text) { match in
             guard let colon = match.firstIndex(of: ":") else { return nil }
             let name = match[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
             let value = String(match[match.index(after: colon)...])
             guard !value.contains("url("), !value.contains("gradient"), !value.contains("var(") else { return nil }
             let role: Role = name == "color" ? .text : name.hasPrefix("background") ? .background : .border
-            return String(match[...colon]) + mapValue(value, role: role, page: page)
+            return String(match[...colon]) + mapValue(value, role: role, page: page, memo: memo)
         }
+        memo.styles[text] = mapped
+        return mapped
     }
 
-    private static func mapValue(_ value: String, role: Role, page: RGBColor) -> String {
+    private static func mapValue(_ value: String, role: Role, page: RGBColor, memo: Memo) -> String {
         guard let colourToken else { return value }
-        return HTMLAttributes.replace(colourToken, in: value) { token in mapColour(token, role: role, page: page) }
+        return HTMLAttributes.replace(colourToken, in: value) { token in mapColour(token, role: role, page: page, memo: memo) }
     }
 
     /// nil keeps the token as written (not a colour, a background with alpha, or a colour that needs no change).
+    private static func mapColour(_ token: String, role: Role, page: RGBColor, memo: Memo) -> String? {
+        let key = Memo.ColourKey(token: token, role: role)
+        if let known = memo.colours[key] { return known }
+        let mapped = mapColour(token, role: role, page: page)
+        memo.colours[key] = .some(mapped)
+        return mapped
+    }
+
     private static func mapColour(_ token: String, role: Role, page: RGBColor) -> String? {
         switch CSSColorParser.parse(token) {
         case .solid(let colour)?:

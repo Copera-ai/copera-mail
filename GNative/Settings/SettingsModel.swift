@@ -144,7 +144,17 @@ enum SettingsRouter {
 
     /// Selects the scope; the caller then opens the window (`openWindow(id: SettingsScene.windowID)`).
     static func show(scope: AccountScope) {
-        model?.scope = scope
+        model?.select(scope)
+    }
+
+    /// "Account Settings…": the window opens (or comes to the front, also from the Dock) on that account's page.
+    static func open(account id: AccountID, openWindow: OpenWindowAction) {
+        show(scope: .account(id))
+        openWindow(id: SettingsScene.windowID)
+        NSApp.activate()
+        let window = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(SettingsScene.windowID) == true }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 

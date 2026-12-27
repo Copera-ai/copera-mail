@@ -147,8 +147,13 @@ extension SelectionQuoting {
 }
 
 extension BannerAction {
-    var settingsTitle: String { self == .archive ? "Archive" : "Move to Trash" }
-    var symbol: String { self == .archive ? "archivebox" : "trash" }
+    var settingsTitle: String {
+        switch self {
+        case .archive: "Archive"
+        case .trash: "Move to Trash"
+        case .markRead: "Mark as Read"
+        }
+    }
 }
 
 extension NotificationSound {

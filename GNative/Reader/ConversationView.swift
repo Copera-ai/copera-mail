@@ -65,6 +65,8 @@ struct ConversationView: View {
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.automatic)
+            // A new conversation starts at the top and with its own rows (the view is no longer torn down by a loading state).
+            .id(content.key)
         }
     }
 

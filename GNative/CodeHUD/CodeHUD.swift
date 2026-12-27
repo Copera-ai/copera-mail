@@ -37,11 +37,17 @@ struct MailCard: Equatable {
 }
 
 extension BannerAction {
-    var islandTitle: String { self == .archive ? "Archive" : "Trash" }
-    var islandSymbol: String { self == .archive ? "archivebox" : "trash" }
-    var islandConfirmation: String { self == .archive ? "Archived" : "Moved to Trash" }
+    var islandTitle: String { title }
+    var islandSymbol: String { symbol }
+    var islandConfirmation: String { confirmation }
     /// The id the system notification's action uses, so the island runs the same code path.
-    var notificationAction: String { self == .archive ? NotificationAction.archive : NotificationAction.trash }
+    var notificationAction: String {
+        switch self {
+        case .archive: NotificationAction.archive
+        case .trash: NotificationAction.trash
+        case .markRead: NotificationAction.markRead
+        }
+    }
 }
 
 extension HUDContent {

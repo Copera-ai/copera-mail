@@ -86,6 +86,9 @@ public sealed class DomainPreferences
         ];
     }
 
+    /// <summary>The "Banner button" choice: the primary button of a new-mail notification.</summary>
+    public BannerAction BannerAction => Store.App.Notifications.BannerAction;
+
     /// <summary>Whether a new message of <paramref name="account"/> may notify now: the global switch, the account's "Notify me about" and the schedule.</summary>
     public bool NotificationsAllowed(AccountId account, DateTimeOffset at, TimeZoneInfo? zone = null)
     {

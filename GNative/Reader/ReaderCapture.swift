@@ -98,6 +98,11 @@ enum ReaderCapture {
         let only = ProcessInfo.processInfo.environment["GN_READER_CAPTURE_ONLY"]
         Task { @MainActor in
             try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            if only == "bench" {
+                for dark in [false, true] { await ReaderBench.run(directory: directory, dark: dark) }
+                NSApp.terminate(nil)
+                return
+            }
             for scenario in scenarios where only == nil || only == scenario.name {
                 for dark in [true, false] { await capture(scenario, dark: dark, directory: directory) }
             }

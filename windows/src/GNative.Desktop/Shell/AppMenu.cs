@@ -192,7 +192,7 @@ public static class AppMenu
 
         public MenuGroupNode View() => new("View",
         [
-            Fixed("Raw Source", AppCommand.RawSource),
+            Fixed("Show Original", AppCommand.RawSource),
             Fixed("Expand Messages", AppCommand.ExpandMessages),
             Fixed("Show with Light Background", AppCommand.LightBackground),
             Divider,

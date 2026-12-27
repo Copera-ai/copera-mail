@@ -20,8 +20,15 @@ struct MessageBodyView: View {
     let index: Int
 
     @Environment(\.colorScheme) private var scheme
-    @State private var height: CGFloat = 24
+    @State private var height: CGFloat
     @State private var report = RemoteContentReport()
+
+    init(model: ConversationViewModel, message: ConversationMessage, index: Int) {
+        self.model = model
+        self.message = message
+        self.index = index
+        _height = State(initialValue: model.knownHeight(message.id) ?? 24)
+    }
 
     /// What a new document depends on.
     private struct LoadKey: Hashable {
@@ -60,7 +67,11 @@ struct MessageBodyView: View {
         }
         .task(id: loadKey) { await load(loadKey) }
         .onAppear {
-            controller.onHeight = { height = max($0, 1) }
+            controller.onHeight = { [model] in
+                height = max($0, 1)
+                model.rememberHeight(height, for: message.id)
+                model.bodyDidReport()
+            }
             controller.onMailto = { address in
                 model.perform(.composeTo(address))
             }
@@ -69,10 +80,38 @@ struct MessageBodyView: View {
         .onChange(of: model.zoom, initial: true) { _, zoom in controller.pageZoom = zoom }
     }
 
-    private var appearance: MessageAppearance {
+    private var appearance: MessageAppearance { MessageDocumentRecipe.appearance(scheme: scheme, darkMode: model.darkMode(for: message.id)) }
+
+    private func load(_ key: LoadKey) async {
+        let html = key.quote ? message.html.map { $0 + (message.quotedHTML ?? "") } : message.html
+        let text = key.quote ? message.plainText + (message.quotedText ?? "") : message.plainText
+        let preparing = ReaderTrace.begin(.prepare, tag: GNLog.tag(message.id))
+        let inlineIDs = Set(message.inline.keys)
+        let appearance = appearance
+        let index = index
+        let preventTracking = model.readingPreferences().preventTracking
+        // The sanitising runs off the main actor and is cached, so opening the message again costs nothing (and a neighbour the
+        // reader prebuilt while idle is already there: see `MessageDocumentRecipe`).
+        let source = MessageDocumentRecipe.Source(
+            messageID: message.id, html: html, text: text, inlineIDs: inlineIDs, index: index, quote: key.quote
+        )
+        let document = await MessageDocumentRecipe.document(source, preventTracking: preventTracking, appearance: appearance, priority: .userInitiated)
+        ReaderTrace.end(preparing)
+        guard !Task.isCancelled else { return }
+        report = document.report
+        model.setPaper(document.usesPaper, for: message.id)
+        await controller.load(ServedMessage(generation: 1, index: index, document: document, inline: message.inline, remote: key.remote))
+    }
+}
+
+/// The one recipe of a message document, used by the open of a message and by the neighbour prebuild, so both compute the same
+/// cache key and the prebuilt document is the one the open then finds.
+@MainActor
+enum MessageDocumentRecipe {
+    static func appearance(scheme: ColorScheme, darkMode: MessageDarkMode) -> MessageAppearance {
         MessageAppearance(
             isDark: scheme == .dark,
-            darkMode: model.darkMode(for: message.id),
+            darkMode: darkMode,
             backgroundHex: GNToken.bgSurface.hex(for: scheme),
             textHex: GNToken.text.hex(for: scheme),
             secondaryTextHex: GNToken.text2.hex(for: scheme),
@@ -82,21 +121,29 @@ struct MessageBodyView: View {
         )
     }
 
-    private func load(_ key: LoadKey) async {
-        let html = key.quote ? message.html.map { $0 + (message.quotedHTML ?? "") } : message.html
-        let text = key.quote ? message.plainText + (message.quotedText ?? "") : message.plainText
-        let document = MessageDocument.build(
-            html: html,
-            plainText: text,
-            inlineContentIDs: Set(message.inline.keys),
-            generation: 1,
-            index: index,
-            appearance: appearance,
-            preventTracking: model.readingPreferences().preventTracking
+    /// What a document is built from.
+    struct Source: Sendable {
+        var messageID: String
+        var html: String?
+        var text: String
+        var inlineIDs: Set<String>
+        var index: Int
+        var quote: Bool
+    }
+
+    static func document(
+        _ source: Source, preventTracking: Bool, appearance: MessageAppearance, priority: TaskPriority
+    ) async -> MessageDocument {
+        let cacheKey = MessageDocumentCache.Key(
+            messageID: source.messageID, index: source.index, htmlLength: source.html?.utf8.count ?? -1, textLength: source.text.utf8.count,
+            quote: source.quote, preventTracking: preventTracking, inlineContentIDs: source.inlineIDs, appearance: appearance
         )
-        report = document.report
-        model.setPaper(document.usesPaper, for: message.id)
-        await controller.load(ServedMessage(generation: 1, index: index, document: document, inline: message.inline, remote: key.remote))
+        return await MessageDocumentCache.shared.document(for: cacheKey, priority: priority) {
+            MessageDocument.build(
+                html: source.html, plainText: source.text, inlineContentIDs: source.inlineIDs, generation: 1, index: source.index,
+                appearance: appearance, preventTracking: preventTracking
+            )
+        }
     }
 }
 

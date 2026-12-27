@@ -33,6 +33,23 @@ final class LiveAccountAdmin: AccountAdmin {
         try await services().removeAccount(id)
     }
 
+    func mailboxSummary(for id: AccountID, includeStorage: Bool) async -> AccountMailboxSummary? {
+        guard let services = try? services() else { return nil }
+        return await services.mailboxSummary(for: id, includeStorage: includeStorage)
+    }
+
+    func mailboxUpdates(for id: AccountID) -> AsyncStream<Void> {
+        guard let services = try? services() else { return AsyncStream { $0.finish() } }
+        let updates = services.accountUpdates()
+        return AsyncStream { continuation in
+            let task = Task {
+                for await update in updates where update.changedAccounts.contains(id) { continuation.yield() }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func aliases(for id: AccountID) async -> [EmailAddress] { await (try? services())?.aliases(account: id) ?? [] }
 
     func setAliases(_ aliases: [EmailAddress], for id: AccountID) async throws {

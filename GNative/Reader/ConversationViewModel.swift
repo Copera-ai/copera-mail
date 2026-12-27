@@ -3,10 +3,25 @@ import GNCore
 import GNDesign
 import GNWeb
 import Observation
+import SwiftUI
 
 /// Where the reader gets a conversation from. SW-33 implements it over GNStore; the fixtures implement it today.
 protocol ConversationProviding: Sendable {
     func conversation(for key: ThreadKey) async throws -> ConversationContent
+    /// The last `count` messages of a conversation whose bodies are already in the local store, with their position in the full
+    /// conversation. Never goes to the network (no download of bodies, no previews): a message whose body is not local is left out.
+    /// Only used to prepare documents ahead of time.
+    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage]
+}
+
+extension ConversationProviding {
+    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] { [] }
+}
+
+/// A message read from the local store, and its index in the conversation (the index is part of its document's cache key).
+struct LocalMessage: Sendable {
+    var index: Int
+    var message: ConversationMessage
 }
 
 /// Presentation state of the conversation reader. It knows nothing about the store: it loads a
@@ -106,6 +121,18 @@ final class ConversationViewModel {
     var onIntent: (ConversationIntent) -> Void = { _ in }
     private var drafts: [ThreadKey: String] = [:]
     private var loadTask: Task<Void, Never>?
+    /// The idle-time build of the neighbours' documents; cancelled by the next selection.
+    private var prebuildTask: Task<Void, Never>?
+    /// The conversation being loaded while the previous one is still shown.
+    private(set) var pendingKey: ThreadKey?
+    private var contentCache: [ThreadKey: ConversationContent] = [:]
+    private var contentOrder: [ThreadKey] = []
+    private var heights: [String: CGFloat] = [:]
+    /// Web views of the previous conversation that are still on screen until their views go away.
+    private var retiring: [String: MessageWebController] = [:]
+    /// Signpost intervals of the conversation being shown (see `ReaderTrace`).
+    private var selectInterval: ReaderTrace.Interval?
+    private var visibleInterval: ReaderTrace.Interval?
     /// One web view per open message, created on demand and dropped when the message collapses or the thread changes.
     private var bodies: [String: MessageWebController] = [:]
     private var findCursor = 0
@@ -125,47 +152,169 @@ final class ConversationViewModel {
 
     // MARK: Loading
 
-    /// Shows a conversation (or nothing). Loading runs in the background.
+    /// How long a conversation may take before the reader shows "Loading conversation…"; until then the previous one stays.
+    static let loadingDelay: Duration = .milliseconds(250)
+    private static let cacheLimit = 6
+
+    /// Shows a conversation (or nothing). Loading runs in the background; the previous conversation stays on screen until the
+    /// new one is ready (a conversation seen before is shown at once from memory and refreshed behind the scenes).
     func show(_ key: ThreadKey?) {
-        loadTask?.cancel()
+        prebuildTask?.cancel()
         guard let key else {
+            loadTask?.cancel()
+            pendingKey = nil
             currentKey = nil
             phase = .none
             return
         }
-        guard key != currentKey || phase == .none else { return }
+        if key == pendingKey { return }
+        if key == currentKey, phase != .none {
+            // Back to the one on screen while another was loading.
+            loadTask?.cancel()
+            pendingKey = nil
+            return
+        }
+        loadTask?.cancel()
         loadTask = Task { await load(key) }
+    }
+
+    // MARK: Neighbour prebuild
+
+    /// How long a selection stays put before the neighbours are prepared, and how much is prepared per neighbour.
+    static let prebuildDelay: Duration = .milliseconds(150)
+    static let prebuildMessages = 3
+
+    /// When the selection settles, builds the documents of the next and previous conversations into the cache, so J and K open
+    /// them from memory. Local data only (see `ConversationProviding.localMessages`), low priority, and cancelled by the next
+    /// selection (a build already running finishes and still fills the cache). At most two conversations of their last three messages.
+    func prebuildNeighbours(_ keys: [ThreadKey], scheme: ColorScheme) {
+        prebuildTask?.cancel()
+        let keys = Array(keys.prefix(2))
+        guard !keys.isEmpty else { return }
+        let provider = provider
+        prebuildTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: Self.prebuildDelay)
+            for key in keys {
+                let messages = await provider.localMessages(for: key, last: Self.prebuildMessages)
+                for local in messages {
+                    guard !Task.isCancelled, let self else { return }
+                    let message = local.message
+                    let source = MessageDocumentRecipe.Source(
+                        messageID: message.id, html: message.html, text: message.plainText, inlineIDs: Set(message.inline.keys),
+                        index: local.index, quote: false
+                    )
+                    _ = await MessageDocumentRecipe.document(
+                        source, preventTracking: readingPreferences().preventTracking,
+                        appearance: MessageDocumentRecipe.appearance(scheme: scheme, darkMode: darkMode), priority: .utility
+                    )
+                }
+            }
+        }
+    }
+
+    /// A message body reported its height: the first one ends the "body visible" interval of the selection.
+    func bodyDidReport() {
+        guard let interval = visibleInterval else { return }
+        visibleInterval = nil
+        ReaderTrace.end(interval)
     }
 
     /// Loads and waits (captures and "Try Again" use it).
     func load(_ key: ThreadKey) async {
+        pendingKey = key
+        let tag = GNLog.tag(key.threadID)
+        selectInterval = ReaderTrace.begin(.select, tag: tag)
+        visibleInterval = ReaderTrace.begin(.bodyVisible, tag: tag)
+        var spinner: Task<Void, Never>?
+        if let cached = contentCache[key] {
+            commit(cached, key: key)
+        } else {
+            spinner = Task { [weak self] in
+                try? await Task.sleep(for: Self.loadingDelay)
+                guard !Task.isCancelled, let self, pendingKey == key, currentKey != key else { return }
+                beginLoading(key)
+            }
+        }
+        defer { spinner?.cancel() }
+        do {
+            let loading = ReaderTrace.begin(.load, tag: tag)
+            let content = try await provider.conversation(for: key)
+            ReaderTrace.end(loading)
+            guard !Task.isCancelled, pendingKey == key else { return }
+            pendingKey = nil
+            remember(content)
+            if case let .loaded(shown) = phase, shown.key == key {
+                refresh(with: content)
+            } else {
+                commit(content, key: key)
+            }
+        } catch {
+            guard !Task.isCancelled, pendingKey == key else { return }
+            pendingKey = nil
+            if case let .loaded(shown) = phase, shown.key == key { return }
+            contentCache[key] = nil
+            currentKey = key
+            resetViewState()
+            phase = .failed(key)
+        }
+    }
+
+    /// The reader state for a conversation that is taking long: the loading state (from here the previous one is gone).
+    private func beginLoading(_ key: ThreadKey) {
         currentKey = key
         resetViewState()
         replyText = drafts[key] ?? ""
         phase = .loading(key)
-        do {
-            let content = try await provider.conversation(for: key)
-            guard !Task.isCancelled, currentKey == key else { return }
-            open = ConversationLayout.initiallyOpen(content.messages)
-            fromAccount = key.accountID
-            aiSuggestions = nil
-            summary = .none
-            phase = .loaded(content)
-            refreshSuggestions()
-        } catch {
-            guard !Task.isCancelled, currentKey == key else { return }
-            phase = .failed(key)
-        }
+    }
+
+    /// Puts a conversation on screen in one step: view state reset, draft restored, content shown.
+    private func commit(_ content: ConversationContent, key: ThreadKey) {
+        currentKey = key
+        resetViewState()
+        replyText = drafts[key] ?? ""
+        open = ConversationLayout.initiallyOpen(content.messages)
+        fromAccount = key.accountID
+        aiSuggestions = nil
+        summary = .none
+        phase = .loaded(content)
+        if let interval = selectInterval { selectInterval = nil; ReaderTrace.end(interval) }
+        refreshSuggestions()
+        MessageWebControllerPool.shared.warm(2)
+    }
+
+    /// Fresher content of the conversation already on screen: swapped in place, keeping what the user opened and typed.
+    private func refresh(with content: ConversationContent) {
+        guard case let .loaded(shown) = phase, shown != content else { return }
+        let known = Set(shown.messages.map(\.id))
+        if content.messages.contains(where: { !known.contains($0.id) }) { open = ConversationLayout.initiallyOpen(content.messages) }
+        phase = .loaded(content)
+    }
+
+    private func remember(_ content: ConversationContent) {
+        contentCache[content.key] = content
+        contentOrder.removeAll { $0 == content.key }
+        contentOrder.append(content.key)
+        while contentOrder.count > Self.cacheLimit { contentCache[contentOrder.removeFirst()] = nil }
+    }
+
+    /// Last heights of message bodies, so a conversation opened again starts at the right size instead of growing.
+    func knownHeight(_ id: String) -> CGFloat? { heights[id] }
+
+    func rememberHeight(_ height: CGFloat, for id: String) {
+        if heights.count > 200 { heights = [:] }
+        heights[id] = height
     }
 
     func retryLoad() {
         guard let key = currentKey else { return }
         perform(.retryLoad(key))
+        phase = .loading(key)
         loadTask?.cancel()
         loadTask = Task { await load(key) }
     }
 
     private func resetViewState() {
+        for (id, controller) in bodies { retiring[id] = controller }
         bodies = [:]
         open = []
         showEarlier = false
@@ -296,6 +445,7 @@ final class ConversationViewModel {
               let index = content.messages.firstIndex(where: { $0.id == messageID }) else { return }
         content.messages[index].isStarred.toggle()
         phase = .loaded(content)
+        remember(content)
         perform(.setStarred(key, messageID: messageID, starred: content.messages[index].isStarred))
     }
 
@@ -303,6 +453,7 @@ final class ConversationViewModel {
         guard let key = currentKey, case var .loaded(content) = phase else { return }
         content.snoozedUntil = nil
         phase = .loaded(content)
+        remember(content)
         perform(.unsnooze(key))
     }
 
@@ -344,12 +495,17 @@ final class ConversationViewModel {
 
     func bodyController(for id: String) -> MessageWebController {
         if let existing = bodies[id] { return existing }
-        let controller = MessageWebController()
+        let controller = MessageWebControllerPool.shared.take()
         bodies[id] = controller
         return controller
     }
 
-    func releaseBody(for id: String) { bodies[id] = nil }
+    /// The body's view went away: its web view goes back to the pool for the next message.
+    func releaseBody(for id: String) {
+        if let controller = bodies.removeValue(forKey: id) ?? retiring.removeValue(forKey: id) {
+            MessageWebControllerPool.shared.give(controller)
+        }
+    }
 
     func toggleFind() {
         isFinding.toggle()

@@ -1,0 +1,248 @@
+{
+  "description": "OriginalSummary.parse: a raw header block to the Show Original summary. Fictitious data only (example.com, 192.0.2.x). 'date' and the 'deliveredAfter' are Unix seconds / seconds, null when unknown. Lines in 'headers' are joined with LF.",
+  "cases": [
+    {
+      "name": "full gmail headers",
+      "headers": "Delivered-To: lia@example.org\nReceived: by 2002:a05:6000:1 with SMTP id x1;\n        Sun, 27 Dec 2026 08:30:03 -0800 (PST)\nAuthentication-Results: mx.google.com;\n       dkim=pass header.i=@example.com header.s=sel1 header.b=abc123;\n       spf=pass (google.com: domain of bounce@example.com designates 192.0.2.41 as permitted sender) smtp.mailfrom=bounce@example.com;\n       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.com\nDate: Sun, 27 Dec 2026 08:30:00 -0800\nFrom: Ana Example <ana@example.com>\nTo: Lia Example <lia@example.org>\nSubject: Quarterly report\nMessage-ID: <abc.123@mail.example.com>\n\nbody",
+      "expect": {
+        "messageId": "<abc.123@mail.example.com>",
+        "date": 1798389000,
+        "deliveredAfter": 3,
+        "from": "Ana Example <ana@example.com>",
+        "to": "Lia Example <lia@example.org>",
+        "subject": "Quarterly report",
+        "spf": {
+          "verdict": "PASS",
+          "ip": "192.0.2.41",
+          "domain": "example.com"
+        },
+        "dkim": {
+          "verdict": "PASS",
+          "ip": null,
+          "domain": "example.com"
+        },
+        "dmarc": {
+          "verdict": "PASS",
+          "ip": null,
+          "domain": null
+        }
+      }
+    },
+    {
+      "name": "folded subject and recipients",
+      "headers": "Subject: A very long subject that was\n\t folded over two lines\nTo: a@example.org,\n  b@example.org\nFrom: c@example.com\nDate: Sun, 27 Dec 2026 08:30:00 +0000\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": 1798360200,
+        "deliveredAfter": null,
+        "from": "c@example.com",
+        "to": "a@example.org, b@example.org",
+        "subject": "A very long subject that was folded over two lines",
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "two authentication-results: topmost gmail wins",
+      "headers": "Authentication-Results: mx.google.com;\n       spf=softfail (google.com: domain of transitioning x@example.com does not designate 192.0.2.7 as permitted sender) smtp.mailfrom=x@example.com;\n       dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.com\nAuthentication-Results: relay.example.net; spf=pass smtp.mailfrom=y@example.net; dkim=pass header.d=example.net\nFrom: x@example.com\nDate: Sun, 27 Dec 2026 08:30:00 +0000\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": 1798360200,
+        "deliveredAfter": null,
+        "from": "x@example.com",
+        "to": null,
+        "subject": null,
+        "spf": {
+          "verdict": "SOFTFAIL",
+          "ip": "192.0.2.7",
+          "domain": "example.com"
+        },
+        "dkim": null,
+        "dmarc": {
+          "verdict": "FAIL",
+          "ip": null,
+          "domain": null
+        }
+      }
+    },
+    {
+      "name": "non-gmail authentication-results is ignored",
+      "headers": "Authentication-Results: relay.example.net; spf=pass smtp.mailfrom=y@example.net\nFrom: x@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "x@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "several dkim signatures: aligned pass wins",
+      "headers": "Authentication-Results: mx.google.com;\n       dkim=pass header.i=@mailer.example.net header.s=s1;\n       dkim=fail header.i=@other.example.org header.s=s2;\n       dkim=pass header.i=@example.com header.s=s3;\n       spf=neutral (google.com: 192.0.2.9 is neither permitted nor denied by best guess record for domain of z@example.com) smtp.mailfrom=z@example.com;\n       dmarc=pass (p=NONE) header.from=example.com\nFrom: Zed <z@example.com>\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "Zed <z@example.com>",
+        "to": null,
+        "subject": null,
+        "spf": {
+          "verdict": "NEUTRAL",
+          "ip": "192.0.2.9",
+          "domain": "example.com"
+        },
+        "dkim": {
+          "verdict": "PASS",
+          "ip": null,
+          "domain": "example.com"
+        },
+        "dmarc": {
+          "verdict": "PASS",
+          "ip": null,
+          "domain": null
+        }
+      }
+    },
+    {
+      "name": "dkim: unaligned pass beats a failure; header.d preferred",
+      "headers": "Authentication-Results: mx.google.com; dkim=fail header.i=@example.org; dkim=pass header.d=esp.example.net header.i=@esp.example.net\nFrom: q@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "q@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": {
+          "verdict": "PASS",
+          "ip": null,
+          "domain": "esp.example.net"
+        },
+        "dmarc": null
+      }
+    },
+    {
+      "name": "dkim only failures: first one",
+      "headers": "Authentication-Results: mx.google.com; dkim=fail header.i=@example.com; dkim=none\nFrom: q@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "q@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": {
+          "verdict": "FAIL",
+          "ip": null,
+          "domain": "example.com"
+        },
+        "dmarc": null
+      }
+    },
+    {
+      "name": "spf with ipv6 and none dmarc",
+      "headers": "Authentication-Results: mx.google.com; spf=pass (google.com: domain of a@example.com designates 2001:db8::1 as permitted sender) smtp.mailfrom=a@example.com; dmarc=none header.from=example.com\nFrom: a@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "a@example.com",
+        "to": null,
+        "subject": null,
+        "spf": {
+          "verdict": "PASS",
+          "ip": "2001:db8::1",
+          "domain": "example.com"
+        },
+        "dkim": null,
+        "dmarc": {
+          "verdict": "NONE",
+          "ip": null,
+          "domain": null
+        }
+      }
+    },
+    {
+      "name": "rfc 2047 subject and from",
+      "headers": "From: =?UTF-8?B?QW5hIFPDoW5jaGV6?= <ana@example.com>\nTo: lia@example.org\nSubject: =?UTF-8?Q?Caf=C3=A9_menu?= =?UTF-8?Q?_update?=\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "Ana Sánchez <ana@example.com>",
+        "to": "lia@example.org",
+        "subject": "Café menu update",
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "invalid date",
+      "headers": "Date: not a date\nReceived: by x; Sun, 27 Dec 2026 08:30:03 +0000\nFrom: a@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": "a@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "received before date: no delay",
+      "headers": "Received: by x; Sun, 27 Dec 2026 08:29:00 +0000\nDate: Sun, 27 Dec 2026 08:30:00 +0000\nFrom: a@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": 1798360200,
+        "deliveredAfter": null,
+        "from": "a@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "top received is the one used",
+      "headers": "Received: by a; Sun, 27 Dec 2026 08:31:30 +0000\nReceived: by b; Sun, 27 Dec 2026 08:30:10 +0000\nDate: Sun, 27 Dec 2026 08:30:00 +0000\nFrom: a@example.com\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": 1798360200,
+        "deliveredAfter": 90,
+        "from": "a@example.com",
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    },
+    {
+      "name": "missing headers",
+      "headers": "X-Other: 1\n\nbody",
+      "expect": {
+        "messageId": null,
+        "date": null,
+        "deliveredAfter": null,
+        "from": null,
+        "to": null,
+        "subject": null,
+        "spf": null,
+        "dkim": null,
+        "dmarc": null
+      }
+    }
+  ]
+}

@@ -22,6 +22,9 @@ internal sealed class AccountPane : PaneBase
     private RebuildHost? _signatures;
     private RebuildHost? _signIn;
     private RebuildHost? _aliases;
+    private RebuildHost? _mailbox;
+    private AccountMailboxModel? _mailboxModel;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _clock;
     private readonly AppServices? _services;
     private IReadOnlyList<EmailAddress> _aliasList = [];
     private string _aliasAddress = string.Empty;
@@ -52,6 +55,9 @@ internal sealed class AccountPane : PaneBase
         };
         _signIn = Region(SignInSection);
         parts.Add(_signIn.Root);
+        _mailbox = Region(MailboxCard);
+        parts.Add(Group("Mailbox", _mailbox.Root, "What Google says this account holds, and how much of it is on this PC."));
+        StartMailbox();
         _colour = Region(ColourCard);
         parts.Add(Group("Thread colour", _colour.Root, "The colour marks this account's conversations in the list, the rail and the composer."));
         parts.Add(Group("Where it shows", WhereItShows()));
@@ -71,6 +77,54 @@ internal sealed class AccountPane : PaneBase
         parts.Add(Group("Signature", _signatures.Root));
         _ = LoadAsync();
         return Stack([.. parts]);
+    }
+
+    /// <summary>Follows the account's counts and download. Updates arrive off the UI thread; the card is rebuilt on it.</summary>
+    private void StartMailbox()
+    {
+        var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        var model = new AccountMailboxModel(Model.Services.Accounts, Account.Id);
+        model.PropertyChanged += (_, _) => queue.TryEnqueue(() => _mailbox?.Rebuild());
+        _mailboxModel = model;
+        // The relative time moves on its own; the numbers move with the updates.
+        _clock = queue.CreateTimer();
+        _clock.Interval = TimeSpan.FromSeconds(30);
+        _clock.Tick += (_, _) => _mailbox?.Rebuild();
+        _clock.Start();
+        _ = UiTasks.RunAsync(model.FollowAsync);
+    }
+
+    public override void Close()
+    {
+        _clock?.Stop();
+        _mailboxModel?.Dispose();
+        base.Close();
+    }
+
+    private UIElement MailboxCard()
+    {
+        var text = _mailboxModel?.Text ?? new AccountMailboxText(new AccountMailboxSummary(), DateTimeOffset.UtcNow);
+        UIElement Value(string title, string value)
+        {
+            var block = Text(value, GnToken.Text2);
+            block.IsTextSelectionEnabled = true;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(block, title + ", " + value);
+            return block;
+        }
+
+        var rows = new List<UIElement>
+        {
+            Row("Messages", Value("Messages", text.Messages)),
+            Row("Inbox", Value("Inbox", text.Inbox)),
+            Row("Downloaded", Value("Downloaded", text.Downloaded)),
+        };
+        if (text.Storage is { } storage)
+        {
+            rows.Add(Row("Stored on this PC", Value("Stored on this PC", storage)));
+        }
+
+        rows.Add(Row("Last synced", Value("Last synced", text.LastSynced)));
+        return Card([.. rows]);
     }
 
     private async Task LoadAsync()

@@ -342,6 +342,7 @@ struct AccountContextMenu: View {
     let model: MainWindowModel
     let account: RailAccount
     let onUpdatePassword: () -> Void
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(account.name)
@@ -351,7 +352,7 @@ struct AccountContextMenu: View {
             model.markAllRead(label: nil, account: account.id)
         }
         Button("Sync Now") { Task { await model.refresh() } }
-        Button("Account Settings…") {}
+        Button("Account Settings…") { SettingsRouter.open(account: account.id, openWindow: openWindow) }
         Menu("Thread Colour") {
             ForEach(AccountPalette.entries) { entry in
                 Button(entry.name) { model.colors.setTint(entry.tint, for: account.id.rawValue) }

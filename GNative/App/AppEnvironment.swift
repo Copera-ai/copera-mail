@@ -27,6 +27,8 @@ final class AppEnvironment {
     private var notifications: NotificationCoordinator?
     private var keyMonitor: Any?
     private var started = false
+    /// The Banner Action the notification categories were registered with.
+    private var registeredBanner: BannerAction?
 
     init() {
         if Self.usesFixtures {
@@ -55,6 +57,12 @@ final class AppEnvironment {
         main.messageZoom = LivePreferences.zoom(for: app.appearance.textSize)
         main.shortcutSet = app.shortcuts.set
         composer.undoSeconds = app.writing.undoSend.seconds
+        // The notification's primary button follows the Banner Action; categories are registered once the services started.
+        let banner = app.notifications.bannerAction
+        if let registeredBanner, registeredBanner != banner {
+            self.registeredBanner = banner
+            SystemNotificationCenter.registerCategories(banner: banner)
+        }
     }
 
     func start() async {
@@ -73,7 +81,9 @@ final class AppEnvironment {
             let coordinator = NotificationCoordinator(services: services) { [main] intent in await main.open(intent) }
             coordinator.install()
             notifications = coordinator
-            Task { await SystemNotificationCenter().prepare() }
+            let banner = preferences.app.notifications.bannerAction
+            registeredBanner = banner
+            Task { await SystemNotificationCenter().prepare(banner: banner) }
             await main.attach(services: services)
         } catch {
             main.fail(startup: Self.explain(error))

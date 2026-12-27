@@ -123,6 +123,21 @@ import Testing
         #expect(await harness.services.unreadSummary().total == 0)
     }
 
+    @Test func markReadFromTheNotificationReadsThatThreadAndKeepsItInTheInbox() async throws {
+        let harness = try Harness()
+        let account = try await harness.add("bob@example.test", inbox: 0)
+        harness.gmail("bob@example.test").addMessage(thread: "m01", subject: "Fictitious note", body: "Nothing to see")
+        _ = await harness.services.sync(for: account.id)?.syncNow()
+        #expect(await eventually { await harness.notifications.posted.count == 1 })
+        #expect(await harness.services.unreadSummary().total == 1)
+        let note = try #require(await harness.notifications.posted.first)
+        let result = await harness.services.handleNotificationResponse(action: NotificationAction.markRead, userInfo: note.payload.userInfo)
+        #expect(result == nil)
+        #expect(await harness.services.unreadSummary().total == 0)
+        let source = await harness.services.makeDataSource()
+        #expect(await inbox(source, account.id).count == 1)
+    }
+
     @Test func theBadgeCountsUnreadInboxThreadsInTotalAndPerAccount() async throws {
         let harness = try Harness()
         let accountA = try await harness.add("alice@example.test", inbox: 3)

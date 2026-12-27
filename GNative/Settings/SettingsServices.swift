@@ -29,6 +29,11 @@ protocol AccountAdmin: AnyObject {
     func retryFailedActions() async
     func testNotification() async
     func removeAccount(_ id: AccountID) async throws
+    /// The account's mailbox numbers for its page (server totals, download in flight, last sync); `nil` when they cannot be read.
+    /// `includeStorage` also measures the cached bodies and attachments.
+    func mailboxSummary(for id: AccountID, includeStorage: Bool) async -> AccountMailboxSummary?
+    /// Fires when something about the account's mailbox moved (a count, a download batch, a sync).
+    func mailboxUpdates(for id: AccountID) -> AsyncStream<Void>
     /// The account's "Send mail as" aliases (the account's own address is not in the list).
     func aliases(for id: AccountID) async -> [EmailAddress]
     /// Replaces the account's aliases; throws `AppServicesError.invalidAlias` for an entry that is not an address.

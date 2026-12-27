@@ -3,6 +3,14 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.8
+
+- **Much faster switching between conversations (Mac)**: going back to a conversation you already opened is near-instant, opening a new one no longer blanks the reader, and heavy HTML messages open several times faster, especially in dark mode. The next and previous conversations are prepared in advance when they're already on your Mac.
+- **Show Original (Mac and Windows)**: like Gmail's — a summary with Message ID, when it was created and how long it took to arrive, From, To, Subject and the SPF, DKIM and DMARC results, plus Download Original (.eml) and Copy to clipboard above the full source. ⌥⌘U on Mac, Ctrl+Alt+U on Windows.
+- **Mark as Read as a Banner Action (Mac and Windows)**: choose Archive, Move to Trash or Mark as Read for the first button of new-mail alerts (Settings › Notifications). The Windows notification now follows this setting too.
+- **Account mailbox totals (Mac and Windows)**: each account's Settings page shows how many messages it has, Inbox unread, download progress, space used and when it last synced.
+- **Fixed (Mac)**: "Account Settings…" in an account's right-click menu now opens that account's settings.
+
 ## 0.6.7
 
 - **Cleaner notch alert (Mac)**: the new-mail alert in the notch now shows just the message; Archive (or your Banner Action), Reply and close appear when you hover it.

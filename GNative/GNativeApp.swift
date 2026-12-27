@@ -50,7 +50,7 @@ struct GNativeApp: App {
         .defaultSize(width: 760, height: 860)
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
-        WindowGroup("Raw Source", id: RawSourceView.windowID, for: RawSourceID.self) { $id in
+        WindowGroup("Show Original", id: RawSourceView.windowID, for: RawSourceID.self) { $id in
             if let id { RawSourceView(model: model, id: id) }
         }
         .defaultSize(width: 760, height: 640)

@@ -473,21 +473,23 @@ public sealed partial class MainWindow
     /// <summary>Opens Settings (Ctrl+,); "Account Settings…" passes the account first.</summary>
     private void OpenSettings(AccountScope? scope, AppPane? pane = null)
     {
-        if (_live is not { } live)
+        if (_live is null && !_options.Fixtures)
         {
             _shell?.Integration.ShowNotice("Settings", "Settings need a signed-in app; start without --fixtures.");
             return;
         }
 
-        _settingsModel ??= new SettingsModel(
-            live.Preferences,
-            live.Colors,
-            live.Settings with { System = new WindowsSystemSettings(), Updates = _updates },
-            () => ViewModel.RailAccounts)
-        {
-            Version = Version,
-            OnAddAccount = ViewModel.RequestAddAccount,
-        };
+        _settingsModel ??= _live is { } live
+            ? new SettingsModel(
+                live.Preferences,
+                live.Colors,
+                live.Settings with { System = new WindowsSystemSettings(), Updates = _updates },
+                () => ViewModel.RailAccounts)
+            {
+                Version = Version,
+                OnAddAccount = ViewModel.RequestAddAccount,
+            }
+            : FixtureSettingsModel();
         if (scope is { } chosen)
         {
             _settingsModel.Show(chosen);
@@ -503,7 +505,7 @@ public sealed partial class MainWindow
             _settingsWindow = new SettingsWindow(
                 _settingsModel,
                 ApplyThemePreference,
-                live.Services,
+                _live?.Services,
                 _options.Theme is { } forced ? (forced == GnTheme.Dark ? ElementTheme.Dark : ElementTheme.Light) : null);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
@@ -511,10 +513,34 @@ public sealed partial class MainWindow
         _settingsWindow.Show();
     }
 
+    /// <summary>Settings over fictitious data, for the screenshots of <c>--fixtures</c>: nothing is read from or written to the real preferences.</summary>
+    private SettingsModel FixtureSettingsModel()
+    {
+        var backend = new GNative.Core.Preferences.MemoryPreferencesBackend();
+        return new SettingsModel(
+            new GNative.Core.Preferences.PreferencesStore(backend),
+            new AccountColorStore(backend, new Random(7)),
+            new SettingsServices(new FixtureSettingsLibrary(true), new FixtureAccountAdmin(), new FixtureAiSettings(), new WindowsSystemSettings(), _updates),
+            () => ViewModel.RailAccounts)
+        {
+            Version = Version,
+        };
+    }
+
     // First run
 
     private void OnLiveLoaded()
     {
+        if (_options.ShowOriginal)
+        {
+            OpenFixtureOriginal();
+        }
+
+        if (_options.AccountSettings && ViewModel.RailAccounts is [{ } first, ..])
+        {
+            OpenSettings(AccountScope.ForAccount(first.Id));
+        }
+
         if (_live is not { } live || _options.Fixtures)
         {
             return;

@@ -53,7 +53,35 @@ public enum UndoSendDelay: Int, Codable, CaseIterable, Sendable {
 
 public enum SelectionQuoting: String, Codable, CaseIterable, Sendable { case askMe, entireMessage, selectedText }
 
-public enum BannerAction: String, Codable, CaseIterable, Sendable { case archive, trash }
+public enum BannerAction: String, Codable, CaseIterable, Sendable {
+    case archive, trash, markRead
+
+    /// The primary button of a new-mail banner (the system notification and the notch island).
+    public var title: String {
+        switch self {
+        case .archive: "Archive"
+        case .trash: "Trash"
+        case .markRead: "Mark as Read"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .archive: "archivebox"
+        case .trash: "trash"
+        case .markRead: "envelope.open"
+        }
+    }
+
+    /// Shown for a moment once the action ran.
+    public var confirmation: String {
+        switch self {
+        case .archive: "Archived"
+        case .trash: "Moved to Trash"
+        case .markRead: "Marked as read"
+        }
+    }
+}
 
 public enum NotificationSound: String, Codable, CaseIterable, Sendable { case standard, none }
 

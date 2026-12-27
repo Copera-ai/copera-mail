@@ -1,4 +1,5 @@
 import AppKit
+import GNCore
 import WebKit
 
 /// A `WKWebView` that hands the wheel to its parent: each message body is as tall as its content and lives inside the
@@ -34,6 +35,9 @@ public final class MessageWebController: NSObject {
 
     private let handler = MessageSchemeHandler()
     private var loadToken = 0
+    private var loading: ReaderTrace.Interval?
+    /// Heights from a page that is not the current message (a recycled view's old or blank page) are ignored.
+    private var awaitingCommit = true
     private static let world = WKContentWorld.world(name: "gn-app")
     private static let heightMessage = "gnHeight"
 
@@ -91,6 +95,7 @@ public final class MessageWebController: NSObject {
     public func load(_ served: ServedMessage) async {
         loadToken += 1
         let token = loadToken
+        awaitingCommit = true
         var compiled: [WKContentRuleList] = []
         for entry in ContentRules.lists(for: served.remote) {
             if let list = await ContentRuleCache.list(id: entry.id, json: entry.json) { compiled.append(list) }
@@ -101,7 +106,10 @@ public final class MessageWebController: NSObject {
         for list in compiled { controller.add(list) }
         handler.served = served
         let url = GNScheme.messageURL(generation: served.generation, index: served.index, revision: token)
-        if let url = URL(string: url) { webView.load(URLRequest(url: url)) }
+        if let url = URL(string: url) {
+            loading = ReaderTrace.begin(.webLoad, tag: GNLog.tag(String(served.index)))
+            webView.load(URLRequest(url: url))
+        }
     }
 
     /// Finds `text` in this message and selects it; `false` when there is no match.
@@ -113,7 +121,28 @@ public final class MessageWebController: NSObject {
         return await (try? webView.find(text, configuration: configuration))?.matchFound ?? false
     }
 
-    fileprivate func heightChanged(_ value: CGFloat) { onHeight?(value) }
+    fileprivate func navigationEnded() {
+        guard let interval = loading else { return }
+        loading = nil
+        ReaderTrace.end(interval)
+    }
+
+    /// Makes the view ready for another message: listeners off, zoom reset and the old page replaced by a blank one.
+    public func recycle() {
+        loadToken += 1
+        loading = nil
+        awaitingCommit = true
+        onHeight = nil
+        onMailto = { _ in }
+        webView.pageZoom = 1
+        handler.served = nil
+        if let blank = URL(string: "about:blank") { webView.load(URLRequest(url: blank)) }
+    }
+
+    fileprivate func heightChanged(_ value: CGFloat) {
+        guard !awaitingCommit else { return }
+        onHeight?(value)
+    }
 
     private func perform(_ decision: NavigationDecision) {
         switch decision {
@@ -125,6 +154,14 @@ public final class MessageWebController: NSObject {
 }
 
 extension MessageWebController: WKNavigationDelegate {
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView.url?.scheme == GNScheme.name { awaitingCommit = false }
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { navigationEnded() }
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { navigationEnded() }
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { navigationEnded() }
+
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         let kind: NavigationKind = switch navigationAction.navigationType {
         case .linkActivated: .linkActivated

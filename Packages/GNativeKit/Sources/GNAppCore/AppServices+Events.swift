@@ -109,7 +109,7 @@ extension AppServices {
         await configuration.notificationCenter.remove(ids: stale)
     }
 
-    /// A click or an action button on a mail notification. Archive, Trash and Copy Code act and return `nil`; a plain click returns
+    /// A click or an action button on a mail notification. Archive, Trash, Mark as Read and Copy Code act and return `nil`; a plain click returns
     /// the intent to navigate to (that account, that thread), never a unified view.
     public func handleNotificationResponse(action: String, userInfo: [AnyHashable: Any]) async -> NavigationIntent? {
         guard let payload = NotificationPayload(userInfo: userInfo), account(payload.accountID) != nil else { return nil }
@@ -120,6 +120,10 @@ extension AppServices {
             return nil
         case NotificationAction.trash:
             _ = try? await sync(for: payload.accountID)?.trash([thread])
+            return nil
+        case NotificationAction.markRead:
+            // The whole thread, by account + thread; it stays in the Inbox.
+            _ = try? await sync(for: payload.accountID)?.markRead([thread])
             return nil
         case NotificationAction.copyCode:
             if let messages = try? await store.messages(accountID: payload.accountID, threadID: thread), let last = messages.last,
