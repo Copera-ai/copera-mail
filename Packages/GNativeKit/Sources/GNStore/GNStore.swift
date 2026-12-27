@@ -41,9 +41,9 @@ public final class MailStore: Sendable {
         if removesBlobDirectoryOnDeinit { try? FileManager.default.removeItem(at: blobDirectory) }
     }
 
-    /// Default location: `~/Library/Application Support/Copera Mail/mail.sqlite`.
+    /// Default location: `~/Library/Application Support/Copera Mail/mail.sqlite` (`Copera Mail Dev` in the Debug build, see `AppIdentity`).
     public static var defaultDatabaseURL: URL {
-        URL.applicationSupportDirectory.appending(path: "Copera Mail", directoryHint: .isDirectory)
+        AppIdentity.current.dataDirectory
             .appending(path: "mail.sqlite", directoryHint: .notDirectory)
     }
 

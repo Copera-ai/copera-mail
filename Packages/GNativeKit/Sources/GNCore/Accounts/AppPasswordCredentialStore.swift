@@ -26,7 +26,7 @@ public enum AppPasswordCredential {
     public static let formatVersion = 2
     public static let kind = "appPassword"
     /// The Keychain service shared by all accounts (contract: do not change).
-    public static let keychainService = "ai.copera.mail"
+    public static var keychainService: String { AppIdentity.current.keychainService }
 
     /// Account key: the e-mail without surrounding spaces, in lower case.
     public static func normalizedEmail(_ email: String) -> String {

@@ -192,7 +192,9 @@ final class SystemIntegration {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self else { return }
-            island.present(CodeHUDPreview.mailContent, stay: preferences.app.notifications.notchMailDuration.duration)
+            island.present(
+                CodeHUDPreview.mailContent(action: preferences.app.notifications.bannerAction), stay: preferences.app.notifications.notchMailDuration.duration
+            )
         }
     }
     #endif
@@ -214,20 +216,6 @@ final class SystemIntegration {
         case .code: return HUDContent(kind: .code(arrival.displayCode ?? ""), source: source, tint: tint, symbol: "number", logoURL: logo)
         case let .link(url): return HUDContent(kind: .link(url), source: source, tint: tint, symbol: "doc.text", logoURL: logo)
         }
-    }
-
-    /// A new message for the island (Settings › Notifications › "Show new mail in"). Clicking it opens that account's thread.
-    func presentMail(_ item: MailIslandItem) {
-        guard focus.isVisible(item.accountID) else { return }
-        if item.playsSound { NotificationSoundPlayer.play() }
-        // Over a full-screen app the notch is hidden, and the island would sit on top of the app's content.
-        guard !FullScreenProbe.frontmostAppIsFullScreen() else { return }
-        let content = HUDContent(
-            kind: .mail(subject: item.subject.isEmpty ? "(no subject)" : item.subject, snippet: item.snippet),
-            source: item.sender, tint: main.tintFor(item.accountID), symbol: "envelope"
-        )
-        let intent = item.payload.intent
-        island.present(content, stay: preferences.app.notifications.notchMailDuration.duration) { [weak self] in Task { await self?.main.open(intent) } }
     }
 
     /// "Sent late": a scheduled or queued message left later than planned (the Mac was off or asleep).
@@ -477,4 +465,48 @@ final class SystemIntegration {
         (.support, "https://github.com/Copera-ai/copera-mail/issues"),
         (.acknowledgements, "https://github.com/Copera-ai/copera-mail/blob/main/LICENSE"),
     ]
+}
+
+extension SystemIntegration {
+    /// A new message for the island (Settings › Notifications › "Show new mail in"). Clicking it opens that account's thread.
+    func presentMail(_ item: MailIslandItem) {
+        guard focus.isVisible(item.accountID) else { return }
+        if item.playsSound { NotificationSoundPlayer.play() }
+        // Over a full-screen app the notch is hidden, and the island would sit on top of the app's content.
+        guard !FullScreenProbe.frontmostAppIsFullScreen() else { return }
+        let banner = preferences.app.notifications.bannerAction
+        let content = HUDContent.newMail(
+            sender: item.sender, subject: item.subject.isEmpty ? "(no subject)" : item.subject, snippet: item.snippet,
+            tint: main.tintFor(item.accountID), action: banner
+        ).inAccount(main.account(item.accountID)?.name ?? "")
+        let intent = item.payload.intent
+        let userInfo = item.payload.userInfo
+        let actions = MailActions(
+            // The same path as the system notification's Archive / Trash, by account + mailbox + thread.
+            banner: { [weak self] in
+                Task {
+                    let info: [AnyHashable: Any] = userInfo
+                    _ = await self?.main.services?.handleNotificationResponse(action: banner.notificationAction, userInfo: info)
+                }
+            },
+            reply: { [weak self] in Task { await self?.replyFromIsland(intent) } }
+        )
+        island.present(
+            content, stay: preferences.app.notifications.notchMailDuration.duration, action: { [weak self] in Task { await self?.main.open(intent) } },
+            mail: actions
+        )
+    }
+
+    /// Reply on the island: opens the thread, waits for the reader to load it and starts the reply composer.
+    private func replyFromIsland(_ intent: NavigationIntent) async {
+        await main.open(intent)
+        for _ in 0..<30 {
+            if let conversation = main.activeConversation, conversation.currentKey?.threadID == intent.thread,
+               let id = conversation.content?.messages.last?.id {
+                conversation.reply(to: id, all: false)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
 }

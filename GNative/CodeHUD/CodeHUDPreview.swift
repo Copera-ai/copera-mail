@@ -29,9 +29,9 @@ final class CodeHUDPreview {
 
     /// Settings › Notifications › Preview: shows what real mail would do for the chosen delivery. The island for the notch, a real
     /// notification (fictional text, same category and sound as mail) through Notification Center for the system; nothing for None.
-    func previewMail(delivery: NotificationDelivery, stay: DisplayDuration, sound: Bool) {
+    func previewMail(delivery: NotificationDelivery, stay: DisplayDuration, sound: Bool, action: BannerAction) {
         if delivery.showsInNotch {
-            showMailIsland(stay: stay)
+            showMailIsland(stay: stay, action: action)
         } else {
             dismiss()
         }
@@ -40,7 +40,7 @@ final class CodeHUDPreview {
             let granted = await SystemNotificationCenter().prepare()
             self?.notificationsDenied = !granted
             guard granted else { return }
-            let content = Self.mailContent
+            let content = Self.mailContent(action: action)
             guard case let .mail(subject, snippet) = content.kind else { return }
             // The same content shape as real mail (category and sound); its payload names no account, so a click opens nothing.
             let note = UNMutableNotificationContent()
@@ -73,16 +73,20 @@ final class CodeHUDPreview {
         island.present(Self.content, stay: stay.duration)
     }
 
-    static let mailContent = HUDContent(
-        kind: .mail(subject: "Q1 roadmap: your cut by Tuesday", snippet: "Could you send your section before the planning call? I will merge it Wednesday."),
-        source: "Tomás Rey", tint: AccountPalette.entries[8].tint, symbol: "envelope"
-    )
+    /// The made-up message of the previews, with the Banner Action the user chose.
+    static func mailContent(action: BannerAction) -> HUDContent {
+        HUDContent.newMail(
+            sender: "Tomás Rey", subject: "Q1 roadmap: your cut by Tuesday",
+            snippet: "Could you send your section before the planning call? I will merge it Wednesday.",
+            tint: AccountPalette.entries[8].tint, action: action
+        ).inAccount("Nodo")
+    }
 
-    /// The notch island with a made-up message (Settings › Notifications › Preview). A click opens nothing.
-    func showMailIsland(stay: DisplayDuration) {
+    /// The notch island with a made-up message (Settings › Notifications › Preview). Its buttons touch no mail.
+    func showMailIsland(stay: DisplayDuration, action: BannerAction) {
         controller.dismiss()
         island.dismissAll()
-        island.present(Self.mailContent, stay: stay.duration)
+        island.present(Self.mailContent(action: action), stay: stay.duration, mail: MailActions(banner: {}, reply: {}))
     }
 
     func dismiss() {

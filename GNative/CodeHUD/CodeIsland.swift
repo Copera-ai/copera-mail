@@ -24,31 +24,37 @@ struct CodeIslandGeometry: Equatable {
 
     static let notchContentHeight: CGFloat = 70
     static let notchWidth: CGFloat = 380
+    /// A new-message card: avatar and text, then the account and the buttons.
+    static let mailContentHeight: CGFloat = 124
+    static let mailWidth: CGFloat = 430
     static let pillSize = CGSize(width: 360, height: 72)
     static let pillGap: CGFloat = 8
 
     /// `safeAreaTop`, `leftArea` and `rightArea` are `NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`.
-    static func make(screenFrame: CGRect, visibleFrame: CGRect, safeAreaTop: CGFloat, leftArea: CGRect?, rightArea: CGRect?) -> CodeIslandGeometry {
+    static func make(
+        screenFrame: CGRect, visibleFrame: CGRect, safeAreaTop: CGFloat, leftArea: CGRect?, rightArea: CGRect?, mail: Bool = false
+    ) -> CodeIslandGeometry {
         if safeAreaTop > 0, let leftArea, let rightArea, rightArea.minX > leftArea.maxX {
             let housing = CGSize(width: rightArea.minX - leftArea.maxX, height: safeAreaTop)
-            let size = CGSize(width: max(notchWidth, housing.width + 120), height: housing.height + notchContentHeight)
+            let size = CGSize(
+                width: max(mail ? mailWidth : notchWidth, housing.width + 120), height: housing.height + (mail ? mailContentHeight : notchContentHeight)
+            )
             let midX = (leftArea.maxX + rightArea.minX) / 2
             let frame = CGRect(x: midX - size.width / 2, y: screenFrame.maxY - size.height, width: size.width, height: size.height)
             return CodeIslandGeometry(style: .notch, panelFrame: frame, collapsedSize: housing)
         }
-        let frame = CGRect(
-            x: screenFrame.midX - pillSize.width / 2, y: visibleFrame.maxY - pillSize.height - pillGap, width: pillSize.width, height: pillSize.height
-        )
+        let pill = mail ? CGSize(width: mailWidth, height: mailContentHeight) : pillSize
+        let frame = CGRect(x: screenFrame.midX - pill.width / 2, y: visibleFrame.maxY - pill.height - pillGap, width: pill.width, height: pill.height)
         return CodeIslandGeometry(style: .pill, panelFrame: frame, collapsedSize: CGSize(width: 150, height: 30))
     }
 
     /// The notch lives on the screen that carries the menu bar.
     @MainActor
-    static func current(forcePill: Bool = false) -> CodeIslandGeometry? {
+    static func current(forcePill: Bool = false, mail: Bool = false) -> CodeIslandGeometry? {
         guard let screen = NSScreen.screens.first else { return nil }
         return make(
             screenFrame: screen.frame, visibleFrame: screen.visibleFrame, safeAreaTop: forcePill ? 0 : screen.safeAreaInsets.top,
-            leftArea: forcePill ? nil : screen.auxiliaryTopLeftArea, rightArea: forcePill ? nil : screen.auxiliaryTopRightArea
+            leftArea: forcePill ? nil : screen.auxiliaryTopLeftArea, rightArea: forcePill ? nil : screen.auxiliaryTopRightArea, mail: mail
         )
     }
 }
@@ -72,6 +78,12 @@ enum FullScreenProbe {
     }
 }
 
+/// What a message's buttons do; the app wires them to the same paths as the system notification's actions.
+struct MailActions {
+    var banner: @MainActor () -> Void
+    var reply: @MainActor () -> Void
+}
+
 /// What the island view shows and what the buttons do. Owned by the controller.
 @MainActor
 @Observable
@@ -84,6 +96,13 @@ final class CodeIslandModel {
     var copied = false
     /// Codes waiting behind this one.
     var queued = 0
+    /// Messages that replaced the one on screen ("+2").
+    var extra = 0
+    /// The Banner Action ran: the card says so ("Archived").
+    var confirmation: String?
+    @ObservationIgnored var onBanner: () -> Void = {}
+    @ObservationIgnored var onReply: () -> Void = {}
+    @ObservationIgnored var onClose: () -> Void = {}
     /// Reduce Motion: the shape fades instead of growing.
     var reduceMotion = false
     @ObservationIgnored var onPrimary: () -> Void = {}
@@ -118,13 +137,16 @@ final class CodeIslandPanel: NSPanel {
 final class CodeIslandController {
     struct Item {
         var content: HUDContent
-        /// Copies the code or opens the link.
+        /// Copies the code or opens the link; for a message, opens its thread.
         var action: (@MainActor () -> Void)?
+        /// A message's Banner Action and Reply (the island closes after either).
+        var mail: MailActions?
         /// How long it stays; `nil` until the user dismisses it.
         var stay: Duration?
     }
 
     private static let copiedStay: Duration = .milliseconds(1400)
+
     private static let minimumLeft: Duration = .seconds(2)
 
     let model = CodeIslandModel()
@@ -155,9 +177,12 @@ final class CodeIslandController {
     }
 
     /// Shows the code now, or after the ones already on screen. `stay` is how long it stays; `nil` until dismissed.
-    func present(_ content: HUDContent, stay: Duration?, action: (@MainActor () -> Void)? = nil) {
-        let item = Item(content: content, action: action, stay: stay)
-        if current == nil {
+    func present(_ content: HUDContent, stay: Duration?, action: (@MainActor () -> Void)? = nil, mail: MailActions? = nil) {
+        let item = Item(content: content, action: action, mail: mail, stay: stay)
+        if let shown = current, Self.isMail(content), Self.isMail(shown.content), panel != nil {
+            // The newest message replaces the one on screen; the card counts the ones it replaced.
+            replaceCurrent(with: item)
+        } else if current == nil {
             show(item)
         } else {
             // Codes are time-sensitive: they go ahead of the mail that waits, and behind the codes already waiting.
@@ -172,6 +197,16 @@ final class CodeIslandController {
         }
     }
 
+    private func replaceCurrent(with item: Item) {
+        current = item
+        untilDismissed = item.stay == nil
+        remaining = item.stay ?? .zero
+        model.extra += 1
+        model.confirmation = nil
+        model.content = item.content
+        if !hovering { startTimer() }
+    }
+
     func dismiss() {
         guard panel != nil else { return }
         timer?.cancel()
@@ -181,6 +216,8 @@ final class CodeIslandController {
         current = nil
         model.expanded = false
         model.copied = false
+        model.confirmation = nil
+        model.extra = 0
         transition?.cancel()
         let closing: Duration = .milliseconds(model.reduceMotion ? 180 : 320)
         transition = Task { [weak self] in
@@ -208,7 +245,7 @@ final class CodeIslandController {
     }
 
     private func show(_ item: Item) {
-        guard let geometry = CodeIslandGeometry.current(forcePill: forcePill) else {
+        guard let geometry = CodeIslandGeometry.current(forcePill: forcePill, mail: Self.isMail(item.content)) else {
             islandLog.error("No screen to show a login code on")
             return
         }
@@ -222,6 +259,11 @@ final class CodeIslandController {
         model.expanded = false
         model.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         model.onPrimary = { [weak self] in self?.primary() }
+        model.onBanner = { [weak self] in self?.bannerPressed() }
+        model.onReply = { [weak self] in self?.replyPressed() }
+        model.onClose = { [weak self] in self?.dismiss() }
+        model.confirmation = nil
+        model.extra = 0
         model.onHover = { [weak self] inside in self?.setHovering(inside) }
 
         let host = NSHostingView(rootView: CodeIslandView(model: model))
@@ -232,11 +274,12 @@ final class CodeIslandController {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
+        // `isFloatingPanel` resets the level to .floating, so it comes first: the level below is what keeps the island above the menu bar.
         // Above the menu bar, so it can cover the notch area, and over full-screen spaces' own windows.
+        panel.isFloatingPanel = true
         panel.level = .statusBar + 1
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.isFloatingPanel = true
         // A code must never show in a screen recording or a screen share. Only a debug build started for screenshots lifts this.
         panel.sharingType = capturable ? .readOnly : .none
         // The notch is black hardware: that surface is dark in every theme. The pill follows the theme.
@@ -258,6 +301,23 @@ final class CodeIslandController {
     }
 
     // MARK: Actions
+
+    /// The Banner Action: it runs, the card confirms for a moment and leaves.
+    private func bannerPressed() {
+        guard let item = current, model.confirmation == nil else { return }
+        item.mail?.banner()
+        model.confirmation = item.content.mail?.confirmation ?? "Done"
+        timer?.cancel()
+        untilDismissed = false
+        remaining = Self.copiedStay
+        if !hovering { startTimer() }
+    }
+
+    private func replyPressed() {
+        guard let item = current else { return }
+        item.mail?.reply()
+        dismiss()
+    }
 
     private func primary() {
         guard let item = current else { return }
@@ -384,6 +444,18 @@ struct CodeIslandContent: View {
     let model: CodeIslandModel
 
     var body: some View {
+        if model.isMail {
+            MailIslandCard(
+                content: model.content, extra: model.extra, confirmation: model.confirmation,
+                gap: model.geometry.style == .notch ? .black : GNToken.bgRaised.color,
+                onOpen: model.onPrimary, onBanner: model.onBanner, onReply: model.onReply, onClose: model.onClose
+            )
+        } else {
+            codeRow
+        }
+    }
+
+    private var codeRow: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: model.isMail ? 2 : 3) {
                 HStack(spacing: 6) {

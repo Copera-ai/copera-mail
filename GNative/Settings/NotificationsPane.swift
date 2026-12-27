@@ -44,8 +44,17 @@ struct NotificationsPane: View {
                     }
                 }
             } trailing: {
-                SettingsGroup(title: "A banner with these settings", footnote: "The first button is the Banner Action.") {
-                    PreviewPanel { BannerPreview(action: model.preferences.app.notifications.bannerAction) }
+                let notifications = model.preferences.app.notifications
+                let notch = notifications.delivery.showsInNotch
+                SettingsGroup(
+                    title: notch ? "New mail with these settings" : "A banner with these settings", footnote: "The first button is the Banner Action."
+                ) {
+                    PreviewPanel {
+                        VStack(spacing: GNSpacing.m) {
+                            if notch { NotchCardPreview(content: CodeHUDPreview.mailContent(action: notifications.bannerAction)) }
+                            if notifications.delivery.showsInSystem || !notch { BannerPreview(action: notifications.bannerAction) }
+                        }
+                    }
                 }
             }
             SettingsGroup(title: "Accounts") {
@@ -64,7 +73,10 @@ struct NotificationsPane: View {
             GNPopup(selection: model.binding(\.notifications.delivery), options: DeliveryOptions.global)
             Button("Preview") {
                 let notifications = model.preferences.app.notifications
-                preview.previewMail(delivery: notifications.delivery, stay: notifications.notchMailDuration, sound: notifications.sound == .standard)
+                preview.previewMail(
+                    delivery: notifications.delivery, stay: notifications.notchMailDuration, sound: notifications.sound == .standard,
+                    action: notifications.bannerAction
+                )
             }
             .buttonStyle(GNSecondaryButtonStyle())
             .disabled(model.preferences.app.notifications.delivery == .none)

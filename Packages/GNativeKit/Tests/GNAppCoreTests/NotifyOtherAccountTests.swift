@@ -1,5 +1,5 @@
 import Foundation
-import GNAppCore
+@testable import GNAppCore
 import GNCore
 import GNStore
 import Testing
@@ -12,12 +12,19 @@ import Testing
         let harness = try Harness()
         let accountA = try await harness.add("alice@example.test", inbox: 3)
         let accountB = try await harness.add("bob@example.test", inbox: 2)
+        // Wait for each account's first cycle to finish (STATUS counts, then the "synced" status).
+        for id in [accountA.id, accountB.id] {
+            _ = await eventually { await harness.services.lastSync[id] != nil }
+        }
         let source = await harness.services.makeDataSource()
         let log = UpdateLog(source.updates())
         let inboxA = ThreadQuery(scope: .account(accountA.id), mailbox: .system(.inbox))
         let before = await source.threads(for: inboxA)
         #expect(before.count == 3)
         #expect(before.allSatisfy { $0.key.accountID == accountA.id })
+        // The hub coalesces within 80 ms and the download's last progress event trails the "synced" status, so let the first sync's
+        // updates (A's and B's) flush completely before the window starts: otherwise one lands inside it, merged with B's update.
+        try await Task.sleep(for: .milliseconds(300))
         await log.clear()
 
         harness.gmail("bob@example.test").addMessage(thread: "b01", subject: "Fictitious hello", from: "dana@example.test")

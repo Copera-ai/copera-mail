@@ -82,26 +82,36 @@ targets:
           fi
     settings:
       base:
-        PRODUCT_NAME: Copera Mail
         PRODUCT_MODULE_NAME: GNative
-        PRODUCT_BUNDLE_IDENTIFIER: ai.copera.mail
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         COMBINE_HIDPI_IMAGES: "YES"
         ENABLE_PREVIEWS: "YES"
+      configs:
+        # Release is the shipped app; its identifiers are stable contracts (see CLAUDE.md).
+        Release:
+          PRODUCT_NAME: Copera Mail
+          PRODUCT_BUNDLE_IDENTIFIER: ai.copera.mail
+          GN_SPARKLE_FEED_URL: https://github.com/Copera-ai/copera-mail/releases/latest/download/appcast.xml
+        # Debug is a different app ("Copera Mail Dev"): own bundle id, so own data folder, Keychain
+        # services and defaults (GNCore AppIdentity reads the bundle id). Sparkle is off.
+        Debug:
+          PRODUCT_NAME: Copera Mail Dev
+          PRODUCT_BUNDLE_IDENTIFIER: ai.copera.mail.debug
+          GN_SPARKLE_FEED_URL: ""
     info:
       path: GNative/Info.plist
       properties:
-        CFBundleDisplayName: Copera Mail
+        CFBundleDisplayName: $(PRODUCT_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
-          - CFBundleURLName: ai.copera.mail.mailto
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).mailto
             CFBundleURLSchemes:
               - mailto
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: © Copera
-        SUFeedURL: https://github.com/Copera-ai/copera-mail/releases/latest/download/appcast.xml
+        SUFeedURL: $(GN_SPARKLE_FEED_URL)
         # EdDSA public key; the private key lives in the login keychain (`make sparkle-key`).
         SUPublicEDKey: 5f7iWPZDUcmowXPI9SfxKVEvZ1Ks/wz5AJ1a1M+3S+Y=
         SUEnableAutomaticChecks: true

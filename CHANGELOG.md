@@ -3,6 +3,10 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.6
+
+- **New mail in the notch (Mac), fixed and redesigned**: the notch alert was hidden under the menu bar and showed as a plain black shape. It now drops down from the notch with the sender, subject, a line of the message and the account, plus your Banner Action (Archive or Move to Trash), Reply and close buttons. Several new messages show "+N". Settings › Notifications previews exactly this alert.
+
 ## 0.6.5
 
 - **Real mailbox counts (Windows)**: the sidebar shows the exact unread number from Gmail (for example 1,284) instead of "99+", the list header shows how many messages and unread a mailbox has, and the status line shows "Downloading mail… 4,200 of 22,000" while your mail is being fetched.

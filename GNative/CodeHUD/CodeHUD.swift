@@ -1,4 +1,5 @@
 import AppKit
+import GNAppCore
 import GNCore
 import GNDesign
 import SwiftUI
@@ -20,6 +21,51 @@ struct HUDContent: Equatable {
     var symbol: String
     /// The sender's logo from the avatar cache; the symbol shows when there is none.
     var logoURL: URL?
+    /// Only for `.mail`: what the notch card adds to the sender, subject and snippet.
+    var mail: MailCard?
+}
+
+/// The extra facts of a new-message card: the avatar initials, the account, the time and the Banner Action button.
+struct MailCard: Equatable {
+    var initials: String
+    var accountName: String
+    var timeText: String
+    var bannerTitle: String
+    var bannerSymbol: String
+    /// Shown for a moment once the Banner Action ran ("Archived").
+    var confirmation: String
+}
+
+extension BannerAction {
+    var islandTitle: String { self == .archive ? "Archive" : "Trash" }
+    var islandSymbol: String { self == .archive ? "archivebox" : "trash" }
+    var islandConfirmation: String { self == .archive ? "Archived" : "Moved to Trash" }
+    /// The id the system notification's action uses, so the island runs the same code path.
+    var notificationAction: String { self == .archive ? NotificationAction.archive : NotificationAction.trash }
+}
+
+extension HUDContent {
+    /// The account the message is for, named on the card.
+    func inAccount(_ name: String) -> HUDContent {
+        var copy = self
+        copy.mail?.accountName = name
+        return copy
+    }
+
+    /// A new message for the island or its Settings preview.
+    static func newMail(
+        sender: String, subject: String, snippet: String, tint: AccountTint, action: BannerAction
+    ) -> HUDContent {
+        let words = sender.split(separator: " ").prefix(2).compactMap(\.first)
+        let initials = words.isEmpty ? "?" : String(words).uppercased()
+        return HUDContent(
+            kind: .mail(subject: subject, snippet: snippet), source: sender, tint: tint, symbol: "envelope",
+            mail: MailCard(
+                initials: initials, accountName: "", timeText: "now", bannerTitle: action.islandTitle, bannerSymbol: action.islandSymbol,
+                confirmation: action.islandConfirmation
+            )
+        )
+    }
 }
 
 /// The sign-in HUD: a 360 pt card on the screen of the active window (bottom center by default, see `CodeHUDPosition`), over other

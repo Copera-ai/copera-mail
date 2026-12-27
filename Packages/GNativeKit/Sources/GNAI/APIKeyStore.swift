@@ -1,4 +1,5 @@
 import Foundation
+import GNCore
 import os
 import Security
 
@@ -15,7 +16,7 @@ public protocol APIKeyStore: Sendable {
 /// The macOS Keychain: service `ai.copera.mail.ai`, one generic password item per provider (account = provider id).
 public struct KeychainAPIKeyStore: APIKeyStore {
     /// The Keychain service: one item per provider.
-    public static let service = "ai.copera.mail.ai"
+    public static var service: String { AppIdentity.current.aiKeychainService }
 
     private let service: String
 

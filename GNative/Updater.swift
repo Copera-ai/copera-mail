@@ -46,7 +46,9 @@ final class Updater {
     }
 
     static func isConfigured(bundle: Bundle) -> Bool {
-        guard let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+        // The Debug build ("Copera Mail Dev") never updates itself: it would replace a development build with a release.
+        guard !AppIdentity.current.isDebug,
+              let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String,
               let url = URL(string: feed), url.scheme == "https",
               let key = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
               !key.isEmpty
