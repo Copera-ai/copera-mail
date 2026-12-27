@@ -3,6 +3,10 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.1
+
+- **New notification sound**: new-mail notifications now play Copera Mail's own sound instead of the system default.
+
 ## 0.6.0
 
 - **gnative is now Copera Mail**: new name, new icon, same app. It installs as a separate app ("Copera Mail") with its own data, so add your inboxes again with an App Password. gnative is no longer maintained.

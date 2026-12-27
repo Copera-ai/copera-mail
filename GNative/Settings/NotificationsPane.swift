@@ -57,12 +57,14 @@ struct NotificationsPane: View {
     }
 }
 
-/// Plays the new-mail sound (the system "Glass" sound is the default one).
+/// Plays the new-mail sound (the bundled `copera-mail.caf`).
 @MainActor
 enum NotificationSoundPlayer {
     static func preview(_ sound: NotificationSound) {
         guard sound == .standard else { return }
-        NSSound(named: "Glass")?.play()
+        if let url = Bundle.main.url(forResource: "copera-mail", withExtension: "caf") {
+            NSSound(contentsOf: url, byReference: true)?.play()
+        }
     }
 }
 

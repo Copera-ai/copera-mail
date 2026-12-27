@@ -85,7 +85,7 @@ public struct SystemNotificationCenter: NotificationCenterClient {
         content.userInfo = notification.payload.userInfo
         // One group per account, so two accounts never merge into one stack.
         content.threadIdentifier = notification.payload.accountID.rawValue
-        content.sound = .default
+        content.sound = UNNotificationSound(named: UNNotificationSoundName("copera-mail.caf"))
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
 
