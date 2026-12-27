@@ -3,6 +3,10 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.7
+
+- **Cleaner notch alert (Mac)**: the new-mail alert in the notch now shows just the message; Archive (or your Banner Action), Reply and close appear when you hover it.
+
 ## 0.6.6
 
 - **New mail in the notch (Mac), fixed and redesigned**: the notch alert was hidden under the menu bar and showed as a plain black shape. It now drops down from the notch with the sender, subject, a line of the message and the account, plus your Banner Action (Archive or Move to Trash), Reply and close buttons. Several new messages show "+N". Settings › Notifications previews exactly this alert.

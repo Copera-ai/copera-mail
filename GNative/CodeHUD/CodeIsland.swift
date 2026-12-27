@@ -21,11 +21,15 @@ struct CodeIslandGeometry: Equatable {
     var panelFrame: CGRect
     /// What the shape starts as, before it grows: the notch itself, or a small capsule.
     var collapsedSize: CGSize
+    /// How much of the panel is only there for the hover actions (a message's button row); 0 for a code.
+    var actionsHeight: CGFloat = 0
 
     static let notchContentHeight: CGFloat = 70
     static let notchWidth: CGFloat = 380
     /// A new-message card: avatar and text, then the account and the buttons.
     static let mailContentHeight: CGFloat = 124
+    /// The button row a message shows only while the pointer is on the island.
+    static let mailActionsHeight: CGFloat = 48
     static let mailWidth: CGFloat = 430
     static let pillSize = CGSize(width: 360, height: 72)
     static let pillGap: CGFloat = 8
@@ -41,11 +45,13 @@ struct CodeIslandGeometry: Equatable {
             )
             let midX = (leftArea.maxX + rightArea.minX) / 2
             let frame = CGRect(x: midX - size.width / 2, y: screenFrame.maxY - size.height, width: size.width, height: size.height)
-            return CodeIslandGeometry(style: .notch, panelFrame: frame, collapsedSize: housing)
+            return CodeIslandGeometry(style: .notch, panelFrame: frame, collapsedSize: housing, actionsHeight: mail ? mailActionsHeight : 0)
         }
         let pill = mail ? CGSize(width: mailWidth, height: mailContentHeight) : pillSize
         let frame = CGRect(x: screenFrame.midX - pill.width / 2, y: visibleFrame.maxY - pill.height - pillGap, width: pill.width, height: pill.height)
-        return CodeIslandGeometry(style: .pill, panelFrame: frame, collapsedSize: CGSize(width: 150, height: 30))
+        return CodeIslandGeometry(
+            style: .pill, panelFrame: frame, collapsedSize: CGSize(width: 150, height: 30), actionsHeight: mail ? mailActionsHeight : 0
+        )
     }
 
     /// The notch lives on the screen that carries the menu bar.
@@ -98,6 +104,8 @@ final class CodeIslandModel {
     var queued = 0
     /// Messages that replaced the one on screen ("+2").
     var extra = 0
+    /// The pointer is on the island: a message shows its actions.
+    var actionsShown = false
     /// The Banner Action ran: the card says so ("Archived").
     var confirmation: String?
     @ObservationIgnored var onBanner: () -> Void = {}
@@ -164,6 +172,7 @@ final class CodeIslandController {
     }
     private var timerStart: ContinuousClock.Instant?
     private var hovering = false
+    private var graceTask: Task<Void, Never>?
     private var monitors: [Any] = []
     private let forcePill: Bool
     /// Screenshots: the panel stays until dismissed and can be captured.
@@ -218,6 +227,8 @@ final class CodeIslandController {
         model.copied = false
         model.confirmation = nil
         model.extra = 0
+        model.actionsShown = false
+        graceTask?.cancel()
         transition?.cancel()
         let closing: Duration = .milliseconds(model.reduceMotion ? 180 : 320)
         transition = Task { [weak self] in
@@ -266,11 +277,22 @@ final class CodeIslandController {
         model.extra = 0
         model.onHover = { [weak self] inside in self?.setHovering(inside) }
 
+        model.actionsShown = false
+        // A message rests short; the view always lays out at full size, pinned to the top, and the panel grows over it on hover.
+        let full = geometry.panelFrame
+        var resting = full
+        resting.size.height -= geometry.actionsHeight
+        resting.origin.y += geometry.actionsHeight
         let host = NSHostingView(rootView: CodeIslandView(model: model))
-        host.frame = CGRect(origin: .zero, size: geometry.panelFrame.size)
-        let panel = CodeIslandPanel(contentRect: geometry.panelFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        host.frame = CGRect(x: 0, y: resting.height - full.height, width: full.width, height: full.height)
+        host.autoresizingMask = [.minYMargin]
+        let container = NSView(frame: CGRect(origin: .zero, size: resting.size))
+        container.wantsLayer = true
+        container.layer?.masksToBounds = true
+        container.addSubview(host)
+        let panel = CodeIslandPanel(contentRect: resting, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        panel.contentView = host
+        panel.contentView = container
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
@@ -285,7 +307,7 @@ final class CodeIslandController {
         // The notch is black hardware: that surface is dark in every theme. The pill follows the theme.
         panel.appearance = geometry.style == .notch ? NSAppearance(named: .darkAqua) : nil
         panel.onCancel = { [weak self] in self?.dismiss() }
-        panel.setFrame(geometry.panelFrame, display: false)
+        panel.setFrame(resting, display: false)
         panel.orderFrontRegardless()
         self.panel = panel
         installMonitors()
@@ -351,12 +373,40 @@ final class CodeIslandController {
     private func setHovering(_ inside: Bool) {
         guard current != nil, hovering != inside else { return }
         hovering = inside
+        setActions(shown: inside)
         if inside {
             timer?.cancel()
             if let timerStart { remaining = max(Self.minimumLeft, remaining - (ContinuousClock.now - timerStart)) }
         } else {
             startTimer()
         }
+    }
+
+    /// A message's actions follow the pointer: the panel grows first, the card then reveals them; on leaving they wait a moment, so moving
+    /// toward a button does not flicker, and the panel shrinks back once they are gone (the area below the card never catches clicks).
+    private func setActions(shown: Bool) {
+        graceTask?.cancel()
+        guard let item = current, Self.isMail(item.content), model.geometry.actionsHeight > 0 else { return }
+        if shown {
+            resizePanel(withActions: true)
+            withAnimation(.easeOut(duration: 0.18)) { model.actionsShown = true }
+        } else {
+            graceTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.18)) { self?.model.actionsShown = false }
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled, self?.model.confirmation == nil else { return }
+                self?.resizePanel(withActions: false)
+            }
+        }
+    }
+
+    private func resizePanel(withActions: Bool) {
+        guard let panel else { return }
+        let full = model.geometry.panelFrame
+        let height = full.height - (withActions ? 0 : model.geometry.actionsHeight)
+        panel.setFrame(CGRect(x: full.minX, y: full.maxY - height, width: full.width, height: height), display: true)
     }
 
     // MARK: Dismissing from outside
@@ -395,7 +445,11 @@ struct CodeIslandView: View {
 
     private var geometry: CodeIslandGeometry { model.geometry }
     private var size: CGSize { geometry.panelFrame.size }
-    private var shapeSize: CGSize { model.expanded ? size : geometry.collapsedSize }
+    /// A message shows its short resting card until the pointer is on it (or the Banner Action ran).
+    private var restingHeight: CGFloat {
+        model.actionsShown || model.confirmation != nil ? size.height : size.height - geometry.actionsHeight
+    }
+    private var shapeSize: CGSize { model.expanded ? CGSize(width: size.width, height: restingHeight) : geometry.collapsedSize }
 
     private var animation: Animation {
         if model.reduceMotion { return .easeInOut(duration: 0.15) }
@@ -406,20 +460,24 @@ struct CodeIslandView: View {
         ZStack(alignment: .top) {
             surface
             CodeIslandContent(model: model)
-                .frame(width: size.width, height: size.height, alignment: .bottom)
+                // A message hangs from the notch (its card changes height); a code sits at the bottom of its panel.
+                .padding(.top, model.isMail ? size.height - CodeIslandGeometry.mailContentHeight : 0)
+                .frame(width: size.width, height: size.height, alignment: model.isMail ? .top : .bottom)
                 .opacity(model.expanded ? 1 : 0)
                 .animation(model.reduceMotion ? animation : .easeOut(duration: 0.2).delay(model.expanded ? 0.12 : 0), value: model.expanded)
         }
         .frame(width: model.reduceMotion ? size.width : shapeSize.width, height: model.reduceMotion ? size.height : shapeSize.height, alignment: .top)
         .opacity(model.reduceMotion ? (model.expanded ? 1 : 0) : 1)
         .clipShape(shape)
+        .contentShape(shape)
+        .onHover { model.onHover($0) }
         .overlay(alignment: .top) {
             if geometry.style == .pill { shape.strokeBorder(GNToken.border.color).frame(width: shapeSize.width, height: shapeSize.height) }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .animation(animation, value: model.expanded)
+        .animation(.easeInOut(duration: 0.18), value: model.actionsShown)
         .ignoresSafeArea()
-        .onHover { model.onHover($0) }
     }
 
     private var shape: UnevenRoundedRectangle {
@@ -446,7 +504,7 @@ struct CodeIslandContent: View {
     var body: some View {
         if model.isMail {
             MailIslandCard(
-                content: model.content, extra: model.extra, confirmation: model.confirmation,
+                content: model.content, extra: model.extra, confirmation: model.confirmation, showsActions: model.actionsShown,
                 gap: model.geometry.style == .notch ? .black : GNToken.bgRaised.color,
                 onOpen: model.onPrimary, onBanner: model.onBanner, onReply: model.onReply, onClose: model.onClose
             )
