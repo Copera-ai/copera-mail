@@ -5,7 +5,7 @@ import Observation
 import os
 import SwiftUI
 
-private let islandLog = Logger(subsystem: "dev.christiancuri.gnative", category: "CodeIsland")
+private let islandLog = Logger(subsystem: "ai.copera.mail", category: "CodeIsland")
 
 /// Where the island sits and how big it is. Pure: the numbers come from the screen, so a test can feed it any layout.
 struct CodeIslandGeometry: Equatable {

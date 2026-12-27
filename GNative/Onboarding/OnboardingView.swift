@@ -112,10 +112,10 @@ private struct StepContent: View {
 
     private var title: String {
         switch model.step {
-        case .welcome: "Welcome to gnative"
+        case .welcome: "Welcome to Copera Mail"
         case .account: "Add your inboxes"
         case .notifications: "Stay in the Loop"
-        case .defaultMail: "Make gnative Your Mail App"
+        case .defaultMail: "Make Copera Mail Your Mail App"
         case .ready: "You’re All Set"
         }
     }
@@ -126,7 +126,7 @@ private struct StepContent: View {
         case .account: ""
         case .notifications:
             "Get a notification when new mail arrives, with quick actions to archive, mark as read or trash. You can change this anytime in Settings."
-        case .defaultMail: "Open email links from your browser and other apps in gnative. You can change this anytime in Settings, under General."
+        case .defaultMail: "Open email links from your browser and other apps in Copera Mail. You can change this anytime in Settings, under General."
         case .ready: "Your mail is syncing. Your messages will show up in the window in a moment."
         }
     }
@@ -135,7 +135,7 @@ private struct StepContent: View {
     private var art: some View {
         switch model.step {
         case .welcome:
-            AccountSpool(.all(AccountPalette.entries.prefix(4).map(\.tint))).scaleEffect(2.2).frame(width: 88, height: 88)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
         case .account: EmptyView()
         case .notifications: badged("bell")
         case .defaultMail: badged("link")
@@ -227,7 +227,7 @@ private struct InboxStepContent: View {
 
     private var subtitle: String {
         switch model.entry {
-        case .email: "Gmail and Google Workspace for now. gnative signs in with an app password, so Google never needs to approve it."
+        case .email: "Gmail and Google Workspace for now. Copera Mail signs in with an app password, so Google never needs to approve it."
         case .password: "Paste the app password Google gave you. Spaces are fine."
         case .connecting: "Checking the app password with Google."
         case .connected: "Your mail starts syncing as soon as you continue."

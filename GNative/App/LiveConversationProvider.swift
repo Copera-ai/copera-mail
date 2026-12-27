@@ -22,7 +22,7 @@ struct LiveConversationProvider: ConversationProviding {
     static let sharedAvatars: AvatarResolver? = {
         let files = FileManager.default
         guard let base = try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
-        return AvatarResolver(directory: base.appendingPathComponent("gnative/avatars", isDirectory: true))
+        return AvatarResolver(directory: base.appendingPathComponent("Copera Mail/avatars", isDirectory: true))
     }()
 
     func conversation(for key: ThreadKey) async throws -> ConversationContent {

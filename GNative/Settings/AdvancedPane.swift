@@ -33,7 +33,7 @@ struct AdvancedPane: View {
                 GNSettingsCard {
                     SwitchRow(
                         title: "Adaptive Cache Management",
-                        hint: "Automatically manage gnative’s cache, optimizing the balance of speed, locally-available messages, and disk space utilization.",
+                        hint: "Automatically manage Copera Mail’s cache, balancing speed, locally-available messages, and disk space.",
                         isOn: model.binding(\.advanced.adaptiveCacheManagement)
                     )
                     SwitchRow(
@@ -92,7 +92,7 @@ struct AdvancedPane: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(confirm == .resetCache
-                ? "gnative deletes its local copy of your mail and downloads it again. Nothing is deleted from Google."
+                ? "Copera Mail deletes its local copy of your mail and downloads it again. Nothing is deleted from Google."
                 : "The sidebar favorites go back to the standard list.")
         }
     }

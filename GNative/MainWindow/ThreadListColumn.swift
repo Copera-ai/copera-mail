@@ -177,7 +177,7 @@ struct ThreadListColumn: View {
         if model.isOffline {
             StatusCard(
                 title: "Offline",
-                message: "You appear to be offline. Check your Wi-Fi or network cable; gnative reconnects on its own.",
+                message: "You appear to be offline. Check your Wi-Fi or network cable; Copera Mail reconnects on its own.",
                 dot: GNToken.text3.color,
                 buttonTitle: nil,
                 action: {}

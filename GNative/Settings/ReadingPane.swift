@@ -53,7 +53,7 @@ struct ReadingPane: View {
                 GNSettingsCard {
                     marked(4, SwitchRow(
                         title: "Show sender logos",
-                        hint: "Shows a company’s logo next to its emails. gnative looks it up on the sender’s own domain, "
+                        hint: "Shows a company’s logo next to its emails. Copera Mail looks it up on the sender’s own domain, "
                             + "never on a third-party service, and only when mail arrives. Contact photos always show.",
                         isOn: model.binding(\.reading.showSenderLogos)
                     ))

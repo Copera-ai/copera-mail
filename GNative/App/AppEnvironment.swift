@@ -81,7 +81,7 @@ final class AppEnvironment {
 
     /// What to tell the user when the services could not start; never a secret or a path to one.
     private static func explain(_: any Error) -> String {
-        "gnative couldn’t open its mail database or the Keychain. Quit and reopen the app; if it happens again, check the disk space and the Keychain access."
+        "Copera Mail couldn’t open its mail database or the Keychain. Quit and reopen the app; if it happens again, check the disk space and Keychain access."
     }
 
     /// ⌘Z takes back the last archive, trash or spam, unless a text field or a web view is editing (then ⌘Z is its own undo).

@@ -83,9 +83,9 @@ struct AppPasswordStepsSheet: View {
     private let steps = [
         "Turn on 2-Step Verification for your Google account.",
         "Open the App passwords page in your Google account.",
-        "Name the app password “gnative”.",
+        "Name the app password “Copera Mail”.",
         "Copy the 16 letters Google shows.",
-        "Paste them into gnative.",
+        "Paste them into Copera Mail.",
     ]
     private let notes = [
         "Workspace admins can turn app passwords off.",

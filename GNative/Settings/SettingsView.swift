@@ -144,7 +144,7 @@ struct SettingsMenu: View {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("gnative \(Self.version)").font(GNFont.control).foregroundStyle(GNToken.text.color)
+                    Text("Copera Mail \(Self.version)").font(GNFont.control).foregroundStyle(GNToken.text.color)
                     Text("Free. No subscription or license.").font(GNFont.hint).foregroundStyle(GNToken.text3.color)
                 }
                 Spacer(minLength: 0)
@@ -275,7 +275,7 @@ struct RemoveAccountAlert: View {
         VStack(spacing: 14) {
             AccountSpool(.account(tint, initial: account.initial)).frame(width: 76, height: 50)
             Text("Remove \(account.email)?").font(GNFont.title).foregroundStyle(GNToken.text.color).multilineTextAlignment(.center)
-            Text("Mail stays on Google's servers; gnative deletes its local copy and the saved app password.")
+            Text("Mail stays on Google's servers; Copera Mail deletes its local copy and the saved app password.")
                 .font(GNFont.control)
                 .foregroundStyle(GNToken.text2.color)
                 .multilineTextAlignment(.center)

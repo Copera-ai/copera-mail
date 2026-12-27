@@ -60,7 +60,7 @@ enum FocusAccountDirectory {
 }
 
 /// From the intent (which the system creates, not the app) to the app. A filter that arrives before the app listens (the Focus turned on
-/// with gnative closed) waits and is delivered once.
+/// with Copera Mail closed) waits and is delivered once.
 @MainActor
 enum FocusFilterBridge {
     private static var handler: (@MainActor (Set<AccountID>?) -> Void)?

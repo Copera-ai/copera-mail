@@ -24,7 +24,7 @@ struct GeneralPane: View {
             SettingsGroup(title: "Sign-in Codes") {
                 GNSettingsCard {
                     PopupRow(
-                        title: "Login codes", hint: "How a code that arrives while gnative is in the background is shown.",
+                        title: "Login codes", hint: "How a code that arrives while Copera Mail is in the background is shown.",
                         selection: model.binding(\.general.loginCodeDisplay), label: \.settingsTitle
                     )
                     SwitchRow(title: "Copy the code automatically", isOn: model.binding(\.general.copyLoginCodeAutomatically))
@@ -61,15 +61,15 @@ struct GeneralPane: View {
         } trailing: {
             SettingsGroup(title: "Menu Bar and Dock") {
                 GNSettingsCard {
-                    SwitchRow(title: "Hide Dock icon", hint: "gnative keeps running in the menu bar.", isOn: model.binding(\.general.hideDockIcon))
+                    SwitchRow(title: "Hide Dock icon", hint: "Copera Mail keeps running in the menu bar.", isOn: model.binding(\.general.hideDockIcon))
                     SwitchRow(title: "Show Dock badge", isOn: model.binding(\.general.showDockBadge))
                     SwitchRow(title: "Show menu bar item", isOn: model.binding(\.general.showMenuBarItem))
                 }
             }
             SettingsGroup(title: "Default Email Reader") {
                 GNSettingsCard {
-                    GNSettingsRow(reader.isGNative ? "gnative is the default" : "Currently \(reader.name)") {
-                        Button("Make gnative Default") { reader = DefaultMailReader.makeGNativeDefault() }
+                    GNSettingsRow(reader.isGNative ? "Copera Mail is the default" : "Currently \(reader.name)") {
+                        Button("Make Copera Mail Default") { reader = DefaultMailReader.makeGNativeDefault() }
                             .buttonStyle(GNSecondaryButtonStyle())
                             .disabled(reader.isGNative)
                     }

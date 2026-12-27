@@ -110,7 +110,7 @@ final class QuickLookController: NSObject, QLPreviewPanelDataSource {
 
     func show(_ attachment: ConversationAttachment) {
         guard let data = attachment.previewData else { return }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gnative-quicklook", isDirectory: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("copera-mail-quicklook", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let file = directory.appendingPathComponent(UUID().uuidString + "-" + (attachment.filename as NSString).lastPathComponent)
         guard (try? data.write(to: file, options: .atomic)) != nil else { return }

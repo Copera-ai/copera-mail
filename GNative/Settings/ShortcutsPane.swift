@@ -20,7 +20,7 @@ struct ShortcutsPane: View {
         VStack(alignment: .leading, spacing: GNSpacing.l) {
             GNSettingsCard {
                 GNSettingsRow("Shortcut Set",
-                    hint: "gnative’s own keys, Apple Mail’s, or Gmail’s single keys and g-chords. ⌃1…⌃9 and ⌃0 switch accounts in every set.") {
+                    hint: "Copera Mail’s own keys, Apple Mail’s, or Gmail’s single keys and g-chords. ⌃1…⌃9 and ⌃0 switch accounts in every set.") {
                     GNSegmented(
                         selection: model.binding(\.shortcuts.set),
                         options: ShortcutSet.allCases.map { (title: $0.settingsTitle, value: $0) }

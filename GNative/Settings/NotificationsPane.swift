@@ -14,7 +14,7 @@ struct NotificationsPane: View {
                         GNSettingsRow(
                             "Alerts",
                             hint: "Alerts stay on screen until you click them. Banners disappear by themselves after a few seconds. "
-                                + "macOS decides how long, not gnative: choose the style for gnative in System Settings."
+                                + "macOS decides how long, not Copera Mail: choose the style for Copera Mail in System Settings."
                         ) {
                             Button("Open Notification Settings") {
                                 if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {

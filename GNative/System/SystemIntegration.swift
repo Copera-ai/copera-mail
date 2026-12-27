@@ -201,7 +201,7 @@ final class SystemIntegration {
         let name = main.account(account)?.name ?? ""
         let content = HUDContent(
             kind: .notice(title: "Sent late", text: "A scheduled message went out later than planned because your Mac was off or asleep."),
-            source: name.isEmpty ? "gnative" : "gnative, to \(name)", tint: main.tintFor(account), symbol: "paperplane"
+            source: name.isEmpty ? "Copera Mail" : "Copera Mail, to \(name)", tint: main.tintFor(account), symbol: "paperplane"
         )
         let general = preferences.app.general
         hud.show(content, position: general.codeHUDPosition, offset: general.codeHUDOffset)
@@ -438,9 +438,9 @@ final class SystemIntegration {
     }
 
     private static let helpLinks: [(HelpLink, String)] = [
-        (.faqs, "https://github.com/christiancuri/gnative#readme"),
-        (.feedback, "https://github.com/christiancuri/gnative/issues/new"),
-        (.support, "https://github.com/christiancuri/gnative/issues"),
-        (.acknowledgements, "https://github.com/christiancuri/gnative/blob/main/LICENSE"),
+        (.faqs, "https://github.com/Copera-ai/copera-mail#readme"),
+        (.feedback, "https://github.com/Copera-ai/copera-mail/issues/new"),
+        (.support, "https://github.com/Copera-ai/copera-mail/issues"),
+        (.acknowledgements, "https://github.com/Copera-ai/copera-mail/blob/main/LICENSE"),
     ]
 }

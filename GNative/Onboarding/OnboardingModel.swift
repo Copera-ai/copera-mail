@@ -21,7 +21,7 @@ protocol OnboardingEffects: AnyObject {
     func openAppPasswordsPage()
     /// Shows the system permission prompt; `true` when alerts are allowed.
     func requestNotifications() async -> Bool
-    /// Asks macOS to make gnative the `mailto:` handler (the system confirms with the user); returns whether it is now.
+    /// Asks macOS to make Copera Mail the `mailto:` handler (the system confirms with the user); returns whether it is now.
     func makeDefaultMailApp() async -> Bool
 }
 
@@ -44,7 +44,7 @@ extension AccountConnectorError {
         case .network:
             "Couldn’t reach Google. Check your connection and try again."
         case .notReady:
-            "The password works, but gnative couldn’t add the account. Try again in a moment."
+            "The password works, but Copera Mail couldn’t add the account. Try again in a moment."
         case .other:
             "Something went wrong while connecting. Try again."
         }

@@ -143,7 +143,7 @@ struct AIPane: View {
         }
     }
 
-    /// Codex only: its fast service tier. The CLI has no flag for it, so gnative passes the `service_tier` setting.
+    /// Codex only: its fast service tier. The CLI has no flag for it, so Copera Mail passes the `service_tier` setting.
     private var speedRow: some View {
         GNSettingsRow("Speed", hint: "Fast asks Codex for its fast service tier: quicker answers that use your plan faster.") {
             GNPopup(selection: model.binding(\.ai.speed), options: [.init("Standard", value: AISpeed.standard), .init("Fast", value: AISpeed.fast)])
@@ -172,7 +172,7 @@ struct AIPane: View {
     }
 
     @ViewBuilder private var toolsRows: some View {
-        GNSettingsRow("Command-line Tools", hint: "gnative looks for these on your Mac.") {
+        GNSettingsRow("Command-line Tools", hint: "Copera Mail looks for these on your Mac.") {
             Button("Re-check") { Task { await refresh() } }.buttonStyle(GNSecondaryButtonStyle())
         }
         ForEach(CLITool.allCases, id: \.self) { tool in

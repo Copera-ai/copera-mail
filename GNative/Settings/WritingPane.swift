@@ -72,7 +72,7 @@ struct WritingPane: View {
                     }
                 }
             } trailing: {
-                SettingsGroup(title: "gnative Signatures") {
+                SettingsGroup(title: "Copera Mail Signatures") {
                     GNSettingsCard {
                         ForEach(signatures) { signature in
                             LibraryRow(

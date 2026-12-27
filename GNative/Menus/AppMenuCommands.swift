@@ -2,7 +2,7 @@ import AppKit
 import GNCore
 import SwiftUI
 
-/// The menu bar of the app: gnative, File, Edit, Format, View, Go, Message, Window and Help (the legacy nine), without Customize Toolbar.
+/// The menu bar of the app: Copera Mail, File, Edit, Format, View, Go, Message, Window and Help (the legacy nine), without Customize Toolbar.
 /// System menus (Cut, Copy, Paste, Window list, Hide) stay the system's; what is added or replaced here takes its keys from the shortcut
 /// set chosen in Settings, so changing the set rebuilds the menus. An item is on only while something can do it (`MenuCommandCenter`).
 struct AppMenuCommands: Commands {

@@ -76,10 +76,10 @@ struct MenuBarContent: View {
             row("New Message") { onAction(.newMessage) }
             row("Check for Mail") { onAction(.checkMail) }
             GNMenuDivider()
-            row("Open gnative") { onAction(.openApp) }
+            row("Open Copera Mail") { onAction(.openApp) }
             row("Settings…") { onAction(.settings) }
             GNMenuDivider()
-            row("Quit gnative") { onAction(.quit) }
+            row("Quit Copera Mail") { onAction(.quit) }
         }
         .padding(6)
         .frame(width: 252)

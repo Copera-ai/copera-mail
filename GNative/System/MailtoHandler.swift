@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import GNCore
 
-/// Receives `mailto:` links (a click in the browser, "Make gnative Default") and hands the parsed draft to the app. A link that arrives
+/// Receives `mailto:` links (a click in the browser, "Make Copera Mail Default") and hands the parsed draft to the app. A link that arrives
 /// before the app is ready waits for it.
 @MainActor
 final class MailtoHandler: NSObject {

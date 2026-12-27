@@ -26,7 +26,7 @@ extension DeleteKeyAction {
 extension ShortcutSet {
     var settingsTitle: String {
         switch self {
-        case .gnative: "gnative"
+        case .gnative: "Copera Mail"
         case .appleMail: "Apple Mail"
         case .gmail: "Gmail"
         }
