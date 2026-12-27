@@ -18,7 +18,7 @@ public actor IMAPConnectionPool {
     private let maxAttempts: Int
     private let baseDelay: Duration
     private let maxDelay: Duration
-    private let logger = Logger(subsystem: "dev.christiancuri.gnative", category: "imap")
+    private let logger = Logger(subsystem: "ai.copera.mail", category: "imap")
 
     private var connections: [Role: IMAPConnection] = [:]
     private var opening: [Role: Task<IMAPConnection, any Error>] = [:]

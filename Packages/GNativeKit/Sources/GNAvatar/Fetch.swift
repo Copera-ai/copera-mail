@@ -65,7 +65,7 @@ public struct URLSessionFetcher: AvatarFetching {
         configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 10
-        configuration.httpAdditionalHeaders = ["User-Agent": "gnative"]
+        configuration.httpAdditionalHeaders = ["User-Agent": "Copera Mail"]
         self.init(session: URLSession(configuration: configuration), timeout: timeout, allowInsecure: false)
     }
 

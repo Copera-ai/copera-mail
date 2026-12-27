@@ -41,9 +41,9 @@ public final class MailStore: Sendable {
         if removesBlobDirectoryOnDeinit { try? FileManager.default.removeItem(at: blobDirectory) }
     }
 
-    /// Default location: `~/Library/Application Support/gnative/mail.sqlite`.
+    /// Default location: `~/Library/Application Support/Copera Mail/mail.sqlite`.
     public static var defaultDatabaseURL: URL {
-        URL.applicationSupportDirectory.appending(path: "gnative", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "Copera Mail", directoryHint: .isDirectory)
             .appending(path: "mail.sqlite", directoryHint: .notDirectory)
     }
 
@@ -77,13 +77,13 @@ public final class MailStore: Sendable {
     /// An in-memory database (a `DatabaseQueue`) for tests; blobs go to `blobDirectory` or a fresh temp folder.
     public static func inMemory(blobDirectory: URL? = nil) throws -> MailStore {
         let directory = blobDirectory ?? FileManager.default.temporaryDirectory
-            .appending(path: "gnative-blobs-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "copera-mail-blobs-\(UUID().uuidString)", directoryHint: .isDirectory)
         return try MailStore(writer: DatabaseQueue(), blobDirectory: directory, removesBlobDirectoryOnDeinit: blobDirectory == nil)
     }
 
     /// A temporary on-disk WAL database (for tests that need a real pool). Returns the store and its root folder.
     public static func temporary() throws -> (store: MailStore, root: URL) {
-        let root = FileManager.default.temporaryDirectory.appending(path: "gnative-store-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let root = FileManager.default.temporaryDirectory.appending(path: "copera-mail-store-\(UUID().uuidString)", directoryHint: .isDirectory)
         let store = try open(at: root.appending(path: "mail.sqlite", directoryHint: .notDirectory))
         return (store, root)
     }

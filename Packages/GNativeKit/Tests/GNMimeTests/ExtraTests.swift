@@ -43,36 +43,36 @@ struct CalendarInviteTests {
 
 @Suite("GNMime header editor")
 struct HeaderEditorTests {
-    private let mime = bytes("From: a@example.com\r\nX-Gnative-Send-At: 1\r\n 2\r\nSubject: hi\r\n\r\nX-Gnative-Send-At: body\r\n")
+    private let mime = bytes("From: a@example.com\r\nX-Copera-Mail-Send-At: 1\r\n 2\r\nSubject: hi\r\n\r\nX-Copera-Mail-Send-At: body\r\n")
 
     @Test func readsTheUnfoldedValueOfTheFirstHeaderOnly() {
-        #expect(MessageHeaderEditor.value(mime, name: "x-gnative-send-at") == "1 2")
+        #expect(MessageHeaderEditor.value(mime, name: "x-copera-mail-send-at") == "1 2")
         #expect(MessageHeaderEditor.value(mime, name: "Subject") == "hi")
         #expect(MessageHeaderEditor.value(mime, name: "Missing") == nil)
     }
 
     @Test func addingPrependsWhenAbsentAndKeepsWhenPresent() {
         let added = MessageHeaderEditor.adding(mime, name: MessageHeaderEditor.sendIDHeader, value: "abc")
-        #expect(added.starts(with: "X-Gnative-Send-Id: abc\r\nFrom:"))
+        #expect(added.starts(with: "X-Copera-Mail-Send-Id: abc\r\nFrom:"))
         #expect(MessageHeaderEditor.adding(mime, name: "Subject", value: "other") == mime)
     }
 
     @Test func removingTakesTheContinuationLinesAndOnlyTheHeaderBlock() {
         let removed = MessageHeaderEditor.removing(mime, name: MessageHeaderEditor.sendAtHeader)
-        #expect(lossyUTF8(removed) == "From: a@example.com\r\nSubject: hi\r\n\r\nX-Gnative-Send-At: body\r\n")
+        #expect(lossyUTF8(removed) == "From: a@example.com\r\nSubject: hi\r\n\r\nX-Copera-Mail-Send-At: body\r\n")
         #expect(MessageHeaderEditor.removing(mime, name: "Missing") == mime)
     }
 
     @Test func settingReplaces() {
         let updated = MessageHeaderEditor.setting(mime, name: MessageHeaderEditor.sendAtHeader, value: "99")
         #expect(MessageHeaderEditor.value(updated, name: MessageHeaderEditor.sendAtHeader) == "99")
-        #expect(lossyUTF8(updated).components(separatedBy: "X-Gnative-Send-At").count == 3)
+        #expect(lossyUTF8(updated).components(separatedBy: "X-Copera-Mail-Send-At").count == 3)
     }
 
     @Test func worksWithLFOnlyMessages() {
-        let lf = bytes("From: a@example.com\nX-Gnative-Send-Id: z\nSubject: hi\n\nbody")
-        #expect(MessageHeaderEditor.value(lf, name: "X-Gnative-Send-Id") == "z")
-        #expect(lossyUTF8(MessageHeaderEditor.removing(lf, name: "X-Gnative-Send-Id")) == "From: a@example.com\nSubject: hi\n\nbody")
+        let lf = bytes("From: a@example.com\nX-Copera-Mail-Send-Id: z\nSubject: hi\n\nbody")
+        #expect(MessageHeaderEditor.value(lf, name: "X-Copera-Mail-Send-Id") == "z")
+        #expect(lossyUTF8(MessageHeaderEditor.removing(lf, name: "X-Copera-Mail-Send-Id")) == "From: a@example.com\nSubject: hi\n\nbody")
     }
 
     @Test func builtMessagesCarryTheSendHeadersAfterEditing() throws {

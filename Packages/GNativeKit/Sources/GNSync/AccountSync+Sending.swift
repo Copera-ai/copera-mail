@@ -19,7 +19,7 @@ extension AccountSync {
         try await enqueue(message, draftID: draftID, threadID: threadID, sendAt: clock.now().addingTimeInterval(max(undoDelay, 0)), scheduled: false)
     }
 
-    /// Queues a message for `date`. The `X-Gnative-Send-At` header marks it, and the schedule row survives restarts.
+    /// Queues a message for `date`. The `X-Copera-Mail-Send-At` header marks it, and the schedule row survives restarts.
     @discardableResult
     public func schedule(_ message: OutgoingMessage, draftID: String, threadID: String? = nil, at date: Date) async throws -> OutboxSend {
         guard date > clock.now() else { throw SyncError.invalid("the schedule time has passed") }

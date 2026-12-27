@@ -81,7 +81,7 @@ public final class AvatarResolver: Sendable {
     private let clock: @Sendable () -> UInt64
     private let showLogos = OSAllocatedUnfairLock(initialState: true)
 
-    /// `directory` is `Application Support/gnative/avatars`. The defaults are the production resolver: system DNS and the
+    /// `directory` is `Application Support/Copera Mail/avatars`. The defaults are the production resolver: system DNS and the
     /// URLSession client with the limits above; tests inject fakes and a clock (Unix seconds) to pass the deadlines.
     public init(
         directory: URL,

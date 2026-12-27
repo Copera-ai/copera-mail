@@ -24,7 +24,7 @@ extension AppServices {
     public func postTestNotification() async {
         guard let first = accounts.first else { return }
         await configuration.notificationCenter.post(MailNotification(
-            id: "gn.test.\(UUID().uuidString)", title: "gnative", body: "This is a test notification.",
+            id: "gn.test.\(UUID().uuidString)", title: "Copera Mail", body: "This is a test notification.",
             payload: NotificationPayload(accountID: first.id, mailbox: "INBOX", threadID: "gn-test"), hasCode: false
         ))
     }

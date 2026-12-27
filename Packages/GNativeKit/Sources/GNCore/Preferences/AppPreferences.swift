@@ -88,7 +88,7 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     public var deleteKey = DeleteKeyAction.promptForPreference
     public var playSoundEffects = true
     public var softwareUpdates = UpdateChannel.stable
-    /// "Hide Dock icon": gnative keeps running in the menu bar.
+    /// "Hide Dock icon": Copera Mail keeps running in the menu bar.
     public var hideDockIcon = false
     /// "Clear the clipboard 90 seconds after copying a code".
     public var clearClipboardAfterCode = false

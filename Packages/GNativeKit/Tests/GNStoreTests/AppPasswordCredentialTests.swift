@@ -37,6 +37,6 @@ struct AppPasswordCredentialTests {
     }
 
     @Test func keychainServiceIsTheStableContract() {
-        #expect(AppPasswordCredentialStore().service == "dev.christiancuri.gnative")
+        #expect(AppPasswordCredentialStore().service == "ai.copera.mail")
     }
 }

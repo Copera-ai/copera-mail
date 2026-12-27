@@ -72,7 +72,7 @@ public struct Snooze: Hashable, Sendable, Codable {
     public var restoreLabelIDs: [String]
     /// The journal entry that archived it: undoing that entry cancels the snooze.
     public var operationID: Int64?
-    /// Gmail label `gnative/Snoozed/<epoch>` that carries the time on the server.
+    /// Gmail label `Copera Mail/Snoozed/<epoch>` that carries the time on the server.
     public var remoteLabelID: String?
 
     public init(

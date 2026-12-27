@@ -7,9 +7,9 @@ import Foundation
 /// - `blockRemoteExceptImages`: "Load images" mode; only images pass.
 /// - `blockTrackers`: known tracker hosts and open-pixel paths; applies together with either list.
 public enum ContentRules {
-    public static let blockAllID = "dev.christiancuri.gnative.web.remote.block-all.v1"
-    public static let blockExceptImagesID = "dev.christiancuri.gnative.web.remote.block-except-images.v1"
-    public static let blockTrackersID = "dev.christiancuri.gnative.web.remote.block-trackers.v1"
+    public static let blockAllID = "ai.copera.mail.web.remote.block-all.v1"
+    public static let blockExceptImagesID = "ai.copera.mail.web.remote.block-except-images.v1"
+    public static let blockTrackersID = "ai.copera.mail.web.remote.block-trackers.v1"
 
     /// Resource types "Load images" still blocks (everything but `image`).
     static let nonImageTypes = [

@@ -12,10 +12,10 @@ public protocol APIKeyStore: Sendable {
     func delete(_ providerID: String) throws(AIError)
 }
 
-/// The macOS Keychain: service `dev.christiancuri.gnative.ai`, one generic password item per provider (account = provider id).
+/// The macOS Keychain: service `ai.copera.mail.ai`, one generic password item per provider (account = provider id).
 public struct KeychainAPIKeyStore: APIKeyStore {
     /// The Keychain service: one item per provider.
-    public static let service = "dev.christiancuri.gnative.ai"
+    public static let service = "ai.copera.mail.ai"
 
     private let service: String
 

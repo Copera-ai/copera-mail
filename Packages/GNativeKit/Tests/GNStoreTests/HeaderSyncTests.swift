@@ -180,7 +180,7 @@ struct HeaderSyncTests {
 @Suite("GNStore: schema reset")
 struct SchemaResetTests {
     @Test func aDatabaseFromAnOlderBuildIsDeletedAndRecreated() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "gnative-reset-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let root = FileManager.default.temporaryDirectory.appending(path: "copera-mail-reset-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let url = root.appending(path: "mail.sqlite", directoryHint: .notDirectory)

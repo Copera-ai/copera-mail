@@ -197,13 +197,13 @@ struct KeyStoreTests {
     }
 
     @Test func theKeychainStoreUsesTheDocumentedService() {
-        #expect(KeychainAPIKeyStore.service == "dev.christiancuri.gnative.ai")
+        #expect(KeychainAPIKeyStore.service == "ai.copera.mail.ai")
     }
 
     /// Touches the real Keychain (may prompt for permission), so it only runs when asked: `GN_AI_KEYCHAIN_TEST=1 swift test`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GN_AI_KEYCHAIN_TEST"] == "1"))
     func realKeychainRoundtrip() throws {
-        let store = KeychainAPIKeyStore(service: "dev.christiancuri.gnative.ai.test")
+        let store = KeychainAPIKeyStore(service: "ai.copera.mail.ai.test")
         let id = "test-\(ProcessInfo.processInfo.processIdentifier)"
         #expect(try store.load(id) == nil)
         try store.save(APIKey("sk-test"), for: id)

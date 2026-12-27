@@ -288,7 +288,7 @@ public enum MessageBuilder {
     private static func generateID(domain: String?) -> String {
         var generator = SystemRandomNumberGenerator()
         let value = (UInt64.random(in: .min ... .max, using: &generator), UInt64.random(in: .min ... .max, using: &generator))
-        let host = (domain.flatMap { $0.isEmpty ? nil : $0 } ?? "gnative.invalid")
+        let host = (domain.flatMap { $0.isEmpty ? nil : $0 } ?? "copera-mail.invalid")
         return String(format: "%016llx%016llx", value.0, value.1) + "@" + host
     }
 
@@ -405,10 +405,10 @@ public enum MessageBuilder {
     }
 }
 
-/// The app's own headers on queued messages (`X-Gnative-Send-Id`, `X-Gnative-Send-At`), and edits of a header block.
+/// The app's own headers on queued messages (`X-Copera-Mail-Send-Id`, `X-Copera-Mail-Send-At`), and edits of a header block.
 public enum MessageHeaderEditor {
-    public static let sendIDHeader = "X-Gnative-Send-Id"
-    public static let sendAtHeader = "X-Gnative-Send-At"
+    public static let sendIDHeader = "X-Copera-Mail-Send-Id"
+    public static let sendAtHeader = "X-Copera-Mail-Send-At"
 
     private static func headerEnd(_ mime: [UInt8]) -> Int {
         var index = 0

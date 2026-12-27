@@ -2,12 +2,12 @@ import Foundation
 import os
 
 /// The app's loggers. One subsystem, one category per area, so the log can be read with
-/// `log show --predicate 'subsystem == "dev.christiancuri.gnative"'` (add `--info` to see the info level).
+/// `log show --predicate 'subsystem == "ai.copera.mail"'` (add `--info` to see the info level).
 ///
 /// Nothing from a mailbox goes in: no subjects, addresses or bodies. Ids are logged as `tag(_:)` (a short hash), counts and durations as
 /// they are, and errors as `errorText(_:)` (type and status, never the message).
 public enum GNLog {
-    public static let subsystem = "dev.christiancuri.gnative"
+    public static let subsystem = "ai.copera.mail"
 
     /// Sync cycles, status changes, actions.
     public static let sync = Logger(subsystem: subsystem, category: "sync")

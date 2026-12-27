@@ -71,49 +71,58 @@ enum CLIRunner {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        let (exits, exitContinuation) = AsyncStream<Void>.makeStream()
-        process.terminationHandler = { _ in
-            exitContinuation.yield()
-            exitContinuation.finish()
-        }
+        let exits = ProcessSupport.armTermination(process)
         try await ProcessSupport.start(process, cli: spec.cli, program: spec.program)
         let pid = process.processIdentifier
         pidBox.withLock { $0 = pid }
-        defer { ProcessSupport.kill(pid) }
-        activity.touch()
 
-        // Write the prompt off the reading path so a child that fills its output before reading everything cannot deadlock us.
-        let writer = input.fileHandleForWriting
-        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-        let prompt = Data(spec.stdin.utf8)
-        Task.detached {
-            try? writer.write(contentsOf: prompt)
-            try? writer.close()
-        }
+        func drive() async throws(AIError) {
+            activity.touch()
 
-        let finished: Bool
-        do {
-            finished = try await withTaskCancellationHandler {
-                for try await line in output.fileHandleForReading.bytes.lines {
-                    activity.touch()
-                    for chunk in try parser.parse(line) {
-                        continuation.yield(chunk)
-                        if chunk == .done { return true }
-                    }
-                }
-                return false
-            } onCancel: {
-                ProcessSupport.kill(pid)
+            // Write the prompt off the reading path so a child that fills its output before reading everything cannot deadlock us.
+            let writer = input.fileHandleForWriting
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            let prompt = Data(spec.stdin.utf8)
+            Task.detached {
+                try? writer.write(contentsOf: prompt)
+                try? writer.close()
             }
-        } catch {
-            throw AIError.from(error)
+
+            let finished: Bool
+            do {
+                finished = try await withTaskCancellationHandler {
+                    for try await line in output.fileHandleForReading.bytes.lines {
+                        activity.touch()
+                        for chunk in try parser.parse(line) {
+                            continuation.yield(chunk)
+                            if chunk == .done { return true }
+                        }
+                    }
+                    return false
+                } onCancel: {
+                    ProcessSupport.kill(pid)
+                }
+            } catch {
+                throw AIError.from(error)
+            }
+            if finished { return }
+            // The output ended without the final event: the exit code says what happened.
+            guard await ProcessSupport.waitForExit(exits, timeout: .seconds(5)) else { throw .timeout }
+            guard await !ProcessSupport.settle(process) else { throw .timeout }
+            if process.terminationStatus == 0 { throw .badResponse("the CLI ended without a final event") }
+            let code: Int32? = process.terminationReason == .exit ? process.terminationStatus : nil
+            throw .cliFailed(cli: spec.cli, code: code)
         }
-        if finished { return }
-        // The output ended without the final event: the exit code says what happened.
-        guard await ProcessSupport.waitForExit(exits, timeout: .seconds(5)) else { throw .timeout }
-        if process.terminationStatus == 0 { throw .badResponse("the CLI ended without a final event") }
-        let code: Int32? = process.terminationReason == .exit ? process.terminationStatus : nil
-        throw .cliFailed(cli: spec.cli, code: code)
+
+        // Whatever happens, the child is killed and reaped before the `Process` is released: Foundation aborts when a running `Process` is
+        // deallocated. `terminate` takes the `Process` and reads it after the wait, so Swift cannot release it earlier.
+        do throws(AIError) {
+            try await drive()
+        } catch {
+            await ProcessSupport.terminate(process, exits: exits)
+            throw error
+        }
+        await ProcessSupport.terminate(process, exits: exits)
     }
 }
 

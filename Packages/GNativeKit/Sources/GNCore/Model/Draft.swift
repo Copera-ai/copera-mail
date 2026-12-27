@@ -70,7 +70,7 @@ public struct OutboxSend: Hashable, Sendable, Codable, Identifiable {
     public var accountID: AccountID
     public var draftID: String
     public var messageIDHeader: String
-    /// Value of the X-Gnative-Send-Id header, to look the message up in Sent after an ambiguous send.
+    /// Value of the X-Copera-Mail-Send-Id header, to look the message up in Sent after an ambiguous send.
     public var token: String
     public var mime: Data
     public var threadID: String?

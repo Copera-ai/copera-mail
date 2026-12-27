@@ -38,7 +38,7 @@ private final class ResumeOnce<Value: Sendable>: Sendable {
 /// TLS connection (implicit TLS, port 465) through `NWConnection`.
 final class NWSMTPTransport: SMTPTransport {
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "dev.christiancuri.gnative.smtp.transport")
+    private let queue = DispatchQueue(label: "ai.copera.mail.smtp.transport")
 
     init(host: String, port: UInt16) {
         connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? 465, using: .tls)

@@ -26,7 +26,7 @@ public enum AppPasswordCredential {
     public static let formatVersion = 2
     public static let kind = "appPassword"
     /// The Keychain service shared by all accounts (contract: do not change).
-    public static let keychainService = "dev.christiancuri.gnative"
+    public static let keychainService = "ai.copera.mail"
 
     /// Account key: the e-mail without surrounding spaces, in lower case.
     public static func normalizedEmail(_ email: String) -> String {
@@ -61,7 +61,7 @@ public enum AppPasswordCredential {
     }
 }
 
-/// The user's login keychain, generic-password items: service `dev.christiancuri.gnative`, account = normalized e-mail,
+/// The user's login keychain, generic-password items: service `ai.copera.mail`, account = normalized e-mail,
 /// value `{version: 2, kind: "appPassword", password}`.
 public struct AppPasswordCredentialStore: AppPasswordCredentialStoring {
     public let service: String

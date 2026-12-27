@@ -49,7 +49,7 @@ public actor IMAPConnection {
     }
 
     let commandTimeout: Duration
-    let logger = Logger(subsystem: "dev.christiancuri.gnative", category: "imap")
+    let logger = Logger(subsystem: "ai.copera.mail", category: "imap")
 
     private let transport: any IMAPTransport
     private let outbound: AsyncStream<[UInt8]>

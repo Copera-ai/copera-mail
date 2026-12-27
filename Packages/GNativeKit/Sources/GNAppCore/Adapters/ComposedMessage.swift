@@ -82,7 +82,7 @@ public enum OutgoingFactory {
         for match in expression.matches(in: html, range: whole) {
             guard let full = Range(match.range, in: html), let type = Range(match.range(at: 1), in: html), let payload = Range(match.range(at: 2), in: html),
                   let data = Data(base64Encoded: String(html[payload])) else { continue }
-            let id = "gn-inline-\(images.count + 1)@gnative"
+            let id = "gn-inline-\(images.count + 1)@copera-mail"
             let ext = String(html[type]).split(separator: "/").last.map(String.init) ?? "png"
             let name = "image-\(images.count + 1).\(ext)"
             images.append(OutgoingInlineImage(contentID: id, contentType: String(html[type]), filename: name, data: [UInt8](data)))

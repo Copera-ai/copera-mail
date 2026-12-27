@@ -6,7 +6,7 @@ import Security
 // `gnative-probe imap <email> [--backfill N] [--idle SECONDS] [--wrong-password]`: live check of the GNImap client against a
 // test account's Gmail IMAP. Prints counts, timings and capability names only; never content, addresses or the password.
 
-let imapKeychainService = "dev.christiancuri.gnative.test-imap"
+let imapKeychainService = "ai.copera.mail.test-imap"
 
 func imapSay(_ text: String) {
     FileHandle.standardOutput.write(Data((text + "\n").utf8))
