@@ -124,11 +124,22 @@ public sealed partial class MainWindow
             return;
         }
 
-        await RefreshComposerLibraryAsync();
-        hub.PreferredAccount = ViewModel.Navigation.Scope.Account ?? ViewModel.SelectedThread?.Row.Key.Account;
-        open(hub);
-        BringToFront();
+        try
+        {
+            await RefreshComposerLibraryAsync();
+            hub.PreferredAccount = ViewModel.Navigation.Scope.Account ?? ViewModel.SelectedThread?.Row.Key.Account;
+            open(hub);
+            BringToFront();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Every caller drops the task: without this a failure here would vanish and Compose would do nothing.
+            Program.ReportCrash(error);
+            ViewModel.ShowToast("Couldn’t open the composer.");
+        }
     }
+
+    private void Compose_Click(object sender, RoutedEventArgs e) => ComposeNew();
 
     private void ComposeNew(IReadOnlyList<EmailAddress>? to = null) => _ = ComposeAsync(hub => hub.Compose(to));
 

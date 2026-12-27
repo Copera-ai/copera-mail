@@ -165,11 +165,10 @@
       </StackPanel>
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
         <StackPanel Padding="8,0,8,12" Spacing="2">
-          <!-- Compose is out of scope here (the composer arrives in W4); the button is a visual of the design. -->
           <Button
-              Height="36" Margin="0,0,0,10" HorizontalAlignment="Stretch" IsEnabled="False"
-              AutomationProperties.Name="Compose (available in a later version)"
-              ToolTipService.ToolTip="Compose arrives in a later version">
+              Height="36" Margin="0,0,0,10" HorizontalAlignment="Stretch" Click="Compose_Click"
+              AutomationProperties.Name="Compose"
+              ToolTipService.ToolTip="Compose (C)">
             <Button.Template>
               <ControlTemplate TargetType="Button">
                 <Border Background="{ThemeResource GN.Btn}" CornerRadius="9" Padding="12,0">
