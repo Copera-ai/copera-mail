@@ -67,7 +67,7 @@ public partial class App : Application
                 live = await LiveServices.CreateAsync(new LiveOptions
                 {
                     Data = new DataLocations(root),
-                    TokenStore = new FileTokenStore(Path.Combine(root, "tokens"), new DpapiTokenProtector()),
+                    Credentials = FileAppPasswordStore.ForCurrentUser(new AppPaths(root)),
                     Protector = new DpapiBlobProtector(),
                     PostToUi = action => dispatcher.TryEnqueue(() => action()),
                     CopyText = text => dispatcher.TryEnqueue(() => MainWindow.CopyToClipboard(text)),

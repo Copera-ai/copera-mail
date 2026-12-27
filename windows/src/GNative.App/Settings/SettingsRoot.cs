@@ -1,4 +1,5 @@
 using GNative.App.Controls;
+using GNative.App.Shell;
 using GNative.Core.Mail;
 using GNative.Desktop.Design;
 using GNative.Desktop.Mail;
@@ -47,7 +48,8 @@ internal sealed class SettingsRoot : IPaneHost
         _binder = new ThemeBinder(ThemeResources(initial));
         Build();
         _model.PropertyChanged += (_, args) => OnModelChanged(args.PropertyName);
-        _model.Colors.Changed += (_, _) => RebuildRail();
+        // The colour store changes on whichever thread adds or removes an account: the rail is rebuilt on the UI thread.
+        _model.Colors.Changed += (_, _) => _root.DispatcherQueue.TryEnqueue(RebuildRail);
         _root.ActualThemeChanged += (_, _) =>
         {
             Theme = _root.ActualTheme;
@@ -223,8 +225,7 @@ internal sealed class SettingsRoot : IPaneHost
         {
             foreach (var page in Enum.GetValues<AccountPage>())
             {
-                var count = page == AccountPage.Filters ? _model.FilterCount(_model.Scope.Account!.Value) : null;
-                _menu.Children.Add(MenuRow(page.Glyph(), page.Title(), _model.AccountPage == page, () => _model.AccountPage = page, count?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                _menu.Children.Add(MenuRow(page.Glyph(), page.Title(), _model.AccountPage == page, () => _model.AccountPage = page, null));
             }
         }
         else
@@ -251,7 +252,7 @@ internal sealed class SettingsRoot : IPaneHost
             remove.Resources["ButtonBorderBrushPointerOver"] = _binder.Brush(GnToken.Border);
             remove.Resources["ButtonForeground"] = _binder.Brush(GnToken.Danger);
             remove.Resources["ButtonForegroundPointerOver"] = _binder.Brush(GnToken.Danger);
-            remove.Click += (_, _) => _ = RemoveAccountAsync();
+            remove.Click += (_, _) => _ = UiTasks.RunAsync(RemoveAccountAsync);
             _menuFooter.Children.Add(remove);
         }
 
@@ -303,7 +304,7 @@ internal sealed class SettingsRoot : IPaneHost
         _pane?.Close();
         var context = new PaneContext(_model, _binder, this);
         _pane = account is { } selected
-            ? (_model.AccountPage == AccountPage.Account ? new AccountPane(context, selected) : new FiltersPane(context, selected))
+            ? new AccountPane(context, selected)
             : _model.AppPane switch
             {
                 AppPane.General => new GeneralPane(context),
@@ -326,10 +327,8 @@ internal sealed class SettingsRoot : IPaneHost
             return;
         }
 
-        var revoke = new CheckBox { Content = "Also revoke gnative's access in my Google account", IsChecked = true, Foreground = _binder.Brush(GnToken.Text) };
         var body = new StackPanel { Spacing = 12 };
         body.Children.Add(new TextBlock { Text = $"{account.Email} is removed from this PC: its cached mail, drafts waiting to send and settings. Mail in Gmail is not touched, and other devices stay signed in.", TextWrapping = TextWrapping.Wrap, Foreground = _binder.Brush(GnToken.Text2) });
-        body.Children.Add(revoke);
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -344,7 +343,7 @@ internal sealed class SettingsRoot : IPaneHost
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            await _model.RemoveSelectedAccountAsync(revoke.IsChecked == true);
+            await _model.RemoveSelectedAccountAsync();
         }
     }
 }

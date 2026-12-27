@@ -9,6 +9,7 @@ using GNative.Core.Model;
 using GNative.Core.Preferences;
 using GNative.Core.Web;
 using GNative.Desktop.Composer;
+using GNative.Desktop.Design;
 using GNative.Desktop.Reader;
 using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
@@ -73,7 +74,8 @@ public sealed partial class MainWindow
 
         _readerView = new ConversationView(_reader)
         {
-            TintFor = account => live.Colors.Tint(account) ?? live.Colors.EnsureTint(account),
+            // The pane asks for a colour with no account too (nothing open): that gets the first palette colour and is never stored.
+            TintFor = account => account.Value is null ? AccountPalette.Entries[0].Tint : live.Colors.Tint(account) ?? live.Colors.EnsureTint(account),
             FromOptions = () => [.. ViewModel.RailAccounts.Select(account => new ReplyFromOption(account.Id, account.Name, live.Colors.Tint(account.Id) ?? live.Colors.EnsureTint(account.Id)))],
         };
         _readerView.Router.OpenSettingsForAi = () => OpenSettings(null, AppPane.Ai);
@@ -328,16 +330,16 @@ public sealed partial class MainWindow
 
         var stored = await live.Services.Store.GetMessageAsync(key.Account, messageId);
         var part = stored?.Attachments.FirstOrDefault(attachment => attachment.PartId == partId);
-        if (part?.AttachmentId is not { } attachmentId)
+        if (part is null)
         {
             return null;
         }
 
         try
         {
-            return (AttachmentFiles.SafeName(part.Filename), await live.Services.AttachmentDataAsync(key.Account, messageId, partId, attachmentId));
+            return (AttachmentFiles.SafeName(part.Filename), await live.Services.AttachmentDataAsync(key.Account, messageId, partId));
         }
-        catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Gmail.GmailException)
+        catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Imap.ImapException or GNative.Core.Smtp.SmtpException or GNative.Core.Sync.SyncException)
         {
             ViewModel.ShowToast("Couldn’t download the attachment. Check your connection.");
             return null;
@@ -433,7 +435,7 @@ public sealed partial class MainWindow
             var raw = await live.Services.RawMessageAsync(request.Key.Account, request.MessageId);
             new RawSourceWindow(System.Text.Encoding.UTF8.GetString(raw), Root.ActualTheme).Activate();
         }
-        catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Gmail.GmailException)
+        catch (Exception error) when (error is AppServicesException or HttpRequestException or IOException or GNative.Core.Imap.ImapException or GNative.Core.Smtp.SmtpException or GNative.Core.Sync.SyncException)
         {
             ViewModel.ShowToast("Couldn’t load the original message.");
         }

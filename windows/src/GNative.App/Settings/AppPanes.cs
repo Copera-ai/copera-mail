@@ -41,11 +41,14 @@ internal sealed class GeneralPane : PaneBase
 
         RebuildHost? codes = null;
         codes = Region(() => Card(
-            SwitchRow("Show sign-in codes in a banner", App.General.ShowLoginCodeHud, on =>
-            {
-                Model.Edit(app => app with { General = app.General with { ShowLoginCodeHud = on } });
-                codes?.Rebuild();
-            }, "When a message carries a one-time code, a small banner offers to copy it."),
+            Row(
+                "Show sign-in codes",
+                Popup([("Banner", LoginCodeDisplay.Hud), ("Notification", LoginCodeDisplay.Notification)], App.General.LoginCodeDisplay, display =>
+                {
+                    Model.Edit(app => app with { General = app.General with { LoginCodeDisplay = display } });
+                    codes?.Rebuild();
+                }, "Show sign-in codes"),
+                "A banner offers to copy the code of a new message; Notification leaves it to the message's notification."),
             Row("Banner position", Popup([.. Enum.GetValues<CodeHUDPosition>().Select(position => (position.Title(), position))], App.General.CodeHudPosition, position => Model.Edit(app => app with { General = app.General with { CodeHudPosition = position } }), "Banner position"), null, App.General.ShowLoginCodeHud),
             Row(
                 "Distance from the screen edge",

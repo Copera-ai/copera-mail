@@ -2,6 +2,7 @@ using GNative.App.Onboarding;
 using GNative.App.Settings;
 using GNative.App.Shell;
 using GNative.App.Theming;
+using GNative.Core.Accounts;
 using GNative.Core.Mail;
 using GNative.Core.Model;
 using GNative.Core.Preferences;
@@ -14,6 +15,7 @@ using GNative.Desktop.Shell;
 using GNative.Desktop.ViewModels;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
@@ -50,11 +52,7 @@ public sealed partial class MainWindow
         }
 
         ViewModel.AttachServices(live.Services);
-        if (live.StartupProblem is { } problem)
-        {
-            ViewModel.StartupProblem = problem;
-        }
-
+        ViewModel.AddAccountRequested += () => DispatcherQueue.TryEnqueue(() => ShowOnboarding(live, OnboardingMode.AddInbox));
         ViewModel.PropertyChanged += OnLiveViewModelChanged;
         ApplyThemePreference(live.Preferences.App.Appearance.Theme);
         live.Services.ActionFailed += (_, _, message) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowToast(message));
@@ -131,7 +129,7 @@ public sealed partial class MainWindow
         center.Register(AppCommand.MarkAllRead, ViewModel.MarkOpenMailboxRead);
         center.Register(AppCommand.MoveTo, () => ShowLabelPicker(move: true), CanAct);
         center.Register(AppCommand.EditLabels, () => ShowLabelPicker(move: false), CanAct);
-        center.Register(AppCommand.AddAccount, () => _ = ViewModel.AddAccountAsync());
+        center.Register(AppCommand.AddAccount, ViewModel.RequestAddAccount);
         center.Register(AppCommand.Settings, () => OpenSettings(null));
         RegisterReaderCommands(center, shell);
     }
@@ -157,9 +155,7 @@ public sealed partial class MainWindow
 
                 break;
             case nameof(MainWindowViewModel.ListState):
-            case nameof(MainWindowViewModel.IsSigningIn):
             case nameof(MainWindowViewModel.NoAccounts):
-            case nameof(MainWindowViewModel.StartupProblem):
             case nameof(MainWindowViewModel.FooterDotKind):
                 RenderLive();
                 break;
@@ -184,18 +180,7 @@ public sealed partial class MainWindow
                 _ => GnToken.Danger,
             },
             theme);
-        NoAccountsView.Visibility = ViewModel.NoAccounts && !ViewModel.IsSigningIn ? Visibility.Visible : Visibility.Collapsed;
-        if (ViewModel.HasStartupProblem)
-        {
-            NoAccountsText.Text = ViewModel.StartupProblem;
-            NoAccountsButton.IsEnabled = false;
-        }
-        else
-        {
-            NoAccountsButton.IsEnabled = true;
-        }
-
-        SignInCard.Visibility = ViewModel.IsSigningIn ? Visibility.Visible : Visibility.Collapsed;
+        NoAccountsView.Visibility = ViewModel.NoAccounts ? Visibility.Visible : Visibility.Collapsed;
         if (ViewModel.ListStateAction is { } action)
         {
             ListActionButton.Content = action;
@@ -245,17 +230,7 @@ public sealed partial class MainWindow
 
     // Controls
 
-    private void AddAccount_Click(object sender, RoutedEventArgs e) => _ = ViewModel.AddAccountAsync();
-
-    private void CancelSignIn_Click(object sender, RoutedEventArgs e) => ViewModel.CancelSignIn();
-
-    private void OpenSignInAgain_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.SignInLink is { } link)
-        {
-            _ = Launcher.LaunchUriAsync(link);
-        }
-    }
+    private void AddAccount_Click(object sender, RoutedEventArgs e) => ViewModel.RequestAddAccount();
 
     private void ListAction_Click(object sender, RoutedEventArgs e) => ViewModel.RunListStateAction();
 
@@ -393,7 +368,7 @@ public sealed partial class MainWindow
         flyout.ShowAt(ThreadList);
     }
 
-    /// <summary>Right-click on an account in the rail: Sign in again (when it expired), Account Settings, Remove account.</summary>
+    /// <summary>Right-click on an account in the rail: Update app password (when the login expired), Account Settings, Remove account.</summary>
     private void Account_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
         if (_live is null || ((FrameworkElement)sender).DataContext is not AccountItemViewModel item)
@@ -405,8 +380,8 @@ public sealed partial class MainWindow
         var flyout = new MenuFlyout();
         if (ViewModel.NeedsSignIn(account.Id))
         {
-            var again = new MenuFlyoutItem { Text = "Sign in again" };
-            again.Click += (_, _) => _ = ViewModel.ReauthenticateAsync(account.Id);
+            var again = new MenuFlyoutItem { Text = "Update app password…" };
+            again.Click += (_, _) => _ = UiTasks.RunAsync(() => ShowUpdatePasswordAsync(account));
             flyout.Items.Add(again);
         }
 
@@ -415,7 +390,7 @@ public sealed partial class MainWindow
         flyout.Items.Add(settings);
         flyout.Items.Add(new MenuFlyoutSeparator());
         var remove = new MenuFlyoutItem { Text = "Remove account…" };
-        remove.Click += (_, _) => _ = ConfirmRemoveAsync(account);
+        remove.Click += (_, _) => _ = UiTasks.RunAsync(() => ConfirmRemoveAsync(account), _ => ViewModel.ShowToast("Couldn’t remove the account. Try again."));
         flyout.Items.Add(remove);
         if (args.TryGetPosition(sender, out var point))
         {
@@ -429,6 +404,41 @@ public sealed partial class MainWindow
         args.Handled = true;
     }
 
+    /// <summary>"Update app password…": asks for the new one, verifies it and restarts the account's sync (the view model shows the result).</summary>
+    private async Task ShowUpdatePasswordAsync(RailAccount account)
+    {
+        if (Root.XamlRoot is null)
+        {
+            return;
+        }
+
+        var field = new PasswordBox { PlaceholderText = "App password" };
+        AutomationProperties.SetName(field, "App password");
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Google stopped accepting the app password of {account.Email}. Paste a new one; spaces are fine. Mail stays here meanwhile.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(field);
+        var help = new HyperlinkButton { Content = "Open App passwords", NavigateUri = LiveOnboardingEffects.AppPasswordsPage, Padding = new Thickness(0) };
+        panel.Children.Add(help);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "Update app password",
+            Content = panel,
+            PrimaryButtonText = "Update",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = Root.ActualTheme,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.UpdateAppPasswordAsync(account.Id, AppPasswordInput.Normalized(field.Password));
+        }
+    }
+
     private async Task ConfirmRemoveAsync(RailAccount account)
     {
         if (Root.XamlRoot is null)
@@ -436,17 +446,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        var revoke = new CheckBox
-        {
-            Content = "Also revoke gnative's access at Google (this signs gnative out on your other devices too)",
-        };
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
             Text = $"{account.Email} and its mail are removed from this PC. Your mail at Google is not touched, and your other devices keep working.",
             TextWrapping = TextWrapping.Wrap,
         });
-        panel.Children.Add(revoke);
         var dialog = new ContentDialog
         {
             XamlRoot = Root.XamlRoot,
@@ -459,7 +464,7 @@ public sealed partial class MainWindow
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
-            await ViewModel.RemoveAccountAsync(account.Id, revoke.IsChecked == true);
+            await ViewModel.RemoveAccountAsync(account.Id);
         }
     }
 
@@ -481,7 +486,7 @@ public sealed partial class MainWindow
             () => ViewModel.RailAccounts)
         {
             Version = Version,
-            OnAddAccount = () => _ = ViewModel.AddAccountAsync(),
+            OnAddAccount = ViewModel.RequestAddAccount,
         };
         if (scope is { } chosen)
         {
@@ -512,32 +517,37 @@ public sealed partial class MainWindow
         }
 
         ViewModel.Refresh();
-        if (OnboardingFlow.ShouldShow(live.Services.Preferences.OnboardingCompleted, ViewModel.RailAccounts.Count) && !live.StartupProblemBlocksSignIn)
+        if (OnboardingFlow.ShouldShow(live.Services.Preferences.OnboardingCompleted, ViewModel.RailAccounts.Count))
         {
-            ShowOnboarding(live);
+            ShowOnboarding(live, OnboardingMode.FirstRun);
         }
     }
 
-    private void ShowOnboarding(LiveApp live)
+    private void ShowOnboarding(LiveApp live, OnboardingMode mode)
     {
         if (_onboarding is not null)
         {
+            _onboarding.Activate();
             return;
         }
 
         var effects = new LiveOnboardingEffects(
             live.Services,
             address => _ = Launcher.LaunchUriAsync(address),
-            CopyToClipboard,
             () => Task.FromResult(true),
             () => _ = Launcher.LaunchUriAsync(new Uri("ms-settings:defaultapps")));
-        var model = new OnboardingModel(effects);
+        var model = new OnboardingModel(effects, mode);
         var theme = Root.ActualTheme;
         _onboarding = new OnboardingWindow(model, theme);
         _onboarding.Closed += (_, _) =>
         {
             _onboarding = null;
             ViewModel.Refresh();
+            if (model.Account is { } email
+                && ViewModel.RailAccounts.FirstOrDefault(item => string.Equals(item.Email, email, StringComparison.OrdinalIgnoreCase)) is { } added)
+            {
+                ViewModel.AccountConnected(added.Id, email);
+            }
         };
         _onboarding.Activate();
     }

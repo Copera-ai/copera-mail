@@ -1,3 +1,6 @@
+using GNative.App.Onboarding;
+using GNative.App.Shell;
+using GNative.Core.Accounts;
 using GNative.Core.Preferences;
 using GNative.Desktop.Design;
 using GNative.Desktop.Settings;
@@ -9,12 +12,15 @@ using Microsoft.UI.Xaml.Shapes;
 
 namespace GNative.App.Settings;
 
-/// <summary>An account's page: description, thread colour, where it shows, notifications, signatures, sign-in.</summary>
+/// <summary>An account's page: description, app password, thread colour, where it shows, notifications, signatures.</summary>
 internal sealed class AccountPane : PaneBase
 {
     private readonly AccountPageModel _page;
     private RebuildHost? _colour;
     private RebuildHost? _signatures;
+    private RebuildHost? _signIn;
+    private bool _showsPasswordForm;
+    private string _newPassword = string.Empty;
 
     public AccountPane(PaneContext context, GNative.Desktop.Mail.RailAccount account)
         : base(context)
@@ -27,11 +33,15 @@ internal sealed class AccountPane : PaneBase
     public override UIElement Build()
     {
         var parts = new List<UIElement> { Header() };
-        if (_page.NeedsSignIn)
+        _page.PropertyChanged += (_, args) =>
         {
-            parts.Add(Group(null, Card(Row("Sign in again", PrimaryButton("Sign In…", () => _ = _page.ReauthenticateAsync()), "Google asked for your password again. Mail stays here meanwhile."))));
-        }
-
+            if (args.PropertyName is nameof(AccountPageModel.Updating) or nameof(AccountPageModel.Problem))
+            {
+                _signIn?.Rebuild();
+            }
+        };
+        _signIn = Region(SignInSection);
+        parts.Add(_signIn.Root);
         _colour = Region(ColourCard);
         parts.Add(Group("Thread colour", _colour.Root, "The colour marks this account's conversations in the list, the rail and the composer."));
         parts.Add(Group("Where it shows", WhereItShows()));
@@ -50,6 +60,98 @@ internal sealed class AccountPane : PaneBase
     {
         await _page.LoadAsync();
         _signatures?.Rebuild();
+    }
+
+    /// <summary>The app password of the account: a banner when Google stopped accepting it, the row to replace it, and the form.</summary>
+    private UIElement SignInSection()
+    {
+        var parts = new List<UIElement>();
+        if (_page.NeedsSignIn)
+        {
+            var texts = Column(2, Text("Google needs a new app password.", GnToken.Text, GnFont.Control, FontWeights.Bold), Text($"The old one was revoked or changed. Add a new one to keep syncing {Account.Email}.", GnToken.Text2, GnFont.Hint, wrap: true));
+            var banner = new Grid { ColumnSpacing = GnSpacing.M };
+            banner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            banner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            banner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = Icon("\uE783", 18, GnToken.Danger);
+            Grid.SetColumn(texts, 1);
+            var update = PrimaryButton("Update app password", ShowForm);
+            Grid.SetColumn(update, 2);
+            banner.Children.Add(icon);
+            banner.Children.Add(texts);
+            banner.Children.Add(update);
+            banner.Margin = new Thickness(GnSpacing.M);
+            parts.Add(Card(banner));
+        }
+
+        if (_showsPasswordForm)
+        {
+            parts.Add(PasswordForm());
+        }
+
+        var status = Text(_page.NeedsSignIn ? "Needs a new app password" : "Connected with an app password", _page.NeedsSignIn ? GnToken.Danger : GnToken.Text2);
+        var row = Row("App password", RowOf(GnSpacing.M, status, SecondaryButton(_showsPasswordForm ? "Hide" : "Update app password", () =>
+        {
+            _showsPasswordForm = !_showsPasswordForm;
+            _signIn?.Rebuild();
+        })));
+        parts.Add(Group("Sign-in", Card(row), "The app password stays on this PC, protected for your Windows user. Changing your Google password revokes it."));
+        return Column(GnSpacing.L, [.. parts]);
+    }
+
+    private void ShowForm()
+    {
+        _showsPasswordForm = true;
+        _signIn?.Rebuild();
+    }
+
+    private Border PasswordForm()
+    {
+        var box = AppPasswordViews.CreatePasswordBox(T.Brush, _newPassword);
+        box.MaxWidth = 380;
+        box.HorizontalAlignment = HorizontalAlignment.Left;
+        var save = PrimaryButton(_page.Updating ? "Checking…" : "Verify and Save", () => _ = UiTasks.RunAsync(SaveAsync));
+        save.IsEnabled = AppPasswordInput.IsComplete(_newPassword) && !_page.Updating;
+        box.PasswordChanged += (_, _) =>
+        {
+            _newPassword = box.Password;
+            save.IsEnabled = AppPasswordInput.IsComplete(_newPassword) && !_page.Updating;
+        };
+        box.KeyDown += (_, args) =>
+        {
+            if (args.Key == Windows.System.VirtualKey.Enter && save.IsEnabled)
+            {
+                args.Handled = true;
+                _ = UiTasks.RunAsync(SaveAsync);
+            }
+        };
+        var parts = new List<UIElement> { Text($"New app password for {Account.Email}", GnToken.Text, GnFont.Control, FontWeights.Bold), box };
+        if (_page.Problem is { } problem)
+        {
+            parts.Add(Text(problem, GnToken.Danger, GnFont.Hint, wrap: true));
+        }
+
+        parts.Add(AppPasswordViews.Help(T.Brush, () => _ = AppPasswordViews.ShowStepsAsync(Host.XamlRoot, Host.Theme, T.Brush)));
+        var buttons = RowOf(GnSpacing.S, save);
+        if (_page.Updating)
+        {
+            buttons.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+        }
+
+        parts.Add(buttons);
+        var form = Column(GnSpacing.M, [.. parts]);
+        form.Margin = new Thickness(GnSpacing.M);
+        return Card(form);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (await _page.UpdateAppPasswordAsync(AppPasswordInput.Normalized(_newPassword)))
+        {
+            _newPassword = string.Empty;
+            _showsPasswordForm = false;
+            _signIn?.Rebuild();
+        }
     }
 
     private StackPanel Header()
@@ -168,95 +270,5 @@ internal sealed class AccountPane : PaneBase
             Row("Replies and forwards", Popup(options, current.ReplySignatureId ?? string.Empty, value => _page.SetReplySignature(Id(value)), "Reply signature", 160)),
             Row("Edit signatures", SecondaryButton("Edit Signatures…", () =>
                 _page.EditSignatures()), "Signatures are written once, in Writing, and shared by every account."));
-    }
-}
-
-/// <summary>An account's Filters page: its Gmail filters, an editor and a footnote.</summary>
-internal sealed class FiltersPane : PaneBase
-{
-    private readonly FiltersPageModel _filters;
-    private RebuildHost? _body;
-
-    public FiltersPane(PaneContext context, GNative.Desktop.Mail.RailAccount account)
-        : base(context)
-    {
-        _filters = new FiltersPageModel(context.Model, account);
-    }
-
-    public override UIElement Build()
-    {
-        _filters.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName != nameof(FiltersPageModel.Draft))
-            {
-                _body?.Rebuild();
-            }
-        };
-        _body = Region(BuildBody);
-        _ = _filters.LoadAsync();
-        return _body.Root;
-    }
-
-    private UIElement BuildBody()
-    {
-        if (!_filters.Loaded)
-        {
-            return Hint("Loading filters…");
-        }
-
-        var list = new StackPanel();
-        foreach (var item in _filters.Filters)
-        {
-            var captured = item;
-            var selected = _filters.Selection == item.Id;
-            var content = Column(2, Text(item.Draft.Summary, GnToken.Text, GnFont.Control, FontWeights.Medium), Text(item.Draft.ActionsLine, GnToken.Text3, GnFont.Hint));
-            content.Margin = new Thickness(GnSpacing.L, 6, GnSpacing.L, 6);
-            var button = RowButton(content, selected, () => _filters.Select(captured));
-            list.Children.Add(button);
-        }
-
-        var listCard = Card(list, ListFooter(_filters.Count, _filters.Selection is not null && !_filters.IsNew, _filters.StartNew, () => _ = _filters.DeleteSelectedAsync()));
-        var parts = new List<UIElement> { Group(_filters.ListTitle, listCard, FiltersPageModel.ListFootnote) };
-        if (_filters.Draft is not null)
-        {
-            parts.Add(Group(_filters.EditorTitle, Editor(_filters.Draft)));
-        }
-
-        return Column(GnSpacing.Xl, [.. parts]);
-    }
-
-    private StackPanel Editor(FilterDraft draft)
-    {
-        Grid TextRow(string title, string value, Func<FilterDraft, string, FilterDraft> write) =>
-            Row(title, Field(title, value, text => _filters.Edit(current => write(current, text)), width: 280));
-        Grid Flag(string title, bool value, Func<FilterDraft, bool, FilterDraft> write) =>
-            SwitchRow(title, value, on => _filters.Edit(current => write(current, on)));
-
-        var match = Card(
-            TextRow("From", draft.From, (current, text) => current with { From = text }),
-            TextRow("To", draft.To, (current, text) => current with { To = text }),
-            TextRow("Subject", draft.Subject, (current, text) => current with { Subject = text }),
-            TextRow("Has the words", draft.HasWords, (current, text) => current with { HasWords = text }),
-            TextRow("Doesn't have", draft.DoesntHave, (current, text) => current with { DoesntHave = text }),
-            Flag("Has an attachment", draft.HasAttachment, (current, on) => current with { HasAttachment = on }));
-        var labels = new List<(string, string)> { ("Choose a label", string.Empty) };
-        labels.AddRange(_filters.Labels.Select(label => (label.Name, label.Id)));
-        var actions = Card(
-            Flag("Skip the Inbox", draft.SkipInbox, (current, on) => current with { SkipInbox = on }),
-            Flag("Mark as read", draft.MarkRead, (current, on) => current with { MarkRead = on }),
-            Flag("Star it", draft.Star, (current, on) => current with { Star = on }),
-            Flag("Delete it", draft.MoveToTrash, (current, on) => current with { MoveToTrash = on }),
-            Flag("Forward it", draft.ForwardEnabled, (current, on) => current with { ForwardEnabled = on }),
-            Row("Apply the label", Popup(labels, draft.LabelId ?? string.Empty, id => _filters.SetLabel(id.Length == 0 ? null : id), "Label", 180)));
-        if (draft.ForwardEnabled)
-        {
-            actions = Card(actions, TextRow("Forward to", draft.ForwardTo, (current, text) => current with { ForwardTo = text }));
-        }
-
-        UIElement message = _filters.Message is { } text ? Text(text, _filters.Error is null ? GnToken.Text3 : GnToken.Danger, GnFont.Hint, wrap: true) : new Border();
-        var buttons = RowOf(GnSpacing.S, SecondaryButton("Cancel", _filters.Cancel), PrimaryButton(_filters.Saving ? "Saving…" : "Save Filter", () => _ = _filters.SaveAsync()));
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        ((Button)buttons.Children[1]).IsEnabled = _filters.CanSave;
-        return Column(GnSpacing.M, match, actions, message, buttons);
     }
 }

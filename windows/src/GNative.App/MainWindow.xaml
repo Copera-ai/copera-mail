@@ -96,7 +96,7 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <!-- "+" opens a small menu: Add account (arrives with sign-in) and Add view. -->
+          <!-- "+" opens a small menu: Add account and Add view. -->
           <Button
               x:Name="AddButton"
               Style="{StaticResource GnPlainButtonStyle}"
@@ -431,34 +431,19 @@
       <Button x:Name="ListActionButton" Margin="0,6,0,0" HorizontalAlignment="Center" Click="ListAction_Click" Visibility="Collapsed" />
     </StackPanel>
 
-    <!-- No Accounts: the first screen of an app without an account (and the setup message when there is no OAuth client). -->
+    <!-- No Accounts: the first screen of an app without an account. -->
     <Grid x:Name="NoAccountsView" Grid.Column="2" Grid.ColumnSpan="5" Background="{ThemeResource GN.BgSurface}" Visibility="Collapsed">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" MaxWidth="420">
         <FontIcon Glyph="&#xE715;" FontFamily="{StaticResource GnIcons}" FontSize="34" Foreground="{ThemeResource GN.Text3}" HorizontalAlignment="Center" />
         <TextBlock Text="No Accounts" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" />
         <TextBlock
             x:Name="NoAccountsText" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="{ThemeResource GN.Text2}"
-            Text="Add a Gmail account to read your mail here. You sign in with Google in your browser; nothing is stored outside this PC." />
+            Text="Add a Gmail or Google Workspace inbox to read your mail here. gnative signs in with an app password that stays on this PC." />
         <Button x:Name="NoAccountsButton" Content="Add Account" HorizontalAlignment="Center" Margin="0,8,0,0" Click="AddAccount_Click" AutomationProperties.Name="Add Account" />
       </StackPanel>
     </Grid>
 
-    <!-- Waiting for Google in the browser. -->
-    <Grid x:Name="SignInCard" Grid.Column="2" Grid.ColumnSpan="5" Background="{ThemeResource GN.BgSurface}" Visibility="Collapsed">
-      <Border CornerRadius="12" Padding="28,24" Background="{ThemeResource GN.BgRaised}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
-        <StackPanel Spacing="12">
-          <ProgressRing IsActive="True" Width="28" Height="28" HorizontalAlignment="Center" />
-          <TextBlock Text="Waiting for Google in your browser…" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-          <TextBlock Text="Finish signing in there. gnative never sees your password." FontSize="12" Foreground="{ThemeResource GN.Text2}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-            <Button Content="Open the page again" Click="OpenSignInAgain_Click" />
-            <Button Content="Cancel" Click="CancelSignIn_Click" />
-          </StackPanel>
-        </StackPanel>
-      </Border>
-    </Grid>
-
-    <!-- Toast: results of actions and sign-in, with Undo / Retry. -->
+    <!-- Toast: results of actions and account changes, with Undo / Retry. -->
     <Border
         x:Name="ToastHost" Grid.Column="2" Grid.ColumnSpan="5" Margin="0,0,0,20" Padding="16,10" CornerRadius="10"
         Background="{ThemeResource GN.BgRaised}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1"

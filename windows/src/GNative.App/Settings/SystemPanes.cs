@@ -330,7 +330,7 @@ internal sealed class AdvancedPane : PaneBase
         var parts = new List<UIElement> { Group("Cache", CacheCard()) };
         var troubleshooting = Card(
             Row("Retry failed actions", SecondaryButton("Retry", () => _ = _advanced.RetryFailedActionsAsync()), "Sends again what could not reach Gmail."),
-            Row("Test notifications", SecondaryButton("Send Test", () => _ = _advanced.TestPushAsync()), "Asks the server for a test push to this PC."));
+            Row("Test notifications", SecondaryButton("Send Test", () => _ = _advanced.TestPushAsync()), "Posts a test notification on this PC."));
         parts.Add(Group("Troubleshooting", troubleshooting, _advanced.Done));
         if (_advanced.HasUpdates)
         {
