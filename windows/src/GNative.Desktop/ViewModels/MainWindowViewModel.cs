@@ -170,6 +170,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (Set(ref _selectedThread, value))
             {
                 Raise(nameof(HasSelection));
+                Raise(nameof(ShowsReaderActions));
                 Raise(nameof(ReaderSubject));
                 Raise(nameof(ReaderSender));
                 Raise(nameof(ReaderMeta));
@@ -181,6 +182,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public bool HasSelection => _selectedThread is not null;
+
+    /// <summary>The reader toolbar shows Archive and Move to Trash while a conversation is open (they do nothing on the fixture mailbox).</summary>
+    public bool ShowsReaderActions => _selectedThread is not null;
 
     public bool HasNoSelection => _selectedThread is null;
 
@@ -361,6 +365,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (PositionOf(key) >= 0)
         {
+            ClearChecked();
+            _anchor = key;
             Navigation.SelectThread(key);
         }
     }
@@ -372,6 +378,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             return;
         }
+
+        ClearChecked();
 
         // The displayed order: the list groups by day, so a pinned old thread is not at the top. Titles are skipped.
         var step = Math.Sign(offset);
@@ -479,6 +487,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void Rebuild()
     {
         (_shownScope, _shownMailbox, _shownFilter) = (Navigation.Scope, Navigation.Mailbox, _filter);
+        if (_checked.Count > 0)
+        {
+            _checked.Clear();
+            RaiseChecked();
+        }
+
+        _anchor = null;
         LoadRows();
         DropMissingSelection();
         BuildRail();
@@ -492,6 +507,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _accountList = _source.Accounts();
         Navigation.Reconcile(_accountList.Select(account => account.Id));
         _rows = [.. _source.Threads(CurrentQuery())];
+        PruneChecked();
     }
 
     /// <summary>
@@ -505,7 +521,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _rebuilding = true;
             try
             {
-                Navigation.ClearSelection();
+                // An archived or trashed conversation hands the reader to its neighbour (see PrepareAdvance).
+                if (_advance is { } advance && advance.From == open && _rows.Any(row => row.Key == advance.To))
+                {
+                    Navigation.SelectThread(advance.To);
+                }
+                else
+                {
+                    Navigation.ClearSelection();
+                }
+
+                _advance = null;
             }
             finally
             {

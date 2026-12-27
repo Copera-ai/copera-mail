@@ -11,6 +11,22 @@ using Microsoft.UI.Xaml.Media;
 
 namespace GNative.App.Controls;
 
+/// <summary>The icon buttons that show on a row while the pointer is over it.</summary>
+public enum QuickAction
+{
+    Archive,
+    Trash,
+    ToggleRead,
+}
+
+/// <summary>The hover button that was clicked and the row it belongs to.</summary>
+public sealed class QuickActionEventArgs(QuickAction action, ThreadRowViewModel row) : EventArgs
+{
+    public QuickAction Action { get; } = action;
+
+    public ThreadRowViewModel Row { get; } = row;
+}
+
 /// <summary>
 /// One list row, 60 high with a 54 high card (3 above and below, 8 at the sides, radius 9). States: read, unread, hover, selected
 /// (card plus a fade of the account colour), pinned, starred, sign-in code, snoozed, scheduled and draft.
@@ -49,6 +65,10 @@ public sealed partial class ThreadRowControl : ThemedControl
     private Run? _snippet;
     private Border? _codePill;
     private TextBlock? _codeText;
+    private Border? _actions;
+    private Button? _readButton;
+    private FontIcon? _readIcon;
+    private readonly List<FontIcon> _actionIcons = [];
 
     public ThreadRowControl()
     {
@@ -64,6 +84,9 @@ public sealed partial class ThreadRowControl : ThemedControl
             _hover = false;
         };
     }
+
+    /// <summary>A hover button was clicked; it acts on this row only and leaves the selection alone.</summary>
+    public event EventHandler<QuickActionEventArgs>? QuickActionRequested;
 
     public ThreadRowViewModel? Row
     {
@@ -107,7 +130,7 @@ public sealed partial class ThreadRowControl : ThemedControl
 
     private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ThreadRowViewModel.IsSelected))
+        if (e.PropertyName is nameof(ThreadRowViewModel.IsSelected) or nameof(ThreadRowViewModel.IsChecked))
         {
             Render();
         }
@@ -119,6 +142,14 @@ public sealed partial class ThreadRowControl : ThemedControl
         {
             _hover = value;
             Render();
+        }
+    }
+
+    private void RaiseQuick(QuickAction action)
+    {
+        if (Row is { } row)
+        {
+            QuickActionRequested?.Invoke(this, new QuickActionEventArgs(action, row));
         }
     }
 
@@ -135,7 +166,7 @@ public sealed partial class ThreadRowControl : ThemedControl
         }
 
         var row = vm.Row;
-        var selected = vm.IsSelected;
+        var selected = vm.IsSelected || vm.IsChecked;
         var cardToken = selected ? GnToken.BgRaised : _hover ? GnToken.BgHover : GnToken.BgSurface;
         var unread = row.IsUnread;
         var tint = Tint(vm.TintKey);
@@ -185,6 +216,18 @@ public sealed partial class ThreadRowControl : ThemedControl
         _codePill.BorderBrush = Token(GnToken.Border);
         _codeText!.Text = row.Code ?? string.Empty;
         _codeText.Foreground = Token(GnToken.Text);
+
+        // The hover buttons replace the time and the flags (Mac: QuickActions); only their visibility changes while the pointer moves.
+        _actions!.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
+        _actions.Background = Token(cardToken);
+        _readIcon!.Glyph = unread ? "\uE8C3" : "\uE715";
+        var readLabel = unread ? "Mark as read" : "Mark as unread";
+        ToolTipService.SetToolTip(_readButton!, readLabel);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_readButton!, readLabel);
+        foreach (var icon in _actionIcons)
+        {
+            icon.Foreground = Token(GnToken.Text);
+        }
     }
 
     private void Show(FontIcon icon, bool visible, GnToken foreground)
@@ -230,7 +273,45 @@ public sealed partial class ThreadRowControl : ThemedControl
         _root.Children.Add(_cardLayer);
         _root.Children.Add(_fadeLayer);
         _root.Children.Add(card);
+        _root.Children.Add(BuildActions());
         Content = _root;
+    }
+
+    private Border BuildActions()
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        panel.Children.Add(ActionButton("\uE7B8", "Archive", QuickAction.Archive, out _));
+        panel.Children.Add(ActionButton("\uE74D", "Move to Trash", QuickAction.Trash, out _));
+        _readButton = ActionButton("\uE715", "Mark as unread", QuickAction.ToggleRead, out _readIcon);
+        panel.Children.Add(_readButton);
+        _actions = new Border
+        {
+            Child = panel,
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(2, 0, 2, 0),
+            Margin = new Thickness(0, 6, 14, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed,
+        };
+        return _actions;
+    }
+
+    private Button ActionButton(string glyph, string label, QuickAction action, out FontIcon icon)
+    {
+        icon = Icon(glyph, 12);
+        _actionIcons.Add(icon);
+        var button = new Button
+        {
+            Width = 24,
+            Height = 24,
+            Style = (Style)Application.Current.Resources["GnRowButtonStyle"],
+            Content = icon,
+        };
+        ToolTipService.SetToolTip(button, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        button.Click += (_, _) => RaiseQuick(action);
+        return button;
     }
 
     private static Border CardLayer() => new()

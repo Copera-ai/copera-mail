@@ -6,6 +6,13 @@ import GNWeb
 import Observation
 import SwiftUI
 
+/// The services' way into the notch island: hops to the main actor and hands the message to the app's single `SystemIntegration`.
+struct SystemMailIsland: MailIslandPresenting {
+    func present(_ item: MailIslandItem) async {
+        await MainActor.run { SystemIntegration.shared?.presentMail(item) }
+    }
+}
+
 /// Everything that ties the app to the system and is not a window of its own: the Dock icon, `mailto:` links, the Focus filter, the menu
 /// bar item, the code HUD, Gmail's single keys, the app menus and the onboarding. One instance per app run (`SystemScenes` makes it).
 @MainActor
@@ -69,6 +76,7 @@ final class SystemIntegration {
         watch()
         #if DEBUG
         if Self.debugFlag("-GNDebugCodeIsland") { showDebugCodeIsland() }
+        if Self.debugFlag("-GNDebugMailIsland") { showDebugMailIsland() }
         #endif
     }
 
@@ -175,6 +183,15 @@ final class SystemIntegration {
             }
         }
     }
+
+    /// `-GNDebugMailIsland` shows a made-up message a moment after launch (with `-GNDebugCodeIslandPill` as the no-notch pill and
+    /// `-GNDebugCodeIslandCapturable` held until dismissed and readable by screen capture).
+    private func showDebugMailIsland() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.island.present(CodeHUDPreview.mailContent)
+        }
+    }
     #endif
 
     static func debugFlag(_ name: String) -> Bool {
@@ -194,6 +211,20 @@ final class SystemIntegration {
         case .code: return HUDContent(kind: .code(arrival.displayCode ?? ""), source: source, tint: tint, symbol: "number", logoURL: logo)
         case let .link(url): return HUDContent(kind: .link(url), source: source, tint: tint, symbol: "doc.text", logoURL: logo)
         }
+    }
+
+    /// A new message for the island (Settings › Notifications › "Show new mail in"). Clicking it opens that account's thread.
+    func presentMail(_ item: MailIslandItem) {
+        guard focus.isVisible(item.accountID) else { return }
+        if item.playsSound { NotificationSoundPlayer.play() }
+        // Over a full-screen app the notch is hidden, and the island would sit on top of the app's content.
+        guard !FullScreenProbe.frontmostAppIsFullScreen() else { return }
+        let content = HUDContent(
+            kind: .mail(subject: item.subject.isEmpty ? "(no subject)" : item.subject, snippet: item.snippet),
+            source: item.sender, tint: main.tintFor(item.accountID), symbol: "envelope"
+        )
+        let intent = item.payload.intent
+        island.present(content) { [weak self] in Task { await self?.main.open(intent) } }
     }
 
     /// "Sent late": a scheduled or queued message left later than planned (the Mac was off or asleep).

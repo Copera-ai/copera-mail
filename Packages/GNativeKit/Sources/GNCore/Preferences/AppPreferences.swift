@@ -204,8 +204,20 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
     public var bannerAction = BannerAction.archive
     public var sound = NotificationSound.standard
     public var schedule = NotificationSchedule()
+    /// Where new mail shows up, for every inbox without its own choice. Today's behaviour (Notification Center) by default.
+    public var delivery = NotificationDelivery.system
 
     public init() {}
+
+    // Settings saved by an older version lack the newer keys: each falls back to its default instead of dropping the whole panel.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        bannerAction = try values.decodeIfPresent(BannerAction.self, forKey: .bannerAction) ?? bannerAction
+        sound = try values.decodeIfPresent(NotificationSound.self, forKey: .sound) ?? sound
+        schedule = try values.decodeIfPresent(NotificationSchedule.self, forKey: .schedule) ?? schedule
+        delivery = (try? values.decodeIfPresent(NotificationDelivery.self, forKey: .delivery)) ?? delivery
+    }
 }
 
 public struct AIPreferences: Codable, Equatable, Sendable {
@@ -282,6 +294,8 @@ public struct AccountPreferences: Codable, Equatable, Sendable {
     public var description: String?
     public var notify = NotifyScope.inbox
     public var sound = NotificationSound.standard
+    /// Where this inbox's new mail shows up; `nil` is "Same as default" (the global choice).
+    public var delivery: NotificationDelivery?
     /// Signature ids (they live in the store) for a new message and for a reply.
     public var newMessageSignatureID: String?
     public var replySignatureID: String?

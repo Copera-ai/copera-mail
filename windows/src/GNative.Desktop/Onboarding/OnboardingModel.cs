@@ -48,7 +48,7 @@ public static class AccountConnectorMessages
     public static string Onboarding(AccountConnectorError error) => error switch
     {
         AccountConnectorError.WrongPassword =>
-            "Google didn't accept that password. It is most likely not an app password, or it was revoked. Create a new one and try again.",
+            "Google didn't accept this app password. Check that you pasted the app password, not your Google password, or create a new one.",
         AccountConnectorError.ImapDisabled =>
             "IMAP is turned off for this account, or your Workspace admin doesn't allow it. Ask your admin to turn IMAP on, then try again.",
         AccountConnectorError.Network => "Couldn't reach Google. Check your connection and try again.",
@@ -134,6 +134,11 @@ public sealed class OnboardingModel : ObservableObject
     public bool IsWorkspace => AppPasswordInput.IsWorkspace(Email);
 
     public bool PasswordIsComplete => AppPasswordInput.IsComplete(Password);
+
+    /// <summary>The hint under the field: shown while something is typed and it is not yet a whole app password.</summary>
+    public const string PasswordFormatHint = "An app password is 16 letters, like abcd efgh ijkl mnop. Your regular Google password won't work.";
+
+    public bool ShowsPasswordFormatHint => Password.Length > 0 && !PasswordIsComplete;
 
     /// <summary>Raised once, when the flow ends (any way out); the argument says whether an inbox was added.</summary>
     public event Action<bool>? Finished;
@@ -354,6 +359,7 @@ public sealed class OnboardingModel : ObservableObject
         Raise(nameof(EmailIsValid));
         Raise(nameof(IsWorkspace));
         Raise(nameof(PasswordIsComplete));
+        Raise(nameof(ShowsPasswordFormatHint));
         Raise(string.Empty);
     }
 }

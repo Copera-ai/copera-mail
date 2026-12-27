@@ -57,6 +57,23 @@ public enum BannerAction: String, Codable, CaseIterable, Sendable { case archive
 
 public enum NotificationSound: String, Codable, CaseIterable, Sendable { case standard, none }
 
+/// Where a new-mail notification appears: the notch island, Notification Center, both, or nowhere. Global, with an optional override per inbox.
+public enum NotificationDelivery: String, Codable, CaseIterable, Sendable {
+    case notch, notchAndSystem, system, none
+
+    public var settingsTitle: String {
+        switch self {
+        case .notch: "Notch only"
+        case .notchAndSystem: "Notch and Notification Center"
+        case .system: "Notification Center only"
+        case .none: "None"
+        }
+    }
+
+    public var showsInNotch: Bool { self == .notch || self == .notchAndSystem }
+    public var showsInSystem: Bool { self == .system || self == .notchAndSystem }
+}
+
 /// "Notify me about" of one account.
 public enum NotifyScope: String, Codable, CaseIterable, Sendable { case all, inbox, important, none }
 

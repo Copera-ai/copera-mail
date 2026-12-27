@@ -56,6 +56,19 @@ public struct DomainPreferences: Sendable {
         return global.schedule.weekdays.contains(parts.weekday ?? 1) && minute >= global.schedule.startMinute && minute < global.schedule.endMinute
     }
 
+    /// Where a new message of `account` shows: the account's own choice, else the global one.
+    public func delivery(for account: AccountID) -> NotificationDelivery {
+        storage.account(account).delivery ?? storage.loadApp().notifications.delivery
+    }
+
+    /// Where a sign-in code is shown (Settings › General › Login codes).
+    public var loginCodeDisplay: LoginCodeDisplay { storage.loadApp().general.loginCodeDisplay }
+
+    /// Whether the new-mail sound plays: off when the global sound or the account's sound is "None".
+    public func soundEnabled(for account: AccountID) -> Bool {
+        storage.loadApp().notifications.sound == .standard && storage.account(account).sound == .standard
+    }
+
     /// The account's own switch: off is "Notify me about: None", on goes back to Inbox.
     public func setNotificationsEnabled(_ enabled: Bool, for account: AccountID) {
         var value = storage.account(account)

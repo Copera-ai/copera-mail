@@ -154,7 +154,7 @@ public sealed partial class MainWindowViewModel
     private ThreadRowViewModel RowOf(ThreadRow row)
     {
         var (text, icon) = TimeOf(row);
-        return new ThreadRowViewModel(row, TintKeys.For(_tintOf(row.Key.Account)), text, icon, row.Key == Navigation.SelectedThread);
+        return new ThreadRowViewModel(row, TintKeys.For(_tintOf(row.Key.Account)), text, icon, row.Key == Navigation.SelectedThread, _checked.Contains(row.Key));
     }
 
     /// <summary>Snoozed rows show when they return (the default 08:00 is left out), scheduled rows when they go out.</summary>

@@ -60,6 +60,10 @@ extension AppServices {
     /// A notification per new message, unless the account's notifications are off. `userInfo` always names the account.
     func announce(_ messages: [NewMessage], account: AccountID) async {
         guard focusMute.allows(account), preferences.notificationsAllowed(for: account) else { return }
+        // The delivery only decides where: Notification Center, the notch island, both or neither.
+        let delivery = preferences.delivery(for: account)
+        guard delivery != .none else { return }
+        let sound = preferences.soundEnabled(for: account)
         for message in messages {
             let id = "\(account.rawValue)|\(message.messageID)"
             let snippet = HTMLText.decodeSnippet(message.snippet)
@@ -68,8 +72,20 @@ extension AppServices {
             let title = message.senderName ?? message.senderEmail ?? "New message"
             let body = snippet.isEmpty ? message.subject : "\(message.subject)\n\(snippet)"
             let payload = NotificationPayload(accountID: account, mailbox: SystemLabel.inbox, threadID: message.threadID)
-            delivered[id] = DeliveredNotification(accountID: account, threadID: message.threadID, messageID: message.messageID)
-            await configuration.notificationCenter.post(MailNotification(id: id, title: title, body: body, payload: payload, hasCode: code != nil))
+            if delivery.showsInSystem {
+                delivered[id] = DeliveredNotification(accountID: account, threadID: message.threadID, messageID: message.messageID)
+                await configuration.notificationCenter.post(
+                    MailNotification(id: id, title: title, body: body, payload: payload, hasCode: code != nil, playsSound: sound)
+                )
+            }
+            // A message with a sign-in code already has its code island when Login codes says "Notch": never twice. With any other
+            // code display it is routed like normal mail, so it never ends up shown nowhere.
+            if delivery.showsInNotch, code == nil || preferences.loginCodeDisplay != .notch {
+                await configuration.mailIsland.present(MailIslandItem(
+                    accountID: account, mailbox: SystemLabel.inbox, threadID: message.threadID, messageID: message.messageID,
+                    sender: title, subject: message.subject, snippet: snippet, playsSound: sound && !delivery.showsInSystem
+                ))
+            }
         }
     }
 

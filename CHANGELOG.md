@@ -3,6 +3,15 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.2
+
+- **Easier sign-in**: the inbox step now explains in two numbered steps that Copera Mail needs an app password, not your Google password, with a button to create one and a hint when what you typed isn't a 16-letter app password.
+- **Pasting the app password just works**: spaces, line breaks and invisible characters that come along when copying from Google are removed.
+- **New mail in the notch (Mac)**: choose where new mail shows up — Notch only, Notch and Notification Center, Notification Center only, or None — for all inboxes and per inbox (Settings › Notifications).
+- **Move to Trash and multi-select (Windows)**: hover a conversation for Archive, Move to Trash and Mark read/unread; Ctrl/Shift-click or Ctrl+A to select several and act on all of them; Archive and Move to Trash buttons at the top of the open conversation.
+- **Fixed (Windows)**: opening an unread conversation no longer gets stuck on "Loading conversation…".
+- **Fixed (Windows)**: "Draft with AI" in a reply no longer draws the composer over the conversation header.
+
 ## 0.6.1
 
 - **New notification sound**: new-mail notifications now play Copera Mail's own sound instead of the system default.

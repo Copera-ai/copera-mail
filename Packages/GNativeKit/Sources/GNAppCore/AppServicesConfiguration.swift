@@ -53,6 +53,8 @@ public struct AppServicesConfiguration: Sendable {
     public var preferences: DomainPreferences
     public var notificationCenter: any NotificationCenterClient
     public var pasteboard: any Pasteboarding
+    /// Where "Notch" deliveries of new mail are shown (the island in the app).
+    public var mailIsland: any MailIslandPresenting
     public var badge: any BadgeSink
     public var syncConfig: SyncConfig
     public var clock: SyncClock
@@ -77,6 +79,7 @@ public struct AppServicesConfiguration: Sendable {
         preferences = DomainPreferences()
         notificationCenter = NoNotifications()
         pasteboard = SystemPasteboard()
+        mailIsland = NoMailIsland()
         badge = NoBadge()
         syncConfig = SyncConfig()
         clock = .system

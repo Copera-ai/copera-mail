@@ -33,6 +33,18 @@ final class CodeHUDPreview {
         island.present(Self.content)
     }
 
+    static let mailContent = HUDContent(
+        kind: .mail(subject: "Q1 roadmap: your cut by Tuesday", snippet: "Could you send your section before the planning call? I will merge it Wednesday."),
+        source: "Tomás Rey", tint: AccountPalette.entries[8].tint, symbol: "envelope"
+    )
+
+    /// The notch island with a made-up message (Settings › Notifications › Preview). A click opens nothing.
+    func showMailIsland() {
+        controller.dismiss()
+        island.dismissAll()
+        island.present(Self.mailContent)
+    }
+
     func dismiss() {
         controller.dismiss()
         island.dismissAll()

@@ -55,11 +55,11 @@ public static class AppPasswordCredential
         return email.Trim().ToLowerInvariant();
     }
 
-    /// <summary>Google shows app passwords in groups (<c>abcd efgh ijkl mnop</c>): every whitespace character is removed.</summary>
+    /// <summary>Keeps only Unicode letters and decimal digits (case preserved). Google shows app passwords in groups (<c>abcd efgh ijkl mnop</c>) and a copy can carry invisible characters (zero-width space, BOM, bidi marks, soft hyphen): whitespace, control, format and punctuation characters are all dropped.</summary>
     public static string NormalizedPassword(string password)
     {
         ArgumentNullException.ThrowIfNull(password);
-        return string.Concat(password.Where(character => !char.IsWhiteSpace(character)));
+        return string.Concat(password.Where(char.IsLetterOrDigit));
     }
 
     /// <summary>The JSON document (keys in sorted order), UTF-8.</summary>
@@ -171,7 +171,7 @@ public static class AppPasswordInput
     /// <summary>Google shows the 16 letters in groups of four with spaces; the login wants them without.</summary>
     public static string Normalized(string password) => AppPasswordCredential.NormalizedPassword(password);
 
-    /// <summary>A password is ready to try once it has 16 characters after the spaces are stripped.</summary>
+    /// <summary>A password is ready to try once it has 16 letters or digits after normalization.</summary>
     public static bool IsComplete(string password) => Normalized(password).Length == PasswordLength;
 
     public static string NormalizedEmail(string email) => AppPasswordCredential.NormalizedEmail(email);

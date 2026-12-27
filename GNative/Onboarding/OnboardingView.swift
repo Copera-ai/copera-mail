@@ -228,7 +228,7 @@ private struct InboxStepContent: View {
     private var subtitle: String {
         switch model.entry {
         case .email: "Gmail and Google Workspace for now. Copera Mail signs in with an app password, so Google never needs to approve it."
-        case .password: "Paste the app password Google gave you. Spaces are fine."
+        case .password: "Copera Mail can't use your Google password. Google makes a separate 16-letter app password for it."
         case .connecting: "Checking the app password with Google."
         case .connected: "Your mail starts syncing as soon as you continue."
         }
@@ -248,13 +248,15 @@ private struct InboxStepContent: View {
             .padding(.top, 22)
         case .password:
             AccountChip(account: OnboardingAccount(email: model.email, initial: "", tint: AccountPalette.entries[0].tint)).padding(.bottom, 12)
-            AppPasswordField(password: $model.password) { model.connect() }
-                .focused($focused).onAppear { focused = true }.frame(maxWidth: 380)
+            AppPasswordSteps(
+                password: $model.password, showsSteps: $model.showsStepByStep, isComplete: model.passwordIsComplete,
+                onSubmit: { model.connect() }, focused: $focused
+            )
+            .frame(maxWidth: 380)
             if let problem = model.problem {
                 Text(problem).font(GNFont.hint).foregroundStyle(GNToken.danger.color)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading).padding(.top, 10)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 380, alignment: .leading).padding(.top, 8)
             }
-            AppPasswordHelp(showsSteps: $model.showsStepByStep).padding(.top, 12)
             HStack(spacing: 10) {
                 secondary("Back") { model.backToEmail() }
                 primary("Connect", enabled: model.passwordIsComplete) { model.connect() }

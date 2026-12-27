@@ -37,6 +37,7 @@ internal sealed class OnboardingWindow : Window
     private Border? _workspaceTag;
     private TextBox? _email;
     private PasswordBox? _password;
+    private TextBlock? _passwordHint;
 
     public OnboardingWindow(OnboardingModel model, ElementTheme theme)
     {
@@ -111,6 +112,11 @@ internal sealed class OnboardingWindow : Window
             };
         }
 
+        if (_passwordHint is not null)
+        {
+            _passwordHint.Visibility = _model.ShowsPasswordFormatHint ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         if (_workspaceTag is not null)
         {
             _workspaceTag.Visibility = _model.IsWorkspace ? Visibility.Visible : Visibility.Collapsed;
@@ -130,6 +136,8 @@ internal sealed class OnboardingWindow : Window
         _workspaceTag = null;
         _email = null;
         _password = null;
+        _passwordHint = null;
+        _content.Margin = new Thickness(44, 52, 32, 0);
         RenderSteps();
         _content.Children.Clear();
         if (_model.Step == OnboardingStep.Account)
@@ -252,7 +260,7 @@ internal sealed class OnboardingWindow : Window
         AddSubtitle(_model.Entry switch
         {
             InboxEntry.Email => "Gmail and Google Workspace for now. Copera Mail signs in with an app password, so Google never needs to approve it.",
-            InboxEntry.Password => "Paste the app password Google gave you. Spaces are fine.",
+            InboxEntry.Password => "Copera Mail can't use your Google password. Google makes a separate 16-letter app password for it.",
             InboxEntry.Connecting => "Checking the app password with Google.",
             _ => "Your mail starts syncing as soon as you continue.",
         });
@@ -303,15 +311,50 @@ internal sealed class OnboardingWindow : Window
         _content.Children.Add(buttons);
     }
 
+    private const string PasswordPlaceholder = "xxxx xxxx xxxx xxxx";
+
     private void RenderPassword()
     {
-        _content.Children.Add(Chip(_model.Email, check: false, margin: new Thickness(0, 0, 0, 12)));
-        _password = AppPasswordViews.CreatePasswordBox(Tok, _model.Password);
+        // Two steps, the hint and the buttons need the 16 px the other steps keep under the title bar.
+        _content.Margin = new Thickness(44, 36, 32, 0);
+        _content.Children.Add(Chip(_model.Email, check: false, margin: new Thickness(0, 0, 0, 10)));
+
+        var open = new StackPanel { Spacing = 4 };
+        var openRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        openRow.Children.Add(AppPasswordViews.OpenGoogleButton(Tok));
+        var steps = AppPasswordViews.StepByStepLink(Tok, () => _ = AppPasswordViews.ShowStepsAsync(_root.XamlRoot, _theme, Tok));
+        steps.VerticalAlignment = VerticalAlignment.Center;
+        openRow.Children.Add(steps);
+        open.Children.Add(openRow);
+        open.Children.Add(new TextBlock
+        {
+            Text = "Google asks for 2-Step Verification first. Name it Copera Mail.",
+            FontSize = GnFont.Hint,
+            Foreground = Tok(GnToken.Text2),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        _content.Children.Add(AppPasswordViews.NumberedStep(Tok, 1, "Create an app password in your Google account.", open));
+
+        _password = AppPasswordViews.CreatePasswordBox(Tok, _model.Password, PasswordPlaceholder, "App password");
         _password.MaxWidth = 380;
         _password.HorizontalAlignment = HorizontalAlignment.Stretch;
         _password.PasswordChanged += (_, _) => _model.Password = _password.Password;
         _password.KeyDown += (_, args) => Submit(args, () => _ = ConnectGuardedAsync());
-        _content.Children.Add(_password);
+        var field = new StackPanel { Spacing = 6 };
+        field.Children.Add(_password);
+        _passwordHint = new TextBlock
+        {
+            Text = OnboardingModel.PasswordFormatHint,
+            FontSize = GnFont.Hint,
+            Foreground = Tok(GnToken.Text2),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 380,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        field.Children.Add(_passwordHint);
+        var stepTwo = AppPasswordViews.NumberedStep(Tok, 2, "Paste the 16 letters Google shows you.", field);
+        stepTwo.Margin = new Thickness(0, 12, 0, 0);
+        _content.Children.Add(stepTwo);
         if (_model.Problem is { } problem)
         {
             _content.Children.Add(new TextBlock
@@ -322,14 +365,11 @@ internal sealed class OnboardingWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 380,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 10, 0, 0),
+                Margin = new Thickness(34, 6, 0, 0),
             });
         }
 
-        var help = AppPasswordViews.Help(Tok, () => _ = AppPasswordViews.ShowStepsAsync(_root.XamlRoot, _theme, Tok));
-        help.Margin = new Thickness(0, 12, 0, 0);
-        _content.Children.Add(help);
-        var buttons = ButtonRow(20);
+        var buttons = ButtonRow(14);
         buttons.Children.Add(Secondary("Back", () => _model.BackToEmail()));
         _next = Primary("Connect", () => _ = ConnectGuardedAsync());
         buttons.Children.Add(_next);

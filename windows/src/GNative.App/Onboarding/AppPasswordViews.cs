@@ -67,9 +67,9 @@ internal static class AppPasswordViews
     }
 
     /// <summary>The app password field: spaces are accepted (Google shows the letters in groups) and stripped when connecting.</summary>
-    public static PasswordBox CreatePasswordBox(Func<GnToken, Brush> brush, string text, string placeholder = "App password")
+    public static PasswordBox CreatePasswordBox(Func<GnToken, Brush> brush, string text, string placeholder = "App password", string? accessibleName = null)
     {
-        var box = Inset(new PasswordBox { Password = text, PlaceholderText = placeholder, FontFamily = new FontFamily(GnFont.MonoFamily) }, brush, placeholder);
+        var box = Inset(new PasswordBox { Password = text, PlaceholderText = placeholder, FontFamily = new FontFamily(GnFont.MonoFamily) }, brush, accessibleName ?? placeholder);
         box.PasswordRevealMode = PasswordRevealMode.Peek;
         return box;
     }
@@ -102,6 +102,57 @@ internal static class AppPasswordViews
         panel.Children.Add(links);
         return panel;
     }
+
+    /// <summary>The numbered circle (the same look as the steps dialog) beside a step's content.</summary>
+    public static Grid NumberedStep(Func<GnToken, Brush> brush, int number, string text, UIElement? below)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var circle = new Grid { Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Top };
+        circle.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 22, Height = 22, Fill = brush(GnToken.AccP) });
+        circle.Children.Add(new TextBlock
+        {
+            Text = number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            FontSize = 11,
+            FontWeight = FontWeights.Bold,
+            Foreground = brush(GnToken.OnAcc),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var column = new StackPanel { Spacing = 6 };
+        column.Children.Add(new TextBlock { Text = text, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = brush(GnToken.Text), TextWrapping = TextWrapping.Wrap, MinHeight = 22, VerticalAlignment = VerticalAlignment.Center });
+        if (below is not null)
+        {
+            column.Children.Add(below);
+        }
+
+        Grid.SetColumn(column, 1);
+        row.Children.Add(circle);
+        row.Children.Add(column);
+        AutomationProperties.SetName(row, $"Step {number}: {text}");
+        return row;
+    }
+
+    /// <summary>The primary button that opens Google's App Passwords page.</summary>
+    public static Button OpenGoogleButton(Func<GnToken, Brush> brush)
+    {
+        const string Label = "Open Google App Passwords";
+        var button = new Button { Content = Label, Height = 32, Padding = new Thickness(16, 0, 16, 0), FontWeight = FontWeights.SemiBold, MinHeight = 0, MinWidth = 0, CornerRadius = new CornerRadius(GnRadius.Control) };
+        foreach (var state in new[] { string.Empty, "PointerOver", "Pressed" })
+        {
+            button.Resources["ButtonBackground" + state] = brush(GnToken.Btn);
+            button.Resources["ButtonForeground" + state] = brush(GnToken.OnBtn);
+            button.Resources["ButtonBorderBrush" + state] = brush(GnToken.Btn);
+        }
+
+        AutomationProperties.SetName(button, Label);
+        button.Click += (_, _) => OpenAppPasswordsPage();
+        return button;
+    }
+
+    /// <summary>The "Step by step" link that opens the steps dialog.</summary>
+    public static Button StepByStepLink(Func<GnToken, Brush> brush, Action showSteps) => Link("Step by step", brush, showSteps);
 
     private static Button Link(string text, Func<GnToken, Brush> brush, Action click)
     {

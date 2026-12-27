@@ -54,6 +54,12 @@ struct AccountPageView: View {
                                 .buttonStyle(GNSecondaryButtonStyle())
                         }
                     }
+                    GNSettingsRow("Show new mail in") {
+                        GNPopup(
+                            selection: model.binding(account.id, \.delivery),
+                            options: DeliveryOptions.account(globalChoice: model.preferences.app.notifications.delivery)
+                        )
+                    }
                 }
             }
             TimelineSection(symbol: "at", title: "Aliases", tint: tint) { AliasesCard(account: account, admin: model.services.accounts) }

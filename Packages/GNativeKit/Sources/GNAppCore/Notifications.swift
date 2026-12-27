@@ -44,6 +44,8 @@ public struct MailNotification: Sendable, Equatable {
     public var payload: NotificationPayload
     /// Carries a sign-in code: the notification offers "Copy Code".
     public var hasCode: Bool
+    /// The system plays the new-mail sound with this notification.
+    public var playsSound = true
 
     public var category: String { hasCode ? NotificationAction.loginCode : NotificationAction.newMail }
 }
@@ -85,7 +87,7 @@ public struct SystemNotificationCenter: NotificationCenterClient {
         content.userInfo = notification.payload.userInfo
         // One group per account, so two accounts never merge into one stack.
         content.threadIdentifier = notification.payload.accountID.rawValue
-        content.sound = UNNotificationSound(named: UNNotificationSoundName("copera-mail.caf"))
+        if notification.playsSound { content.sound = UNNotificationSound(named: UNNotificationSoundName("copera-mail.caf")) }
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
 

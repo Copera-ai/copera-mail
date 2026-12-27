@@ -3,12 +3,14 @@ import GNCore
 import GNDesign
 import SwiftUI
 
-/// What the HUD shows: a code, a sign-in link, or a plain notice ("Sent late").
+/// What the HUD shows: a code, a sign-in link, a plain notice ("Sent late"), or a new message (the notch island only).
 struct HUDContent: Equatable {
     enum Kind: Equatable {
         case code(String)
         case link(URL)
         case notice(title: String, text: String)
+        /// A new message: `source` is the sender; the island shows the subject and the start of the text, one line each.
+        case mail(subject: String, snippet: String)
     }
 
     var kind: Kind
@@ -111,6 +113,10 @@ struct CodeHUDView: View {
                 case .link:
                     Text(content.source).font(GNFont.hint).foregroundStyle(GNToken.text2.color)
                     Text("Sign-in link").font(.system(size: 17, weight: .semibold)).foregroundStyle(GNToken.text.color)
+                case let .mail(subject, snippet):
+                    Text(content.source).font(GNFont.hint).foregroundStyle(GNToken.text2.color)
+                    Text(subject).font(GNFont.title).foregroundStyle(GNToken.text.color).lineLimit(1)
+                    Text(snippet).font(GNFont.control).foregroundStyle(GNToken.text2.color).lineLimit(1)
                 case let .notice(title, text):
                     Text(title).font(GNFont.title).foregroundStyle(GNToken.text.color)
                     Text(text).font(GNFont.control).foregroundStyle(GNToken.text2.color).fixedSize(horizontal: false, vertical: true)
@@ -145,7 +151,7 @@ struct CodeHUDView: View {
         switch content.kind {
         case .code: ("Copy Code", "doc.on.doc")
         case .link: ("Open Link", "arrow.up.right.square")
-        case .notice: nil
+        case .notice, .mail: nil
         }
     }
 }

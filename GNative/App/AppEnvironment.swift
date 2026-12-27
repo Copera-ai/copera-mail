@@ -63,7 +63,8 @@ final class AppEnvironment {
         installUndoShortcut()
         guard !Self.usesFixtures else { return }
         do {
-            let configuration = try AppServicesConfiguration.live(colors: main.colors)
+            var configuration = try AppServicesConfiguration.live(colors: main.colors)
+            configuration.mailIsland = SystemMailIsland()
             let services = AppServices(configuration: configuration)
             try await services.start()
             composer.attach(

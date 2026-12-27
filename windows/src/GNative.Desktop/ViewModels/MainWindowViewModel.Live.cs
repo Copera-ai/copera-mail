@@ -363,10 +363,11 @@ public sealed partial class MainWindowViewModel
 
     // Actions
 
-    /// <summary>The conversation the actions act on: the open one.</summary>
-    private IReadOnlyList<ThreadKey> Targets() => Navigation.SelectedThread is { } key ? [key] : [];
+    /// <summary>The conversations the actions act on: the chosen set when there is one, else the open conversation.</summary>
+    private IReadOnlyList<ThreadKey> Targets() =>
+        HasBulkSelection ? [.. _checked] : Navigation.SelectedThread is { } key ? [key] : [];
 
-    public bool CanAct => Live is not null && Navigation.SelectedThread is not null;
+    public bool CanAct => Live is not null && (HasBulkSelection || Navigation.SelectedThread is not null);
 
     /// <summary>Runs an action on the open conversation and offers Undo.</summary>
     public async Task ActAsync(ThreadAction action) => await ActAsync(action, Targets()).ConfigureAwait(true);
@@ -379,6 +380,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
+        PrepareAdvance(action, keys);
         var token = await live.PerformAsync(action, keys).ConfigureAwait(true);
         OfferUndo(token);
     }

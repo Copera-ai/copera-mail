@@ -213,9 +213,11 @@ public enum TimeIcon
 public sealed class ThreadRowViewModel : ObservableObject
 {
     private bool _isSelected;
+    private bool _isChecked;
 
-    public ThreadRowViewModel(ThreadRow row, string tintKey, string timeText, TimeIcon timeIcon, bool isSelected)
+    public ThreadRowViewModel(ThreadRow row, string tintKey, string timeText, TimeIcon timeIcon, bool isSelected, bool isChecked = false)
     {
+        _isChecked = isChecked;
         Row = row;
         TintKey = tintKey;
         TimeText = timeText;
@@ -237,6 +239,13 @@ public sealed class ThreadRowViewModel : ObservableObject
     {
         get => _isSelected;
         set => Set(ref _isSelected, value);
+    }
+
+    /// <summary>One of several conversations chosen with Ctrl+click, Shift+click or Ctrl+A (drawn like the open one).</summary>
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set => Set(ref _isChecked, value);
     }
 
     public string AutomationName

@@ -22,9 +22,9 @@ struct CodeIslandGeometry: Equatable {
     /// What the shape starts as, before it grows: the notch itself, or a small capsule.
     var collapsedSize: CGSize
 
-    static let notchContentHeight: CGFloat = 66
+    static let notchContentHeight: CGFloat = 70
     static let notchWidth: CGFloat = 380
-    static let pillSize = CGSize(width: 360, height: 68)
+    static let pillSize = CGSize(width: 360, height: 72)
     static let pillGap: CGFloat = 8
 
     /// `safeAreaTop`, `leftArea` and `rightArea` are `NSScreen.safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`.
@@ -87,6 +87,10 @@ final class CodeIslandModel {
     /// Reduce Motion: the shape fades instead of growing.
     var reduceMotion = false
     @ObservationIgnored var onPrimary: () -> Void = {}
+    var isMail: Bool {
+        if case .mail = content.kind { return true }
+        return false
+    }
     @ObservationIgnored var onHover: (Bool) -> Void = { _ in }
 
     static let placeholder = HUDContent(kind: .code(""), source: "", tint: AccountPalette.entries[8].tint, symbol: "number")
@@ -106,8 +110,9 @@ final class CodeIslandPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// The login code island: grows out of the notch (a capsule under the menu bar without one), shows the code with Copy or Open Link, stays 8 s
-/// (hovering pauses that), and leaves on a click outside or Esc. Several codes queue; each one has its turn.
+/// The island: grows out of the notch (a capsule under the menu bar without one). It shows a login code with Copy or Open Link (8 s), or a
+/// new message (sender, subject, snippet; 6 s; a click opens its thread). Hovering pauses the timer; a click outside or Esc leaves.
+/// Several arrivals queue and each has its turn, codes before mail.
 @MainActor
 final class CodeIslandController {
     struct Item {
@@ -117,6 +122,7 @@ final class CodeIslandController {
     }
 
     static let stay: Duration = .seconds(8)
+    static let mailStay: Duration = .seconds(6)
     private static let copiedStay: Duration = .milliseconds(1400)
     private static let minimumLeft: Duration = .seconds(2)
 
@@ -127,6 +133,10 @@ final class CodeIslandController {
     private var timer: Task<Void, Never>?
     private var transition: Task<Void, Never>?
     private var remaining = CodeIslandController.stay
+    private static func isMail(_ content: HUDContent) -> Bool {
+        if case .mail = content.kind { return true }
+        return false
+    }
     private var timerStart: ContinuousClock.Instant?
     private var hovering = false
     private var monitors: [Any] = []
@@ -147,7 +157,12 @@ final class CodeIslandController {
         if current == nil {
             show(item)
         } else {
-            queue.append(item)
+            // Codes are time-sensitive: they go ahead of the mail that waits, and behind the codes already waiting.
+            if Self.isMail(content) {
+                queue.append(item)
+            } else {
+                queue.insert(item, at: queue.firstIndex { Self.isMail($0.content) } ?? queue.endIndex)
+            }
             model.queued = queue.count
         }
     }
@@ -193,7 +208,7 @@ final class CodeIslandController {
             return
         }
         current = item
-        remaining = Self.stay
+        remaining = Self.isMail(item.content) ? Self.mailStay : Self.stay
         hovering = false
         model.content = item.content
         model.geometry = geometry
@@ -247,7 +262,7 @@ final class CodeIslandController {
             timer?.cancel()
             remaining = Self.copiedStay
             if !hovering { startTimer() }
-        case .link, .notice:
+        case .link, .notice, .mail:
             dismiss()
         }
     }
@@ -363,7 +378,7 @@ struct CodeIslandContent: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: model.isMail ? 2 : 3) {
                 HStack(spacing: 6) {
                     Circle().fill(model.content.tint.color).frame(width: 9, height: 9).accessibilityHidden(true)
                     Text(model.content.source).font(GNFont.hint).foregroundStyle(GNToken.text2.color).lineLimit(1)
@@ -378,15 +393,26 @@ struct CodeIslandContent: View {
                         .lineLimit(1).minimumScaleFactor(0.6)
                 case .link, .notice:
                     Text("Sign-in link").font(.system(size: 20, weight: .semibold)).foregroundStyle(GNToken.text.color)
+                case let .mail(subject, snippet):
+                    Text(subject).font(GNFont.title).foregroundStyle(GNToken.text.color).lineLimit(1)
+                    Text(snippet).font(GNFont.control).foregroundStyle(GNToken.text2.color).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            Button(action: model.onPrimary) { label }
-                .buttonStyle(GNPrimaryButtonStyle())
-                .accessibilityLabel(accessibilityLabel)
+            if !model.isMail {
+                Button(action: model.onPrimary) { label }
+                    .buttonStyle(GNPrimaryButtonStyle())
+                    .accessibilityLabel(accessibilityLabel)
+            }
         }
         .padding(.horizontal, 20)
         .frame(height: min(model.geometry.panelFrame.height, CodeIslandGeometry.notchContentHeight))
+        // A message island opens its thread with a click anywhere on it.
+        .contentShape(Rectangle())
+        .onTapGesture { if model.isMail { model.onPrimary() } }
+        .accessibilityElement(children: model.isMail ? .combine : .contain)
+        .accessibilityAddTraits(model.isMail ? .isButton : [])
+        .accessibilityHint(model.isMail ? "Opens the conversation" : "")
     }
 
     @ViewBuilder
@@ -394,7 +420,7 @@ struct CodeIslandContent: View {
         switch model.content.kind {
         case .code:
             if model.copied { Label("Copied", systemImage: "checkmark") } else { Label("Copy", systemImage: "doc.on.doc") }
-        case .link, .notice:
+        case .link, .notice, .mail:
             Label("Open Link", systemImage: "arrow.up.right.square")
         }
     }
@@ -403,6 +429,7 @@ struct CodeIslandContent: View {
         switch model.content.kind {
         case .code: model.copied ? "Copied" : "Copy code"
         case .link, .notice: "Open sign-in link"
+        case .mail: "Open conversation"
         }
     }
 }

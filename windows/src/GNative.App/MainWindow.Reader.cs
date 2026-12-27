@@ -44,6 +44,7 @@ public sealed partial class MainWindow
     private ComposerView? _panelView;
     private ThemeBinder? _readerTheme;
     private AutoReadController? _autoRead;
+    private ConversationOpener? _opener;
     private CancellationTokenSource? _summaryCancel;
 
     private void InitializeReader(LiveApp live)
@@ -95,6 +96,7 @@ public sealed partial class MainWindow
         {
             IsAppActive = () => _shell?.IsAppActive ?? true,
         };
+        _opener = new ConversationOpener(_reader, _autoRead);
         ViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(MainWindowViewModel.SelectedThread))
@@ -132,14 +134,13 @@ public sealed partial class MainWindow
             return;
         }
 
-        var key = ViewModel.SelectedThread?.Row.Key;
-        _reader.Show(key);
-        if (_autoRead is { } auto)
+        // Preferences first: the mark-as-read policy applies to the conversation being opened.
+        if (_autoRead is not null)
         {
             ApplyReaderPreferences(_live!.Preferences.App);
-            auto.FocusChanged();
         }
 
+        _ = _opener?.Selected(ViewModel.SelectedThread?.Row.Key);
         UpdateReaderHost();
     }
 

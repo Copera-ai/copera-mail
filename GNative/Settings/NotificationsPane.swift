@@ -5,6 +5,7 @@ import SwiftUI
 
 struct NotificationsPane: View {
     let model: SettingsModel
+    @State private var preview = CodeHUDPreview()
 
     var body: some View {
         VStack(alignment: .leading, spacing: GNSpacing.xl) {
@@ -29,6 +30,7 @@ struct NotificationsPane: View {
                     GNSettingsCard {
                         SwitchRow(title: "Notify me about new mail", isOn: model.binding(\.notifications.enabled))
                         PopupRow(title: "Banner Action", selection: model.binding(\.notifications.bannerAction), label: \.settingsTitle)
+                        deliveryRow
                         soundRow
                         SwitchRow(title: "Show unread count in menu bar", isOn: model.binding(\.general.showUnreadCountInMenuBar))
                     }
@@ -44,6 +46,20 @@ struct NotificationsPane: View {
                 }
             }
         }
+    }
+
+    private var deliveryRow: some View {
+        // The longest title would squeeze a GNSettingsRow's label into a column of letters: this row keeps its label whole.
+        HStack(spacing: GNSpacing.m) {
+            Text("Show new mail in").font(GNFont.control).foregroundStyle(GNToken.text.color).fixedSize()
+            Spacer(minLength: GNSpacing.m)
+            GNPopup(selection: model.binding(\.notifications.delivery), options: DeliveryOptions.global)
+            Button("Preview") { preview.showMailIsland() }
+                .buttonStyle(GNSecondaryButtonStyle())
+        }
+        .padding(.horizontal, GNSpacing.l)
+        .padding(.vertical, GNSpacing.s)
+        .frame(maxWidth: .infinity, minHeight: GNSize.settingsRow, alignment: .leading)
     }
 
     private var soundRow: some View {
@@ -62,9 +78,24 @@ struct NotificationsPane: View {
 enum NotificationSoundPlayer {
     static func preview(_ sound: NotificationSound) {
         guard sound == .standard else { return }
+        play()
+    }
+
+    /// The island's own sound for a notch-only delivery; the caller already checked the sound settings.
+    static func play() {
         if let url = Bundle.main.url(forResource: "copera-mail", withExtension: "caf") {
             NSSound(contentsOf: url, byReference: true)?.play()
         }
+    }
+}
+
+/// The popup of "Show new mail in": the four places, and for one inbox a first "Same as default (…)" that follows the global choice.
+enum DeliveryOptions {
+    static var global: [GNPopup<NotificationDelivery>.Option] { NotificationDelivery.allCases.map { .init($0.settingsTitle, value: $0) } }
+
+    static func account(globalChoice: NotificationDelivery) -> [GNPopup<NotificationDelivery?>.Option] {
+        let same = GNPopup<NotificationDelivery?>.Option("Default (\(globalChoice.settingsTitle.replacingOccurrences(of: " and ", with: " + ")))", value: nil)
+        return [same] + NotificationDelivery.allCases.map { .init($0.settingsTitle, value: Optional($0)) }
     }
 }
 
@@ -87,6 +118,10 @@ private struct AccountNotificationRow: View {
             }
             Spacer()
             GNPopup(selection: scope, options: NotifyScope.allCases.map { .init($0.settingsTitle, value: $0) })
+            GNPopup(
+                selection: model.binding(account.id, \.delivery),
+                options: DeliveryOptions.account(globalChoice: model.preferences.app.notifications.delivery), width: 340
+            )
             Color.clear.frame(width: 0, height: 0).settingsSwitch(isOn, tint: model.tint(for: account.id), label: "Notifications for \(account.name)")
         }
         .padding(.horizontal, GNSpacing.l)

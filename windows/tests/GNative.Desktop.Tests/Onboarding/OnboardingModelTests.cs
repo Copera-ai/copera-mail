@@ -35,6 +35,26 @@ public class OnboardingModelTests
     }
 
     [Fact]
+    public void ANineCharacterPasswordShowsTheFormatHintAndCannotConnect()
+    {
+        var model = Ready(new Effects());
+        model.Password = "abcdefghi";
+        Assert.True(model.ShowsPasswordFormatHint);
+        Assert.False(model.PasswordIsComplete);
+    }
+
+    [Fact]
+    public void AWholeAppPasswordHidesTheFormatHint()
+    {
+        var model = Ready(new Effects());
+        model.Password = "abcd efgh ijkl mnop";
+        Assert.False(model.ShowsPasswordFormatHint);
+        Assert.True(model.PasswordIsComplete);
+        model.Password = string.Empty;
+        Assert.False(model.ShowsPasswordFormatHint);
+    }
+
+    [Fact]
     public async Task AConnectedInboxIsListedAndTheFlowStopsWaiting()
     {
         var model = Ready(new Effects());

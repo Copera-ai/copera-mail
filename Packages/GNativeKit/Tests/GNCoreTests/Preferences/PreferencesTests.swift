@@ -189,6 +189,35 @@ struct ShortcutTests {
         }
     }
 
+    @Test func settingsSavedBeforeDeliveryExistedKeepWorkingAndDefaultToTheSystem() throws {
+        let old = Data(
+            #"{"enabled":false,"bannerAction":"trash","sound":"none","schedule":{"enabled":true,"startMinute":540,"endMinute":1080,"weekdays":[2]}}"#.utf8
+        )
+        let direct = try JSONDecoder().decode(NotificationPreferences.self, from: old)
+        let tolerant = TolerantCoding.decode(default: NotificationPreferences(), from: old)
+        for decoded in [direct, tolerant] {
+            #expect(decoded.delivery == .system && decoded.enabled == false && decoded.sound == .none && decoded.bannerAction == .trash)
+        }
+        let account = TolerantCoding.decode(default: AccountPreferences(), from: Data(#"{"notify":"all","sound":"none"}"#.utf8))
+        #expect(account.delivery == nil && account.notify == .all && account.sound == .none)
+        // A value a newer build wrote that this one does not know falls back to the default alone.
+        let unknown = TolerantCoding.decode(default: NotificationPreferences(), from: Data(#"{"enabled":false,"delivery":"banner"}"#.utf8))
+        #expect(unknown.delivery == .system && unknown.enabled == false)
+    }
+
+    @Test func deliveryRoundTripsGloballyAndPerAccount() throws {
+        var global = NotificationPreferences()
+        global.delivery = .notchAndSystem
+        #expect(TolerantCoding.decode(default: NotificationPreferences(), from: TolerantCoding.encode(global)).delivery == .notchAndSystem)
+        var account = AccountPreferences()
+        #expect(TolerantCoding.decode(default: AccountPreferences(), from: TolerantCoding.encode(account)).delivery == nil)
+        account.delivery = NotificationDelivery.none
+        #expect(TolerantCoding.decode(default: AccountPreferences(), from: TolerantCoding.encode(account)).delivery == NotificationDelivery.none)
+        #expect(NotificationDelivery.allCases.map(\.settingsTitle) == [
+            "Notch only", "Notch and Notification Center", "Notification Center only", "None",
+        ])
+    }
+
     @Test func everySetHasTheAccountKeys() {
         for set in ShortcutSet.allCases {
             for number in 1...9 {

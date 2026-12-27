@@ -9,6 +9,7 @@ using GNative.Core.Model;
 using GNative.Core.Preferences;
 using GNative.Core.Web;
 using GNative.Desktop.Composer;
+using GNative.Desktop.Design;
 using GNative.Desktop.Reader;
 using GNative.Desktop.Services;
 using GNative.Desktop.Settings;
@@ -97,6 +98,9 @@ public sealed partial class MainWindow
         if (_hub?.Panel is { } panel && _surfaces is { } surfaces && _readerTheme is { } theme)
         {
             _panelView = surfaces.CreateView(_hub, panel, HostActionsFor(panel), theme);
+            // The panel takes the whole reader cell. It must be opaque: whatever sits under the cell (the sample header of
+            // --fixtures, or anything left behind the collapsed web view) would otherwise show through its transparent header.
+            _panelView.Background = theme.Brush(GnToken.BgSurface);
             ReaderHost.Children.Add(_panelView);
         }
 

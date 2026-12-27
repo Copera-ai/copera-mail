@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
         ClipThreadListToItsCell();
         BuildFilterBar();
         AddMoveShortcuts();
+        InitializeSelection();
         MountShell();
 
         Root.ActualThemeChanged += (_, _) => ApplyCaptionColors();
@@ -417,7 +418,7 @@ public sealed partial class MainWindow : Window
 
     private void ThreadList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingSelection)
+        if (_syncingSelection || SwallowModifierSelection())
         {
             return;
         }

@@ -370,17 +370,19 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Shows a conversation (or nothing). Loading runs in the background; <see cref="LoadTask"/> is that load.</summary>
     public void Show(ThreadKey? key)
     {
+        if (key is { } same && same == _currentKey && _phase is not ConversationPhase.None)
+        {
+            // Already showing (or still loading) this conversation: a new list row for it (its unread flag changed) must not cancel the
+            // load that is running, or the reader would stay on "Loading conversation…" for good.
+            return;
+        }
+
         _loadCancel?.Cancel();
         if (key is not { } wanted)
         {
             _currentKey = null;
             Phase = new ConversationPhase.None();
             LoadTask = Task.CompletedTask;
-            return;
-        }
-
-        if (wanted == _currentKey && _phase is not ConversationPhase.None)
-        {
             return;
         }
 

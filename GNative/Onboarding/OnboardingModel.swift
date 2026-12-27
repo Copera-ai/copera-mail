@@ -38,7 +38,7 @@ extension AccountConnectorError {
     var onboardingMessage: String {
         switch self {
         case .wrongPassword:
-            "Google didn’t accept that password. It is most likely not an app password, or it was revoked. Create a new one and try again."
+            "Google didn’t accept this app password. Check that you pasted the app password, not your Google password, or create a new one."
         case .imapDisabled:
             "IMAP is turned off for this account, or your Workspace admin doesn’t allow it. Ask your admin to turn IMAP on, then try again."
         case .network:

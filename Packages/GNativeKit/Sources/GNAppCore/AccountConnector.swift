@@ -45,9 +45,20 @@ public protocol AccountConnector: Sendable {
 }
 
 public enum AppPasswordInput {
-    /// Google shows the 16 letters in groups of four with spaces; the login wants them without.
+    /// Google shows the 16 letters in groups of four with spaces; the login wants them without. Keeps only
+    /// letters and decimal digits, so invisible characters a copy can carry (zero-width space, BOM, bidi
+    /// marks, soft hyphen, control characters) and all whitespace are dropped. Case is preserved.
     public static func normalized(_ password: String) -> String {
-        String(password.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+        String(String.UnicodeScalarView(password.unicodeScalars.filter(isLetterOrDigit)))
+    }
+
+    private static func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber:
+            true
+        default:
+            false
+        }
     }
 
     /// A password is ready to try once it has 16 letters after the spaces are stripped.
