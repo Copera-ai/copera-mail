@@ -3,6 +3,14 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.4
+
+- **Real mailbox counts (Mac)**: the sidebar shows the exact unread number from Gmail (for example 1,284) instead of "99+", the list header shows how many messages and unread a mailbox has, and the status line shows "Downloading mail… 4,200 of 22,000" while your mail is being fetched.
+- **Select mode (Mac and Windows)**: a Select button next to Refresh shows checkboxes on every conversation, with a bar to select all and Archive, Move to Trash, Mark read/unread, Snooze or Label them at once. No Shift or Cmd/Ctrl needed.
+- **Choose how long alerts stay (Mac)**: Settings › Notifications › Keep in the notch for, and Settings › General › Keep on screen for sign-in codes, from 5 to 30 seconds or until dismissed.
+- **Fixed (Mac)**: the new-mail Preview button now shows what you chose: a notch alert, a Notification Center banner, or both.
+- **Smoother list (Windows)**: reading a conversation no longer rebuilds the sidebar and account rail, and bursts of sync updates are combined, to stop the list flashing when you open unread mail.
+
 ## 0.6.3
 
 - **Update window (Windows)**: when a new version is ready, Copera Mail shows what's new with Restart and Update / Later, and the Restart to update button now stands out in the accent color.

@@ -95,6 +95,8 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     /// Where the code pop-up appears, and how far from the top or bottom edge of the screen.
     public var codeHUDPosition = CodeHUDPosition.bottomCenter
     public var codeHUDOffset = CodeHUDPlacement.defaultOffset
+    /// How long a sign-in code stays in the notch island or the pop-up card.
+    public var codeDisplayDuration = DisplayDuration.seconds12
 
     public init() {}
 
@@ -123,6 +125,7 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
         clearClipboardAfterCode = try values.decodeIfPresent(Bool.self, forKey: .clearClipboardAfterCode) ?? clearClipboardAfterCode
         codeHUDPosition = try values.decodeIfPresent(CodeHUDPosition.self, forKey: .codeHUDPosition) ?? codeHUDPosition
         codeHUDOffset = try values.decodeIfPresent(Double.self, forKey: .codeHUDOffset) ?? codeHUDOffset
+        codeDisplayDuration = (try? values.decodeIfPresent(DisplayDuration.self, forKey: .codeDisplayDuration)) ?? codeDisplayDuration
     }
 }
 
@@ -206,6 +209,8 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
     public var schedule = NotificationSchedule()
     /// Where new mail shows up, for every inbox without its own choice. Today's behaviour (Notification Center) by default.
     public var delivery = NotificationDelivery.system
+    /// How long a new message stays in the notch island.
+    public var notchMailDuration = DisplayDuration.seconds10
 
     public init() {}
 
@@ -217,6 +222,7 @@ public struct NotificationPreferences: Codable, Equatable, Sendable {
         sound = try values.decodeIfPresent(NotificationSound.self, forKey: .sound) ?? sound
         schedule = try values.decodeIfPresent(NotificationSchedule.self, forKey: .schedule) ?? schedule
         delivery = (try? values.decodeIfPresent(NotificationDelivery.self, forKey: .delivery)) ?? delivery
+        notchMailDuration = (try? values.decodeIfPresent(DisplayDuration.self, forKey: .notchMailDuration)) ?? notchMailDuration
     }
 }
 

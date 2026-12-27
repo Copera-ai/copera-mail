@@ -40,11 +40,20 @@ enum MainWindowCapture {
                 await model.reloadRows()
                 model.selection.selectOnly(ThreadKey(accountID: FixtureDataSource.personal, threadID: "p-viewing"))
             },
+            Scenario(name: "select-mode-start", fixture: .normal) { model in model.setSelectMode(true) },
+            Scenario(name: "select-mode", fixture: .normal) { model in
+                model.setSelectMode(true)
+                for key in model.selection.rows.prefix(3).map(\.key) { model.selection.toggle(key) }
+            },
             Scenario(name: "empty", fixture: .empty) { model in
                 model.select(scope: .account(FixtureDataSource.nodo))
                 await model.reloadRows()
             },
             Scenario(name: "offline", fixture: .offline) { _ in },
+            Scenario(name: "real-counts", fixture: .largeMailbox) { model in
+                model.select(scope: .account(FixtureDataSource.personal))
+                await model.reloadRows()
+            },
             Scenario(name: "rail-many-accounts", fixture: .manyAccounts) { model in
                 model.toasts.show(.archived("Viewing confirmed: Rua Harmonia 412", account: FixtureDataSource.nodo)) {}
             },

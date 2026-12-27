@@ -240,6 +240,14 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
                 }
             }
 
+            // Coalescing: the first update after a quiet moment goes out at once; requests that arrive within the next CoalesceDelay
+            // (a sync reports one status change after another) collapse into one trailing pass, so the window refreshes at most about
+            // 7 times a second however often the services publish.
+            if (!_disposed)
+            {
+                await Task.Delay(CoalesceDelay).ConfigureAwait(false);
+            }
+
             lock (_gate)
             {
                 if (!_dirty)
@@ -250,6 +258,9 @@ public sealed partial class LiveMailSource : ILiveMailSource, IDisposable
             }
         }
     }
+
+    /// <summary>The shortest time between two snapshots published to the window (see <see cref="ReloadLoopAsync"/>).</summary>
+    internal static readonly TimeSpan CoalesceDelay = TimeSpan.FromMilliseconds(150);
 
     private async Task<Snapshot> BuildAsync(ThreadQuery? wanted, CancellationToken cancellationToken)
     {

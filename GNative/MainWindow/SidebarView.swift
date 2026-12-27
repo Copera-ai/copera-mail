@@ -72,16 +72,16 @@ struct SidebarView: View {
     private func counts(for item: MailboxItem) -> some View {
         if item.mailbox.showsPerAccountCounts, model.selection.scope.isUnified {
             HStack(spacing: 6) {
-                ForEach(item.counts.filter { cappedCount($0.count) != nil }, id: \.accountID) { count in
-                    Text(cappedCount(count.count) ?? "")
+                ForEach(item.counts.filter { sidebarCount($0.count) != nil }, id: \.accountID) { count in
+                    Text(sidebarCount(count.count) ?? "")
                         .font(GNFont.mono.weight(.semibold))
                         .foregroundStyle(model.tintFor(count.accountID).color)
                 }
             }
         } else {
             let value = model.selection.scope.isUnified ? item.total : item.counts.first { model.selection.includes($0.accountID) }?.count ?? 0
-            if let text = cappedCount(value) {
-                Text(text).font(GNFont.mono).foregroundStyle(GNToken.text3.color)
+            if let text = sidebarCount(value) {
+                Text(text).font(GNFont.mono).foregroundStyle(GNToken.text3.color).lineLimit(1).fixedSize()
             }
         }
     }
@@ -148,7 +148,7 @@ struct SidebarView: View {
             Text(label.name).font(GNFont.control)
             Spacer(minLength: 4)
             if showsDot { Circle().fill(model.tintFor(label.accountID).color).frame(width: 6, height: 6) }
-            if let text = cappedCount(label.unread) { Text(text).font(GNFont.mono).foregroundStyle(GNToken.text3.color) }
+            if let text = sidebarCount(label.unread) { Text(text).font(GNFont.mono).foregroundStyle(GNToken.text3.color).lineLimit(1).fixedSize() }
         } action: {
             model.select(mailbox: .label(label.accountID, label.id))
         }
@@ -240,7 +240,8 @@ struct SyncStatusFooter: View {
                 Text(SyncWaitingText.make(until: until, now: context.date)).font(GNFont.hint).foregroundStyle(GNToken.text2.color).lineLimit(1)
             }
         } else {
-            Text(text).font(GNFont.hint).foregroundStyle(GNToken.text2.color).lineLimit(1)
+            // "Downloading mail… 4,200 of 22,000" needs a second line in the 216 pt sidebar.
+            Text(text).font(GNFont.hint).foregroundStyle(GNToken.text2.color).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -257,7 +258,7 @@ struct SyncStatusFooter: View {
     private var text: String {
         switch status {
         case .synced: "Synced just now"
-        case let .syncing(done, total): total > 0 ? "Syncing \(done) of \(total)" : "Syncing…"
+        case let .syncing(done, total): total > 0 ? "Downloading mail… \(groupedCount(done)) of \(groupedCount(total))" : "Syncing…"
         case let .offline(last):
             last.map { "Offline, last synced \(ThreadDateFormatter.text(for: $0, now: $0, calendar: calendar))" } ?? "Offline"
         case let .failed(message): message

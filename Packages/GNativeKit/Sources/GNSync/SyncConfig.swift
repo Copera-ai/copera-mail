@@ -40,6 +40,10 @@ public struct SyncConfig: Sendable {
     public var cycleStallDeadline: TimeInterval = 120
     /// Opening a conversation (its bodies) gives up sooner: the reader shows what the store has instead of waiting.
     public var threadOpenDeadline: TimeInterval = 20
+    /// A cycle that found nothing still refreshes the mailbox counts (STATUS) when the last refresh is older than this.
+    public var countsInterval: TimeInterval = 30
+    /// User labels are asked less often than the system mailboxes: one STATUS round trip each.
+    public var labelCountsInterval: TimeInterval = 120
     /// The background download of bodies nobody opened yet.
     public var prefetch = PrefetchPolicy()
 

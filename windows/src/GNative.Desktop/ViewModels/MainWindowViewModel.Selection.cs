@@ -12,6 +12,7 @@ public sealed partial class MainWindowViewModel
 {
     private readonly HashSet<ThreadKey> _checked = [];
     private ThreadKey? _anchor;
+    private bool _selectMode;
     private (ThreadKey From, ThreadKey To)? _advance;
 
     /// <summary>The conversations chosen with Ctrl+click, Shift+click or Ctrl+A. Empty or two and more, never exactly one.</summary>
@@ -22,7 +23,83 @@ public sealed partial class MainWindowViewModel
     /// <summary>Two or more conversations are chosen: the reader area shows the bulk panel.</summary>
     public bool HasBulkSelection => _checked.Count >= 2;
 
-    public string BulkTitle => $"{_checked.Count} conversations selected";
+    /// <summary>The reader pane's title while several conversations are chosen (the Mac's "N Conversations Selected").</summary>
+    public string BulkTitle => $"{_checked.Count} Conversations Selected";
+
+    public const string BulkMessage = "Choose what to do with all of them.";
+
+    public const string BulkHint = "Press Esc to clear the selection";
+
+    /// <summary>The list header's bulk bar title ("3 selected").</summary>
+    public string BulkCountText => $"{_checked.Count} selected";
+
+    /// <summary>
+    /// The Select button of the list header is on: every row shows a check circle and a click toggles the row instead of opening it.
+    /// With it on, a single chosen row stays chosen (it does not open), so the first click of a selection works too.
+    /// </summary>
+    public bool IsSelectMode => _selectMode;
+
+    /// <summary>The select-all box of the bulk bar: on when every loaded row is chosen, <c>null</c> (indeterminate) when only some are.</summary>
+    public bool? SelectAllState => _checked.Count == 0 ? false : _checked.Count >= _rows.Count ? true : null;
+
+    /// <summary>"Mark as read" is offered: at least one chosen conversation is unread.</summary>
+    public bool ShowsMarkRead => HasBulkSelection && _rows.Any(row => row.IsUnread && _checked.Contains(row.Key));
+
+    /// <summary>"Mark as unread" is offered: at least one chosen conversation is read. Both show when the set is mixed.</summary>
+    public bool ShowsMarkUnread => HasBulkSelection && _rows.Any(row => !row.IsUnread && _checked.Contains(row.Key));
+
+    public void ToggleSelectMode() => SetSelectMode(!_selectMode);
+
+    /// <summary>Turns select mode on (nothing is open then) or off (the chosen set is forgotten).</summary>
+    public void SetSelectMode(bool on)
+    {
+        if (_selectMode == on)
+        {
+            return;
+        }
+
+        _selectMode = on;
+        if (on)
+        {
+            if (Navigation.SelectedThread is not null)
+            {
+                Navigation.ClearSelection();
+            }
+        }
+        else
+        {
+            ClearChecked();
+        }
+
+        Raise(nameof(IsSelectMode));
+        RaiseChecked();
+    }
+
+    /// <summary>Esc on the list: leaves select mode, else forgets the chosen set.</summary>
+    public void Escape()
+    {
+        if (_selectMode)
+        {
+            SetSelectMode(false);
+        }
+        else
+        {
+            ClearChecked();
+        }
+    }
+
+    /// <summary>The select-all box: every loaded row, or nothing when every row is already chosen.</summary>
+    public void ToggleSelectAll()
+    {
+        if (SelectAllState == true)
+        {
+            ClearChecked();
+        }
+        else
+        {
+            CheckAllLoaded();
+        }
+    }
 
     public bool IsChecked(ThreadKey key) => _checked.Contains(key);
 
@@ -35,7 +112,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var next = new HashSet<ThreadKey>(_checked);
-        if (next.Count == 0 && Navigation.SelectedThread is { } open)
+        if (next.Count == 0 && !_selectMode && Navigation.SelectedThread is { } open)
         {
             _ = next.Add(open);
         }
@@ -115,7 +192,7 @@ public sealed partial class MainWindowViewModel
     private void Commit(HashSet<ThreadKey> next)
     {
         ThreadKey? single = null;
-        if (next.Count == 1)
+        if (next.Count == 1 && !_selectMode)
         {
             single = next.First();
             next = [];
@@ -141,7 +218,7 @@ public sealed partial class MainWindowViewModel
             Navigation.SelectThread(only);
         }
 
-        if (wasBulk != HasBulkSelection || HasBulkSelection)
+        if (wasBulk != HasBulkSelection || HasBulkSelection || changed.Count > 0)
         {
             RaiseChecked();
         }
@@ -152,6 +229,10 @@ public sealed partial class MainWindowViewModel
         Raise(nameof(CheckedCount));
         Raise(nameof(HasBulkSelection));
         Raise(nameof(BulkTitle));
+        Raise(nameof(BulkCountText));
+        Raise(nameof(SelectAllState));
+        Raise(nameof(ShowsMarkRead));
+        Raise(nameof(ShowsMarkUnread));
     }
 
     /// <summary>Shows or hides the mark of one row, when its view model already exists (a row made later reads the set itself).</summary>
@@ -180,7 +261,7 @@ public sealed partial class MainWindowViewModel
         }
 
         _ = _checked.RemoveWhere(key => !present.Contains(key));
-        if (_checked.Count < 2)
+        if (_checked.Count < 2 && !_selectMode)
         {
             // What is left is not a selection any more: its marks go out (the rows may still be in the old list).
             var left = _checked.ToList();

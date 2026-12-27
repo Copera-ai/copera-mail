@@ -7,6 +7,7 @@ struct ThreadListColumn: View {
     @Bindable var model: MainWindowModel
     @FocusState private var searchFocused: Bool
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.composerHub) private var composer
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,11 +28,28 @@ struct ThreadListColumn: View {
         .background(
             Button("") { searchFocused = true }.keyboardShortcut("k", modifiers: .command).opacity(0).accessibilityHidden(true)
         )
+        .background(
+            // Esc clears a multi-selection or leaves select mode (not while a text field or the composer has the key).
+            Button("") { model.cancelSelection() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(!(model.isSelectMode || model.isBulkSelection) || searchFocused || composer?.panel != nil || composer?.aiHome != nil)
+                .opacity(0)
+                .accessibilityHidden(true)
+        )
     }
 
     // MARK: Header
 
+    @ViewBuilder
     private var header: some View {
+        if model.isBulkSelection {
+            BulkSelectionBar(model: model)
+        } else {
+            titleHeader
+        }
+    }
+
+    private var titleHeader: some View {
         HStack(spacing: 8) {
             Text(model.listTitle).font(GNFont.title).foregroundStyle(GNToken.text.color).lineLimit(1)
             Text(model.listSubtitle).font(GNFont.control).foregroundStyle(GNToken.text2.color).lineLimit(1)
@@ -44,6 +62,8 @@ struct ThreadListColumn: View {
             if !model.isSearching {
                 GNIconButton("checkmark.circle", label: "Mark All as Read") { model.markAllRead() }
             }
+            GNIconButton("checkmark.square", label: "Select", isActive: model.isSelectMode) { model.setSelectMode(!model.isSelectMode) }
+                .help("Select conversations")
             filterMenu
         }
         .padding(.horizontal, 16)
@@ -216,6 +236,7 @@ struct ThreadListColumn: View {
         ThreadListView(
             items: items,
             selected: model.selection.selected,
+            selectMode: model.isSelectMode,
             now: model.now,
             calendar: model.calendar,
             searchTerm: model.isSearching ? model.searchText : "",
@@ -226,6 +247,8 @@ struct ThreadListColumn: View {
                         model.selection.toggle(key)
                     } else if flags.contains(.shift) {
                         model.selection.extend(to: key)
+                    } else if model.isSelectMode {
+                        model.selection.toggle(key)
                     } else {
                         model.selection.selectOnly(key)
                         // Double click opens the conversation in its own window (SW-32).
@@ -240,7 +263,8 @@ struct ThreadListColumn: View {
                 swipe: { model.swipe($0, delta: $1) },
                 loadMore: { model.loadMore() },
                 scrolled: { model.noteScroll() },
-                key: { model.handleKey($0) }
+                key: { model.handleKey($0) },
+                selectAll: { model.selection.selectAll() }
             ),
             isLoadingMore: model.isLoadingMore
         )
@@ -279,12 +303,19 @@ struct ThreadListColumn: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 36)
+        .help(loadedHelp)
     }
 
     private var footerText: String {
         let count = model.selection.rows.count
         if model.isSearching { return "\(count) results in \(model.searchScope == .allMail ? "All Mail" : "Inbox")" }
-        return count == 0 ? "" : "Showing \(count) threads"
+        return ""
+    }
+
+    /// The count of loaded threads moved out of the footer (the header has the exact totals): it is a tooltip now.
+    private var loadedHelp: String {
+        let count = model.selection.rows.count
+        return model.isSearching || count == 0 ? "" : "\(groupedCount(count)) threads loaded"
     }
 }
 

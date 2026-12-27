@@ -19,6 +19,7 @@ final class VisibleAccountsDataSource: MainWindowDataSource {
         await base.mailboxes().map { item in
             var item = item
             item.counts = item.counts.filter { allows($0.accountID) }
+            item.stats = item.stats.filter { allows($0.accountID) }
             return item
         }
     }

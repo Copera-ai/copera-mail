@@ -50,6 +50,7 @@ enum SettingsCapture {
         preferences.app.general.deleteKey = .promptForPreference
         preferences.app.shortcuts.set = .gmail
         preferences.app.general.showLoginCodeHUD = true
+        preferences.app.notifications.delivery = .notchAndSystem
         preferences.setAccount(FixtureDataSource.atelier) { $0.notify = .none }
         let store = try? MailStore.inMemory()
         let library = store.map(StoreLibrary.init(store:))

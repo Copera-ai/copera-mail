@@ -21,8 +21,24 @@ enum Schema {
             try db.execute(sql: extras)
             try db.execute(sql: "PRAGMA user_version = \(version)")
         }
+        // Added after v1 shipped: a plain additive table, so `user_version` stays and no cache is discarded.
+        migrator.registerMigration("v2-mailbox-counts") { db in
+            try db.execute(sql: mailboxCounts)
+        }
         return migrator
     }
+
+    /// The server's MESSAGES / UNSEEN of each mailbox and label (IMAP STATUS), kept adjusted by local edits until the next answer.
+    private static let mailboxCounts = """
+    CREATE TABLE IF NOT EXISTS mailbox_counts (
+        account_id TEXT    NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        label_id   TEXT    NOT NULL,
+        messages   INTEGER NOT NULL DEFAULT 0,
+        unread     INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, label_id)
+    ) WITHOUT ROWID;
+    """
 
     private static let core = """
     CREATE TABLE accounts (

@@ -95,7 +95,23 @@ public enum SystemMailbox: String, CaseIterable, Hashable, Sendable, Codable {
     }
 
     /// Mailboxes whose counts are shown per account, in the account colour, in the "all accounts" scope.
-    public var showsPerAccountCounts: Bool { self == .inbox || self == .drafts }
+    public var showsPerAccountCounts: Bool { self == .inbox || self == .drafts || self == .spam }
+
+    /// The key of this mailbox in the stored STATUS counts (a system label id, or All Mail's key); `nil` for the virtual ones.
+    public var countKey: String? {
+        switch self {
+        case .inbox: "INBOX"
+        case .sent: "SENT"
+        case .drafts: "DRAFT"
+        case .spam: "SPAM"
+        case .trash: "TRASH"
+        case .allMail: "ALL_MAIL"
+        case .starred, .snoozed: nil
+        }
+    }
+
+    /// Whether the row's counter is the unread number (Inbox, Spam) rather than the size (Drafts).
+    public var countsUnread: Bool { self == .inbox || self == .spam }
 }
 
 public enum MailboxSelection: Hashable, Sendable {
@@ -113,13 +129,30 @@ public struct AccountCount: Hashable, Sendable {
     }
 }
 
+/// The server's exact size of one mailbox of one account, in messages (IMAP STATUS MESSAGES and UNSEEN).
+public struct AccountMailboxStats: Hashable, Sendable {
+    public var accountID: AccountID
+    public var messages: Int
+    public var unread: Int
+
+    public init(accountID: AccountID, messages: Int, unread: Int) {
+        self.accountID = accountID
+        self.messages = messages
+        self.unread = unread
+    }
+}
+
 public struct MailboxItem: Hashable, Sendable, Identifiable {
     public var mailbox: SystemMailbox
+    /// What the row's counter shows, per account.
     public var counts: [AccountCount]
+    /// The exact size of the mailbox per account (the list header); empty until the server has answered.
+    public var stats: [AccountMailboxStats]
 
-    public init(mailbox: SystemMailbox, counts: [AccountCount]) {
+    public init(mailbox: SystemMailbox, counts: [AccountCount], stats: [AccountMailboxStats] = []) {
         self.mailbox = mailbox
         self.counts = counts
+        self.stats = stats
     }
 
     public var id: SystemMailbox { mailbox }
@@ -127,7 +160,7 @@ public struct MailboxItem: Hashable, Sendable, Identifiable {
 
     /// The item with only the counts of `accounts` (a view's mailbox list).
     public func restricted(to accounts: Set<AccountID>) -> MailboxItem {
-        MailboxItem(mailbox: mailbox, counts: counts.filter { accounts.contains($0.accountID) })
+        MailboxItem(mailbox: mailbox, counts: counts.filter { accounts.contains($0.accountID) }, stats: stats.filter { accounts.contains($0.accountID) })
     }
 }
 
@@ -138,16 +171,22 @@ public struct SidebarLabel: Hashable, Sendable, Identifiable {
     /// `#RRGGBB` of the label colour, if it has one.
     public var colorHex: String?
     public var unread: Int
+    /// Messages carrying the label, from the server; `nil` until it has answered.
+    public var messages: Int?
     /// 0 for top-level labels, 1 for nested ones.
     public var depth: Int
     public var isFavorite: Bool
 
-    public init(id: String, accountID: AccountID, name: String, colorHex: String? = nil, unread: Int = 0, depth: Int = 0, isFavorite: Bool = false) {
+    public init(
+        id: String, accountID: AccountID, name: String, colorHex: String? = nil, unread: Int = 0, messages: Int? = nil, depth: Int = 0,
+        isFavorite: Bool = false
+    ) {
         self.id = id
         self.accountID = accountID
         self.name = name
         self.colorHex = colorHex
         self.unread = unread
+        self.messages = messages
         self.depth = depth
         self.isFavorite = isFavorite
     }

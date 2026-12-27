@@ -11,6 +11,7 @@ struct GeneralPane: View {
     private var display: LoginCodeDisplay { model.preferences.app.general.loginCodeDisplay }
     private var hudPosition: CodeHUDPosition { model.preferences.app.general.codeHUDPosition }
     private var hudOffset: Double { model.preferences.app.general.codeHUDOffset }
+    private var stay: DisplayDuration { model.preferences.app.general.codeDisplayDuration }
 
     var body: some View {
         SettingsColumns {
@@ -29,9 +30,17 @@ struct GeneralPane: View {
                     )
                     SwitchRow(title: "Copy the code automatically", isOn: model.binding(\.general.copyLoginCodeAutomatically))
                     SwitchRow(title: "Clear the clipboard 90 seconds after copying a code", isOn: model.binding(\.general.clearClipboardAfterCode))
+                    if display != .notification {
+                        GNSettingsRow("Keep on screen for", hint: "Hovering pauses the timer. \"Until dismissed\" stays until you close it.") {
+                            GNPopup(
+                                selection: model.binding(\.general.codeDisplayDuration),
+                                options: DisplayDuration.allCases.map { .init($0.settingsTitle, value: $0) }
+                            )
+                        }
+                    }
                     if display == .notch {
                         GNSettingsRow("Notch Preview", hint: "Macs without a notch show a pill under the menu bar.") {
-                            Button("Preview") { preview.showIsland() }
+                            Button("Preview") { preview.showIsland(stay: stay) }
                                 .buttonStyle(GNSecondaryButtonStyle())
                         }
                     }
@@ -42,7 +51,7 @@ struct GeneralPane: View {
                                     selection: model.binding(\.general.codeHUDPosition),
                                     options: CodeHUDPosition.allCases.map { .init($0.settingsTitle, value: $0) }
                                 )
-                                Button("Preview") { preview.show(position: hudPosition, offset: hudOffset) }
+                                Button("Preview") { preview.show(position: hudPosition, offset: hudOffset, stay: stay) }
                                     .buttonStyle(GNSecondaryButtonStyle())
                             }
                         }
@@ -82,8 +91,8 @@ struct GeneralPane: View {
             }
         }
         // While the preview is up, the controls move it live.
-        .onChange(of: hudPosition) { preview.update(position: hudPosition, offset: hudOffset) }
-        .onChange(of: hudOffset) { preview.update(position: hudPosition, offset: hudOffset) }
+        .onChange(of: hudPosition) { preview.update(position: hudPosition, offset: hudOffset, stay: stay) }
+        .onChange(of: hudOffset) { preview.update(position: hudPosition, offset: hudOffset, stay: stay) }
         .onChange(of: display) { preview.dismiss() }
         .onDisappear { preview.dismiss() }
     }

@@ -309,6 +309,7 @@ public class MainWindowViewModelTests
         model.SelectAccount(FixtureMailSource.Atelier);
         Assert.Contains(nameof(MainWindowViewModel.Entries), changed);
         Assert.Contains(nameof(MainWindowViewModel.SidebarItems), changed);
-        Assert.Contains(nameof(MainWindowViewModel.Accounts), changed);
+        // The rail's circles follow the scope in place (the same items, their active flag changes) instead of being replaced.
+        Assert.Equal(FixtureMailSource.Atelier, model.Accounts.Single(item => item.IsActive).Account.Id);
     }
 }

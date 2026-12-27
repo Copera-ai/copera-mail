@@ -51,6 +51,8 @@ public actor AccountSync {
     var lastDraftsSync: Date?
     var lastSweep: Date?
     var lastLabelSync: Date?
+    var lastCountsRefresh: Date?
+    var lastLabelCountsRefresh: Date?
     /// The special-use mailboxes (from LIST; Gmail's English names until the first LIST).
     var names = MailboxNames()
     /// Messages in All Mail as of the last SELECT (the total of the backfill's progress).
@@ -296,6 +298,9 @@ public actor AccountSync {
             return false
         }
         await refreshSecondary()
+        guard generation == cycleGeneration else { return false }
+        // A quiet cycle that found nothing leaves the numbers alone unless they are getting old (`revealCycle` cleared `quietCycle`).
+        await refreshCounts(force: !silent || !quietCycle)
         guard generation == cycleGeneration else { return false }
         let finished = clock.now()
         lastSync = finished

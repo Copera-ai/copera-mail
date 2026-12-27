@@ -74,6 +74,23 @@ public enum NotificationDelivery: String, Codable, CaseIterable, Sendable {
     public var showsInSystem: Bool { self == .system || self == .notchAndSystem }
 }
 
+/// How long the notch island or the pop-up card stays on screen (Settings › Notifications and General). The raw value is the seconds;
+/// 0 keeps it until the user dismisses it.
+public enum DisplayDuration: Int, Codable, CaseIterable, Sendable {
+    case seconds5 = 5, seconds8 = 8, seconds10 = 10, seconds12 = 12, seconds15 = 15, seconds20 = 20, seconds30 = 30
+    case untilDismissed = 0
+
+    /// `nil` when it stays until dismissed.
+    public var seconds: Int? { self == .untilDismissed ? nil : rawValue }
+
+    public var settingsTitle: String {
+        switch self {
+        case .untilDismissed: "Until dismissed"
+        default: "\(rawValue) seconds"
+        }
+    }
+}
+
 /// "Notify me about" of one account.
 public enum NotifyScope: String, Codable, CaseIterable, Sendable { case all, inbox, important, none }
 

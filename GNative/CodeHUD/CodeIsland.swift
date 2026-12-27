@@ -110,19 +110,20 @@ final class CodeIslandPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// The island: grows out of the notch (a capsule under the menu bar without one). It shows a login code with Copy or Open Link (8 s), or a
-/// new message (sender, subject, snippet; 6 s; a click opens its thread). Hovering pauses the timer; a click outside or Esc leaves.
-/// Several arrivals queue and each has its turn, codes before mail.
+/// The island: grows out of the notch (a capsule under the menu bar without one). It shows a login code with Copy or Open Link, or a
+/// new message (sender, subject, snippet; a click opens its thread), for the time the user chose in Settings (`nil`: until dismissed).
+/// Hovering pauses the timer; a click outside or Esc leaves. Several arrivals queue and each has its turn, codes before mail; an item that
+/// stays until dismissed gives way to the next arrival.
 @MainActor
 final class CodeIslandController {
     struct Item {
         var content: HUDContent
         /// Copies the code or opens the link.
         var action: (@MainActor () -> Void)?
+        /// How long it stays; `nil` until the user dismisses it.
+        var stay: Duration?
     }
 
-    static let stay: Duration = .seconds(8)
-    static let mailStay: Duration = .seconds(6)
     private static let copiedStay: Duration = .milliseconds(1400)
     private static let minimumLeft: Duration = .seconds(2)
 
@@ -132,7 +133,9 @@ final class CodeIslandController {
     private var current: Item?
     private var timer: Task<Void, Never>?
     private var transition: Task<Void, Never>?
-    private var remaining = CodeIslandController.stay
+    private var remaining: Duration = .zero
+    /// The current item has no timer (the user chose "Until dismissed"); Copy gives it a short one to say "Copied".
+    private var untilDismissed = false
     private static func isMail(_ content: HUDContent) -> Bool {
         if case .mail = content.kind { return true }
         return false
@@ -151,9 +154,9 @@ final class CodeIslandController {
         self.capturable = capturable
     }
 
-    /// Shows the code now, or after the ones already on screen.
-    func present(_ content: HUDContent, action: (@MainActor () -> Void)? = nil) {
-        let item = Item(content: content, action: action)
+    /// Shows the code now, or after the ones already on screen. `stay` is how long it stays; `nil` until dismissed.
+    func present(_ content: HUDContent, stay: Duration?, action: (@MainActor () -> Void)? = nil) {
+        let item = Item(content: content, action: action, stay: stay)
         if current == nil {
             show(item)
         } else {
@@ -164,6 +167,8 @@ final class CodeIslandController {
                 queue.insert(item, at: queue.firstIndex { Self.isMail($0.content) } ?? queue.endIndex)
             }
             model.queued = queue.count
+            // Nothing would ever end the one on screen: it makes way for the arrival.
+            if untilDismissed { dismiss() }
         }
     }
 
@@ -208,7 +213,8 @@ final class CodeIslandController {
             return
         }
         current = item
-        remaining = Self.isMail(item.content) ? Self.mailStay : Self.stay
+        untilDismissed = item.stay == nil
+        remaining = item.stay ?? .zero
         hovering = false
         model.content = item.content
         model.geometry = geometry
@@ -260,6 +266,7 @@ final class CodeIslandController {
         case .code:
             model.copied = true
             timer?.cancel()
+            untilDismissed = false
             remaining = Self.copiedStay
             if !hovering { startTimer() }
         case .link, .notice, .mail:
@@ -271,7 +278,7 @@ final class CodeIslandController {
 
     private func startTimer() {
         timer?.cancel()
-        guard !capturable else { return }
+        guard !capturable, !untilDismissed else { return }
         timerStart = .now
         let wait = remaining
         timer = Task { [weak self] in

@@ -40,6 +40,8 @@ struct ThreadListActions {
     var scrolled: () -> Void = {}
     /// A single-key shortcut (E archive, D trash, …) on the selected conversations; `true` when it was one.
     var key: (String) -> Bool = { _ in false }
+    /// ⌘A: select every loaded row.
+    var selectAll: () -> Void = {}
 }
 
 /// The thread list in an `NSTableView` (cell reuse keeps long lists cheap). Rows are SwiftUI views hosted in
@@ -47,6 +49,8 @@ struct ThreadListActions {
 struct ThreadListView: NSViewRepresentable {
     let items: [ThreadListItem]
     let selected: Set<ThreadKey>
+    /// SW-91 select mode: rows show checkboxes.
+    var selectMode = false
     let now: Date
     let calendar: Calendar
     let searchTerm: String
@@ -123,7 +127,7 @@ struct ThreadListView: NSViewRepresentable {
             parent = new
             defer { scheduleLoadMoreCheck() }
             let context = ListContext(minute: Int(new.now.timeIntervalSinceReferenceDate / 60), searchTerm: new.searchTerm)
-            let fresh = ListEntry.entries(for: new.items, selected: new.selected)
+            let fresh = ListEntry.entries(for: new.items, selected: new.selected, selectMode: new.selectMode)
             guard let table else { return }
             if context != lastContext {
                 lastContext = context
@@ -177,7 +181,8 @@ struct ThreadListView: NSViewRepresentable {
                         row: row,
                         tint: parent.tintFor(row.key.accountID),
                         isSelected: parent.selected.contains(row.key) && parent.selected.count == 1,
-                        isChecked: parent.selected.contains(row.key) && parent.selected.count > 1,
+                        isChecked: parent.selected.contains(row.key) && (parent.selected.count > 1 || parent.selectMode),
+                        showsCheckbox: parent.selectMode,
                         now: parent.now,
                         calendar: parent.calendar,
                         searchTerm: parent.searchTerm,
@@ -239,6 +244,8 @@ struct ThreadListView: NSViewRepresentable {
             return menu
         }
 
+        func selectAll() { parent?.actions.selectAll() }
+
         func key(_ character: String) -> Bool {
             switch character {
             case "j": parent?.actions.move(1)
@@ -261,12 +268,13 @@ struct ListEntry: Hashable {
     var id: String
     var item: ThreadListItem
     var mark: Int
+    var selectMode = false
 
-    static func entries(for items: [ThreadListItem], selected: Set<ThreadKey>) -> [ListEntry] {
+    static func entries(for items: [ThreadListItem], selected: Set<ThreadKey>, selectMode: Bool = false) -> [ListEntry] {
         items.map { item in
             var mark = 0
-            if case let .row(row) = item, selected.contains(row.key) { mark = selected.count == 1 ? 1 : 2 }
-            return ListEntry(id: item.id, item: item, mark: mark)
+            if case let .row(row) = item, selected.contains(row.key) { mark = selected.count == 1 && !selectMode ? 1 : 2 }
+            return ListEntry(id: item.id, item: item, mark: mark, selectMode: selectMode)
         }
     }
 }
@@ -328,7 +336,13 @@ final class GNTableView: NSTableView {
         coordinator?.contextMenu(row: row(at: convert(event.locationInWindow, from: nil)))
     }
 
+    override func selectAll(_ sender: Any?) { coordinator?.selectAll() }
+
     override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "a" {
+            coordinator?.selectAll()
+            return
+        }
         if let characters = event.charactersIgnoringModifiers, coordinator?.key(characters) == true { return }
         switch event.keyCode {
         case 125: _ = coordinator?.key("j")

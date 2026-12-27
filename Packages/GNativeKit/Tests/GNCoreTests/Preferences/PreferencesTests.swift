@@ -205,6 +205,22 @@ struct ShortcutTests {
         #expect(unknown.delivery == .system && unknown.enabled == false)
     }
 
+    @Test func displayDurationsDefaultTolerantlyAndRoundTrip() throws {
+        #expect(NotificationPreferences().notchMailDuration == .seconds10 && GeneralPreferences().codeDisplayDuration == .seconds12)
+        // Settings saved before the durations existed, or with a value this build does not know, fall back to the default alone.
+        let old = TolerantCoding.decode(default: NotificationPreferences(), from: Data(#"{"enabled":false}"#.utf8))
+        #expect(old.notchMailDuration == .seconds10 && old.enabled == false)
+        let unknown = TolerantCoding.decode(default: NotificationPreferences(), from: Data(#"{"notchMailDuration":7,"enabled":false}"#.utf8))
+        #expect(unknown.notchMailDuration == .seconds10 && unknown.enabled == false)
+        let general = try JSONDecoder().decode(GeneralPreferences.self, from: Data(#"{"codeDisplayDuration":99,"hideDockIcon":true}"#.utf8))
+        #expect(general.codeDisplayDuration == .seconds12 && general.hideDockIcon)
+        var changed = NotificationPreferences()
+        changed.notchMailDuration = .untilDismissed
+        let again = TolerantCoding.decode(default: NotificationPreferences(), from: TolerantCoding.encode(changed))
+        #expect(again.notchMailDuration == .untilDismissed && again.notchMailDuration.seconds == nil)
+        #expect(DisplayDuration.seconds30.seconds == 30 && DisplayDuration.untilDismissed.settingsTitle == "Until dismissed")
+    }
+
     @Test func deliveryRoundTripsGloballyAndPerAccount() throws {
         var global = NotificationPreferences()
         global.delivery = .notchAndSystem

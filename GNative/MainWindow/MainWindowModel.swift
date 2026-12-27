@@ -65,6 +65,8 @@ final class MainWindowModel {
     /// ⌘F-style requests from the menus: focus the search field; open a popover of the reader header.
     private(set) var searchFocusRequest = 0
     var pendingPanel: ReaderPanel?
+    /// SW-91: the list's "Select" toggle. Rows show a checkbox and a click toggles the row instead of opening it.
+    var isSelectMode = false
     var sidebarHidden = false
     var readerHidden = false
     @ObservationIgnored private var scoped: VisibleAccountsDataSource?
@@ -436,13 +438,6 @@ final class MainWindowModel {
         case let .label(account, id):
             return labels[account]?.first { $0.id == id }?.name ?? "Label"
         }
-    }
-
-    var listSubtitle: String {
-        let rows = selection.rows
-        if isSearching { return rows.count == 1 ? "1 result" : "\(rows.count) results" }
-        let unread = rows.filter(\.isUnread).count
-        return unread > 0 ? "\(unread) unread" : ""
     }
 
     var sidebarTitle: String {

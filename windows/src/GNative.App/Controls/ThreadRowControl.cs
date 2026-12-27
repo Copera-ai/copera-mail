@@ -36,6 +36,9 @@ public sealed partial class ThreadRowControl : ThemedControl
     public static readonly DependencyProperty RowProperty =
         DependencyProperty.Register(nameof(Row), typeof(ThreadRowViewModel), typeof(ThreadRowControl), new PropertyMetadata(null, OnRowChanged));
 
+    public static readonly DependencyProperty SelectModeProperty =
+        DependencyProperty.Register(nameof(SelectMode), typeof(bool), typeof(ThreadRowControl), new PropertyMetadata(false, Redraw));
+
     private static readonly FontFamily Mono = new(GnFont.MonoFamily);
     private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
@@ -65,6 +68,8 @@ public sealed partial class ThreadRowControl : ThemedControl
     private Run? _snippet;
     private Border? _codePill;
     private TextBlock? _codeText;
+    private Border? _check;
+    private FontIcon? _checkIcon;
     private Border? _actions;
     private Button? _readButton;
     private FontIcon? _readIcon;
@@ -92,6 +97,13 @@ public sealed partial class ThreadRowControl : ThemedControl
     {
         get => (ThreadRowViewModel?)GetValue(RowProperty);
         set => SetValue(RowProperty, value);
+    }
+
+    /// <summary>Select mode of the list (SW-92): the avatar gives way to a check circle, filled with the account colour when the row is chosen.</summary>
+    public bool SelectMode
+    {
+        get => (bool)GetValue(SelectModeProperty);
+        set => SetValue(SelectModeProperty, value);
     }
 
     private static void OnRowChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -202,7 +214,14 @@ public sealed partial class ThreadRowControl : ThemedControl
             _fadeEnd!.Color = Theming.ThemeResources.WithAlpha(tint.Color, 0);
         }
 
-        _avatar!.TintKey = vm.TintKey;
+        var selectMode = SelectMode;
+        _avatar!.Visibility = selectMode ? Visibility.Collapsed : Visibility.Visible;
+        _check!.Visibility = selectMode ? Visibility.Visible : Visibility.Collapsed;
+        _check.Background = vm.IsChecked ? tint : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _check.BorderBrush = vm.IsChecked ? tint : Token(GnToken.Text3);
+        _checkIcon!.Visibility = vm.IsChecked ? Visibility.Visible : Visibility.Collapsed;
+        _checkIcon.Foreground = Token(GnToken.OnAcc);
+        _avatar.TintKey = vm.TintKey;
         _avatar.Initials = row.Initials;
         _avatar.GapToken = cardToken;
         _avatar.State = row.IsDraft ? AvatarState.Draft : unread ? AvatarState.Unread : row.IsAutomatic ? AvatarState.Automatic : AvatarState.Read;
@@ -272,6 +291,24 @@ public sealed partial class ThreadRowControl : ThemedControl
 
         _avatar = new SenderAvatarControl { VerticalAlignment = VerticalAlignment.Center };
         card.Children.Add(_avatar);
+
+        // Select mode: the check circle takes the avatar's place.
+        _checkIcon = Icon("\uE73E", 13);
+        _checkIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        _check = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
+            BorderThickness = new Thickness(1.5),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Child = _checkIcon,
+        };
+        var checkCell = new Grid { Width = GnSize.SenderAvatar, Height = GnSize.SenderAvatar, VerticalAlignment = VerticalAlignment.Center };
+        checkCell.Children.Add(_check);
+        card.Children.Add(checkCell);
 
         var lines = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(lines, 1);

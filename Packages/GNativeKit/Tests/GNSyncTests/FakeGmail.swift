@@ -210,6 +210,17 @@ final class FakeGmail: GmailServer, MailSubmitting {
         name == inbox || name.hasPrefix("[Gmail]")
     }
 
+    func status(mailbox: String) async throws -> IMAPMailboxCounts {
+        // Not recorded in `calls`: it runs every cycle and tests assert on the calls the cycle itself makes.
+        state.withLock { state in
+            let members = Self.members(state, mailbox)
+            var counts = IMAPMailboxCounts(name: mailbox)
+            counts.messages = members.count
+            counts.unseen = members.filter { !$0.flags.contains("\\Seen") }.count
+            return counts
+        }
+    }
+
     func select(_ mailbox: String) async throws -> IMAPMailboxStatus {
         try record("select \(mailbox)")
         return state.withLock { state in

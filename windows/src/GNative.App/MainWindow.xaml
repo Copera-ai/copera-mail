@@ -56,7 +56,7 @@
                 <DataTemplate x:DataType="vm:ViewItemViewModel">
                   <Button
                       Style="{StaticResource GnPlainButtonStyle}"
-                      AutomationProperties.Name="{x:Bind AutomationName}"
+                      AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
                       ToolTipService.ToolTip="{x:Bind ToolTip}"
                       Click="View_Click"
                       ContextRequested="View_ContextRequested">
@@ -65,7 +65,7 @@
                         TintKeys="{x:Bind TintKeys}"
                         Initial="{x:Bind Initial}"
                         IsActive="{x:Bind IsActive, Mode=OneWay}"
-                        UnreadText="{x:Bind UnreadText}" />
+                        UnreadText="{x:Bind UnreadText, Mode=OneWay}" />
                   </Button>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -82,16 +82,16 @@
               <DataTemplate x:DataType="vm:AccountItemViewModel">
                 <Button
                     Style="{StaticResource GnPlainButtonStyle}"
-                    AutomationProperties.Name="{x:Bind AutomationName}"
-                    ToolTipService.ToolTip="{x:Bind ToolTip}"
+                    AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind ToolTip, Mode=OneWay}"
                     Click="Account_Click"
                     ContextRequested="Account_ContextRequested">
                   <controls:AccountSpoolControl
                       Kind="Account"
                       TintKey="{x:Bind TintKey}"
-                      Initial="{x:Bind Initial}"
+                      Initial="{x:Bind Initial, Mode=OneWay}"
                       IsActive="{x:Bind IsActive, Mode=OneWay}"
-                      UnreadText="{x:Bind UnreadText}" />
+                      UnreadText="{x:Bind UnreadText, Mode=OneWay}" />
                 </Button>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -212,7 +212,7 @@
                       Style="{StaticResource GnRowButtonStyle}"
                       Height="32"
                       VerticalContentAlignment="Stretch"
-                      AutomationProperties.Name="{x:Bind AutomationName}"
+                      AutomationProperties.Name="{x:Bind AutomationName, Mode=OneWay}"
                       Click="Sidebar_Click">
                     <Grid>
                       <Border Visibility="{x:Bind IsSelected}" CornerRadius="7" Background="{ThemeResource GN.BgHover}" />
@@ -240,7 +240,7 @@
                             Grid.Column="1" Text="{x:Bind Title}" FontSize="13" FontWeight="Medium"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             theming:GnTint.Foreground="{x:Bind theming:Fx.TextKey(IsSelected)}" />
-                        <ItemsControl Grid.Column="2" Visibility="{x:Bind HasTintedCounts}" ItemsSource="{x:Bind TintedCounts}" VerticalAlignment="Center">
+                        <ItemsControl Grid.Column="2" Visibility="{x:Bind HasTintedCounts, Mode=OneWay}" ItemsSource="{x:Bind TintedCounts, Mode=OneWay}" VerticalAlignment="Center">
                           <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                               <StackPanel Orientation="Horizontal" Spacing="6" />
@@ -254,7 +254,7 @@
                         </ItemsControl>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                           <Ellipse Visibility="{x:Bind HasAccountDot}" Width="6" Height="6" theming:GnTint.Fill="{x:Bind AccountTintKey}" />
-                          <TextBlock Visibility="{x:Bind HasCount}" Text="{x:Bind CountText}" FontFamily="{StaticResource GnMono}" FontSize="11" Foreground="{ThemeResource GN.Text3}" />
+                          <TextBlock Visibility="{x:Bind HasCount, Mode=OneWay}" Text="{x:Bind CountText, Mode=OneWay}" FontFamily="{StaticResource GnMono}" FontSize="11" Foreground="{ThemeResource GN.Text3}" />
                         </StackPanel>
                         <FontIcon
                             Grid.Column="3" Visibility="{x:Bind IsGroup}"
@@ -283,16 +283,25 @@
     <!-- Thread list -->
     <Grid Grid.Column="4" Background="{ThemeResource GN.BgSurface}">
       <Grid.RowDefinitions>
-        <RowDefinition Height="52" />
+        <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="38" />
         <RowDefinition Height="*" />
         <RowDefinition Height="36" />
       </Grid.RowDefinitions>
-      <StackPanel Orientation="Horizontal" Spacing="8" Padding="16,0" VerticalAlignment="Center">
-        <TextBlock Text="{x:Bind ViewModel.ListTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" VerticalAlignment="Center" />
-        <TextBlock Text="{x:Bind ViewModel.ListSubtitle, Mode=OneWay}" FontSize="13" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" />
-      </StackPanel>
+      <!-- SW-92: the title row; the bulk bar (built in code, MainWindow.Selection.cs) takes its place while several conversations are chosen. -->
+      <Grid x:Name="ListTitleRow" MinHeight="52">
+        <StackPanel Orientation="Horizontal" Spacing="8" Padding="16,0,56,0" VerticalAlignment="Center">
+          <TextBlock Text="{x:Bind ViewModel.ListTitle, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource GN.Text}" VerticalAlignment="Center" />
+          <TextBlock Text="{x:Bind ViewModel.ListSubtitle, Mode=OneWay}" FontSize="13" Foreground="{ThemeResource GN.Text2}" VerticalAlignment="Center" />
+        </StackPanel>
+        <Button
+            x:Name="SelectModeButton" Width="28" Height="28" Margin="0,0,16,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+            Style="{StaticResource GnRowButtonStyle}" AutomationProperties.Name="Select" ToolTipService.ToolTip="Select conversations"
+            Click="SelectMode_Click">
+          <FontIcon x:Name="SelectModeIcon" Glyph="&#xE739;" FontFamily="{StaticResource GnIcons}" FontSize="14" Foreground="{ThemeResource GN.Text2}" />
+        </Button>
+      </Grid>
       <Border
           Grid.Row="1" Margin="16,0" Height="34" CornerRadius="8" Padding="12,0"
           Background="{ThemeResource GN.BgInset}" BorderBrush="{ThemeResource GN.Border}" BorderThickness="1"

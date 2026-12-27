@@ -17,15 +17,45 @@ public sealed class AccountItemViewModel : ObservableObject
 {
     private bool _isActive;
 
+    private RailAccount _account;
+
     public AccountItemViewModel(RailAccount account, AccountTint tint, int index)
     {
-        Account = account;
+        _account = account;
         Tint = tint;
         TintKey = TintKeys.For(tint);
         Index = index;
     }
 
-    public RailAccount Account { get; }
+    /// <summary>The account's data. It changes in place (<see cref="Update"/>) while the rail keeps this item.</summary>
+    public RailAccount Account => _account;
+
+    /// <summary>True when the rail can keep this item for <paramref name="account"/>: same account, colour and place.</summary>
+    public bool IsSameItem(RailAccount account, AccountTint tint, int index) =>
+        _account.Id == account.Id && Tint == tint && Index == index;
+
+    /// <summary>Takes fresh data of the same account (unread count, name, connection); raises only what changed.</summary>
+    public void Update(RailAccount account)
+    {
+        if (_account == account)
+        {
+            return;
+        }
+
+        var unread = UnreadText;
+        _account = account;
+        Raise(nameof(Account));
+        Raise(nameof(Name));
+        Raise(nameof(Email));
+        Raise(nameof(Initial));
+        Raise(nameof(ToolTip));
+        if (unread != UnreadText)
+        {
+            Raise(nameof(UnreadText));
+        }
+
+        Raise(nameof(AutomationName));
+    }
 
     public AccountTint Tint { get; }
 
@@ -59,12 +89,30 @@ public sealed class ViewItemViewModel : ObservableObject
 {
     private bool _isActive;
 
+    private string? _unreadText;
+
     public ViewItemViewModel(AccountView view, IReadOnlyList<string> memberNames, IReadOnlyList<string> tintKeys, int unread)
     {
         View = view;
         MemberNames = memberNames;
         TintKeys = tintKeys;
-        UnreadText = Counts.Capped(unread);
+        _unreadText = Counts.Capped(unread);
+    }
+
+    /// <summary>True when the rail can keep this item for a fresh one: the same view with the same members and colours.</summary>
+    public bool IsSameItem(ViewItemViewModel fresh)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+        return View == fresh.View && MemberNames.SequenceEqual(fresh.MemberNames) && TintKeys.SequenceEqual(fresh.TintKeys);
+    }
+
+    public void UpdateUnread(ViewItemViewModel fresh)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+        if (Set(ref _unreadText, fresh.UnreadText, nameof(UnreadText)))
+        {
+            Raise(nameof(AutomationName));
+        }
     }
 
     public AccountView View { get; }
@@ -79,7 +127,7 @@ public sealed class ViewItemViewModel : ObservableObject
     public IReadOnlyList<string> TintKeys { get; }
 
     /// <summary>The sum of the members' inbox unread counts, the number their own circles show.</summary>
-    public string? UnreadText { get; }
+    public string? UnreadText => _unreadText;
 
     public bool IsActive
     {
@@ -97,16 +145,27 @@ public sealed class AllAccountsItemViewModel : ObservableObject
 {
     private bool _isActive;
 
+    private string? _unreadText;
+
     public AllAccountsItemViewModel(IReadOnlyList<string> tintKeys, int unread)
     {
         TintKeys = tintKeys;
-        UnreadText = Counts.Capped(unread);
+        _unreadText = Counts.Capped(unread);
+    }
+
+    public void UpdateUnread(AllAccountsItemViewModel fresh)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+        if (Set(ref _unreadText, fresh.UnreadText, nameof(UnreadText)))
+        {
+            Raise(nameof(AutomationName));
+        }
     }
 
     /// <summary>Tints of the first three accounts (the three interlaced rings).</summary>
     public IReadOnlyList<string> TintKeys { get; }
 
-    public string? UnreadText { get; }
+    public string? UnreadText => _unreadText;
 
     public bool IsActive
     {
@@ -141,9 +200,17 @@ public enum SidebarGlyph
 
 public sealed record TintedCount(string Text, string TintKey);
 
-/// <summary>One line of the sidebar: a section title, a mailbox, a label or an account group.</summary>
-public sealed class SidebarItemViewModel
+/// <summary>
+/// One line of the sidebar: a section title, a mailbox, a label or an account group. Counts (and the accessible name that says them) change in
+/// place (<see cref="UpdateCounts"/>); everything else is fixed for the life of the line, so a refresh whose lines are the same never
+/// replaces the sidebar.
+/// </summary>
+public sealed class SidebarItemViewModel : ObservableObject
 {
+    private string? _countText;
+    private IReadOnlyList<TintedCount> _tintedCounts = [];
+    private string _automationName = string.Empty;
+
     public SidebarItemKind Kind { get; init; }
 
     public string Title { get; init; } = string.Empty;
@@ -161,10 +228,18 @@ public sealed class SidebarItemViewModel
     public string? ColorHex { get; init; }
 
     /// <summary>Plain count in text-3, or null.</summary>
-    public string? CountText { get; init; }
+    public string? CountText
+    {
+        get => _countText;
+        init => _countText = value;
+    }
 
     /// <summary>Per-account counts in each account's colour (the "all accounts" scope).</summary>
-    public IReadOnlyList<TintedCount> TintedCounts { get; init; } = [];
+    public IReadOnlyList<TintedCount> TintedCounts
+    {
+        get => _tintedCounts;
+        init => _tintedCounts = value;
+    }
 
     /// <summary>Colour dot of the account (favourites and account groups).</summary>
     public string? AccountTintKey { get; init; }
@@ -175,7 +250,39 @@ public sealed class SidebarItemViewModel
 
     public AccountId? Account { get; init; }
 
-    public string AutomationName { get; init; } = string.Empty;
+    public string AutomationName
+    {
+        get => _automationName;
+        init => _automationName = value;
+    }
+
+    /// <summary>True when <paramref name="other"/> is the same line (same place, same look); only its counts may differ.</summary>
+    public bool IsSameLine(SidebarItemViewModel other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return Kind == other.Kind && Title == other.Title && Glyph == other.Glyph && IsSelected == other.IsSelected && SpaceBefore == other.SpaceBefore
+            && Depth == other.Depth && ColorHex == other.ColorHex && AccountTintKey == other.AccountTintKey && IsExpanded == other.IsExpanded
+            && Equals(Mailbox, other.Mailbox) && Account == other.Account;
+    }
+
+    /// <summary>Takes the counts of a fresh line for the same place (see <see cref="IsSameLine"/>); raises only what changed.</summary>
+    public void UpdateCounts(SidebarItemViewModel fresh)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+        if (Set(ref _countText, fresh.CountText, nameof(CountText)))
+        {
+            Raise(nameof(HasCount));
+        }
+
+        if (!_tintedCounts.SequenceEqual(fresh.TintedCounts))
+        {
+            _tintedCounts = fresh.TintedCounts;
+            Raise(nameof(TintedCounts));
+            Raise(nameof(HasTintedCounts));
+        }
+
+        _ = Set(ref _automationName, fresh.AutomationName, nameof(AutomationName));
+    }
 
     public bool IsTitle => Kind == SidebarItemKind.SectionTitle;
 

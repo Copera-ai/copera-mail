@@ -10,6 +10,8 @@ struct ThreadRowView: View {
     let tint: AccountTint
     let isSelected: Bool
     let isChecked: Bool
+    /// Select mode: every row shows a checkbox circle in place of the avatar.
+    var showsCheckbox = false
     let now: Date
     let calendar: Calendar
     let searchTerm: String
@@ -20,7 +22,11 @@ struct ThreadRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            SenderAvatar(avatarState, tint: tint, initials: row.initials, gapColor: cardColor)
+            if showsCheckbox {
+                SelectCheckbox(isChecked: isChecked, tint: tint)
+            } else {
+                SenderAvatar(avatarState, tint: tint, initials: row.initials, gapColor: cardColor)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 firstLine
                 secondLine
@@ -164,6 +170,24 @@ struct ThreadRowView: View {
         }
         .buttonStyle(.plain)
         .help("Copy code")
+    }
+}
+
+/// The select-mode circle: the account colour with a check when selected, an empty ring otherwise.
+struct SelectCheckbox: View {
+    let isChecked: Bool
+    let tint: AccountTint
+
+    var body: some View {
+        ZStack {
+            if isChecked {
+                SenderAvatar(.marked, tint: tint)
+            } else {
+                Circle().strokeBorder(GNToken.text3.color, lineWidth: 1.5).frame(width: 24, height: 24)
+            }
+        }
+        .frame(width: SenderAvatar.size, height: SenderAvatar.size)
+        .accessibilityLabel(isChecked ? "Selected" : "Not selected")
     }
 }
 

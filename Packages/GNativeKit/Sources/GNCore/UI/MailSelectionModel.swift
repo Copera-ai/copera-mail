@@ -116,6 +116,17 @@ public final class MailSelectionModel {
         focused = key
     }
 
+    /// ⌘A and the bulk bar's checkbox: selects every loaded row. The focus goes to the first row.
+    public func selectAll() {
+        guard !rows.isEmpty else { return }
+        selected = Set(rows.map(\.key))
+        focused = rows.first?.key
+        anchor = focused
+    }
+
+    /// Whether every loaded row is selected (the bulk bar's select-all checkbox).
+    public var isAllSelected: Bool { !rows.isEmpty && selected.count == rows.count }
+
     public func clearSelection() {
         selected = []
         focused = nil

@@ -101,6 +101,13 @@ public final class LiveGmailServer: GmailServer {
         }
     }
 
+    public func status(mailbox: String) async throws -> IMAPMailboxCounts {
+        try await gate.run {
+            // STATUS never changes the selected mailbox, so the cached selection stays valid.
+            try await self.pool.connection(for: .command).status(mailbox, items: ["MESSAGES", "UNSEEN"])
+        }
+    }
+
     public func fetchHeaders(mailbox: String, uidSets: [String]) async throws -> [IMAPFetchData] {
         try await gate.run {
             let connection = try await self.command(mailbox)

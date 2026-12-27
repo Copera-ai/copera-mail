@@ -27,7 +27,8 @@ public class MainWindowSelectionTests
 
         Assert.True(model.HasBulkSelection);
         Assert.Equal(2, model.CheckedCount);
-        Assert.Equal("2 conversations selected", model.BulkTitle);
+        Assert.Equal("2 Conversations Selected", model.BulkTitle);
+        Assert.Equal("2 selected", model.BulkCountText);
         Assert.Contains(keys[0], model.CheckedKeys);
         Assert.Contains(keys[2], model.CheckedKeys);
         Assert.False(model.HasSelection);
@@ -79,12 +80,130 @@ public class MainWindowSelectionTests
         var keys = Keys(model);
         model.CheckAllLoaded();
         Assert.Equal(keys.Count, model.CheckedCount);
-        Assert.Equal($"{keys.Count} conversations selected", model.BulkTitle);
+        Assert.Equal($"{keys.Count} Conversations Selected", model.BulkTitle);
 
         model.ClearChecked();
         Assert.False(model.HasBulkSelection);
         Assert.Equal(0, model.CheckedCount);
         Assert.All(model.Entries.Where(entry => entry.HasViewModel), entry => Assert.False(entry.Thread!.IsChecked));
+    }
+
+    [Fact]
+    public void SelectModeClickTogglesARowInsteadOfOpeningIt()
+    {
+        var (model, _) = Make();
+        var keys = Keys(model);
+        model.SelectThread(keys[0]);
+        model.SetSelectMode(true);
+        Assert.True(model.IsSelectMode);
+        Assert.Null(model.Navigation.SelectedThread);
+
+        // One chosen row stays chosen and nothing opens; the bar appears with the second.
+        model.ToggleChecked(keys[2]);
+        Assert.Equal(1, model.CheckedCount);
+        Assert.True(model.IsChecked(keys[2]));
+        Assert.Null(model.Navigation.SelectedThread);
+        Assert.False(model.HasBulkSelection);
+
+        model.ToggleChecked(keys[3]);
+        Assert.True(model.HasBulkSelection);
+        Assert.Equal("2 selected", model.BulkCountText);
+
+        model.ToggleChecked(keys[3]);
+        model.ToggleChecked(keys[2]);
+        Assert.Equal(0, model.CheckedCount);
+        Assert.Null(model.Navigation.SelectedThread);
+        Assert.True(model.IsSelectMode);
+    }
+
+    [Fact]
+    public void TurningSelectModeOffOrEscapeClearsTheSetAndLeavesTheMode()
+    {
+        var (model, _) = Make();
+        var keys = Keys(model);
+        model.ToggleSelectMode();
+        model.ToggleChecked(keys[0]);
+        model.ToggleChecked(keys[1]);
+        model.ToggleSelectMode();
+        Assert.False(model.IsSelectMode);
+        Assert.Equal(0, model.CheckedCount);
+        Assert.Null(model.Navigation.SelectedThread);
+
+        model.SetSelectMode(true);
+        model.CheckAllLoaded();
+        model.Escape();
+        Assert.False(model.IsSelectMode);
+        Assert.Equal(0, model.CheckedCount);
+        Assert.All(model.Entries.Where(entry => entry.HasViewModel), entry => Assert.False(entry.Thread!.IsChecked));
+
+        // Outside select mode Escape only forgets a Ctrl/Shift set.
+        model.CheckAllLoaded();
+        model.Escape();
+        Assert.Equal(0, model.CheckedCount);
+        Assert.False(model.IsSelectMode);
+    }
+
+    [Fact]
+    public void SelectAllIsIndeterminateWhenPartialAndTogglesBetweenAllAndNone()
+    {
+        var (model, _) = Make();
+        var keys = Keys(model);
+        Assert.False(model.SelectAllState);
+
+        model.SetSelectMode(true);
+        model.ToggleChecked(keys[0]);
+        model.ToggleChecked(keys[1]);
+        Assert.Null(model.SelectAllState);
+
+        model.ToggleSelectAll();
+        Assert.True(model.SelectAllState);
+        Assert.Equal(keys.Count, model.CheckedCount);
+
+        model.ToggleSelectAll();
+        Assert.False(model.SelectAllState);
+        Assert.Equal(0, model.CheckedCount);
+        Assert.True(model.IsSelectMode);
+
+        model.ToggleChecked(keys[0]);
+        model.ToggleChecked(keys[1]);
+        Assert.Null(model.SelectAllState);
+        model.ToggleSelectAll();
+        Assert.True(model.SelectAllState);
+    }
+
+    [Fact]
+    public void BulkReadAndUnreadAreOfferedByWhatIsChosen()
+    {
+        var (model, _) = Make();
+        var rows = model.Entries.Where(entry => entry.IsThread).Select(entry => entry.Row!).ToList();
+        var unread = rows.Where(row => row.IsUnread).Select(row => row.Key).Take(2).ToList();
+        var read = rows.Where(row => !row.IsUnread).Select(row => row.Key).Take(2).ToList();
+        Assert.Equal(2, unread.Count);
+        Assert.Equal(2, read.Count);
+
+        model.SetSelectMode(true);
+        Assert.False(model.ShowsMarkRead);
+        Assert.False(model.ShowsMarkUnread);
+
+        unread.ForEach(model.ToggleChecked);
+        Assert.True(model.ShowsMarkRead);
+        Assert.False(model.ShowsMarkUnread);
+
+        model.ClearChecked();
+        read.ForEach(model.ToggleChecked);
+        Assert.False(model.ShowsMarkRead);
+        Assert.True(model.ShowsMarkUnread);
+
+        model.ToggleChecked(unread[0]);
+        Assert.True(model.ShowsMarkRead);
+        Assert.True(model.ShowsMarkUnread);
+    }
+
+    [Fact]
+    public void TheReaderPaneTextMatchesTheMac()
+    {
+        Assert.Equal("Choose what to do with all of them.", MainWindowViewModel.BulkMessage);
+        Assert.Equal("Press Esc to clear the selection", MainWindowViewModel.BulkHint);
     }
 
     [Fact]

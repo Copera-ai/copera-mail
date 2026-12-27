@@ -81,6 +81,35 @@ struct MailSelectionModelTests {
         #expect(model.selected == [keys[1], keys[3]])
     }
 
+    @Test func selectAllSelectsEveryLoadedRowAndClearEmptiesIt() {
+        let model = makeModel()
+        #expect(model.isAllSelected == false)
+        model.selectAll()
+        #expect(model.selected == Set(model.rows.map(\.key)))
+        #expect(model.isAllSelected)
+        #expect(model.focused == model.rows.first?.key)
+        model.clearSelection()
+        #expect(model.selected.isEmpty)
+        #expect(model.isAllSelected == false)
+    }
+
+    @Test func toggleAfterSelectAllDeselectsOneRow() {
+        let model = makeModel()
+        model.selectAll()
+        let key = ThreadKey(accountID: nodo, threadID: "n1")
+        model.toggle(key)
+        #expect(model.selected.count == 3)
+        #expect(model.selected.contains(key) == false)
+        #expect(model.isAllSelected == false)
+    }
+
+    @Test func selectAllWithoutRowsDoesNothing() {
+        let model = MailSelectionModel(accountIDs: [personal])
+        model.selectAll()
+        #expect(model.selected.isEmpty)
+        #expect(model.isAllSelected == false)
+    }
+
     @Test func scopeAndMailboxChangesClearTheSelection() {
         let model = makeModel()
         model.selectOnly(model.rows[0].key)

@@ -35,7 +35,8 @@ struct ReaderColumn: View {
                     .id(panel.id)
             } else {
                 VStack(spacing: 0) {
-                    header
+                    // A multi-selection has its own actions in the pane and in the list header (SW-91).
+                    if !model.isBulkSelection { header }
                     content
                 }
             }

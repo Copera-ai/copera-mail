@@ -22,6 +22,7 @@ private func describe(_ kind: SyncEvent.Kind) -> String {
     switch kind {
     case let .threadsChanged(ids): "threadsChanged count=\(ids.count)"
     case .labelsChanged: "labelsChanged"
+    case .countsChanged: "countsChanged"
     case let .newMessages(messages): "newMessages count=\(messages.count)"
     case let .progress(done, total): "progress \(done)/\(total)"
     case let .status(status): "status \(String(describing: status).split(separator: "(").first.map(String.init) ?? "")"

@@ -41,6 +41,7 @@ extension MainWindowModel {
         let action: ThreadAction?
         switch (shortcutSet, character) {
         case (_, "e"), (.gmail, "y"): action = .archive
+        case (_, "\u{7F}"), (_, "\u{F728}"): action = .trash
         case (.gnative, "d"), (.appleMail, "d"), (.gmail, "#"): action = .trash
         case (_, "u"), (.gmail, "U"): action = first?.isUnread == true ? .markRead : .markUnread
         case (.gnative, "s"), (.gmail, "s"): action = first?.isStarred == true ? .unstar : .star
@@ -50,6 +51,38 @@ extension MainWindowModel {
         guard let action else { return false }
         perform(action, on: keys)
         return true
+    }
+
+    /// The selected threads in list order.
+    var selectedKeys: [ThreadKey] { selection.rows.map(\.key).filter { selection.selected.contains($0) } }
+
+    /// The bulk bar and the selection pane show up with two or more conversations selected.
+    var isBulkSelection: Bool { selection.selected.count > 1 }
+
+    /// Which read actions apply to the selection: both when it is mixed.
+    var bulkReadActions: (canMarkRead: Bool, canMarkUnread: Bool) {
+        let rows = selection.rows.filter { selection.selected.contains($0.key) }
+        return (rows.contains { $0.isUnread }, rows.contains { !$0.isUnread })
+    }
+
+    /// The list's Select toggle. Turning it off clears the selection.
+    func setSelectMode(_ on: Bool) {
+        isSelectMode = on
+        if !on { selection.clearSelection() }
+    }
+
+    /// Esc, Cancel: clears the selection and leaves select mode.
+    func cancelSelection() {
+        isSelectMode = false
+        selection.clearSelection()
+    }
+
+    /// An action of the bulk bar or pane: applies to the whole selection (one undo toast), then clears the selection.
+    func performBulk(_ action: ThreadAction) {
+        let keys = selectedKeys
+        guard !keys.isEmpty else { return }
+        perform(action, on: keys)
+        selection.clearSelection()
     }
 
     /// "Next Selection": after archive or trash, the row below (or above) takes the selection; `.none` leaves nothing selected.

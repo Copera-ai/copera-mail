@@ -16,6 +16,8 @@ public struct SyncEvent: Sendable, Equatable {
         /// Threads written, changed or removed in the store.
         case threadsChanged([String])
         case labelsChanged
+        /// The exact mailbox counts changed (a STATUS answer, or a local edit adjusted them).
+        case countsChanged
         /// Messages that arrived since the last cycle and are unread in the Inbox (for notifications).
         case newMessages([NewMessage])
         /// "Syncing \(done) of \(total)".

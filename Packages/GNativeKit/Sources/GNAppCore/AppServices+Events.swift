@@ -38,7 +38,12 @@ extension AppServices {
             // A finished (or abandoned) download clears its count: the rest of the cycle shows plain "Syncing".
             progress[account] = done < total ? (done, total) : nil
             if done < total { noteSyncActivity(account) }
-            hub.publish([account])
+            // The count itself moves with every batch, but the footer needs it twice a second at most; the end always goes out.
+            let now = Date()
+            if done >= total || now.timeIntervalSince(progressPublishedAt[account] ?? .distantPast) >= 0.5 {
+                progressPublishedAt[account] = now
+                hub.publish([account])
+            }
         case let .threadsChanged(threads):
             await retireNotifications(account: account, threads: Set(threads))
             await refreshBadge()
@@ -51,6 +56,9 @@ extension AppServices {
             sendHub.publish(AccountSendUpdate(accountID: account, update: update))
             hub.publish([account])
         case .labelsChanged, .snoozeWoke, .actionFailed:
+            hub.publish([account])
+        case .countsChanged:
+            await refreshBadge()
             hub.publish([account])
         }
     }
@@ -132,9 +140,16 @@ extension AppServices {
     public func unreadSummary() async -> UnreadSummary {
         var perAccount: [AccountID: Int] = [:]
         for account in accounts {
-            perAccount[account.id] = (try? await store.unreadCounts(accountID: account.id))?[SystemLabel.inbox] ?? 0
+            perAccount[account.id] = await inboxUnread(account.id)
         }
         return UnreadSummary(perAccount: perAccount)
+    }
+
+    /// Unread Inbox messages: the server's exact number (IMAP STATUS, adjusted by local edits) once it has answered, and until then the
+    /// unread threads downloaded so far.
+    func inboxUnread(_ account: AccountID) async -> Int {
+        if let stored = (try? await store.mailboxCounts(accountID: account))?[SystemLabel.inbox] { return stored.unread }
+        return (try? await store.unreadCounts(accountID: account))?[SystemLabel.inbox] ?? 0
     }
 
     func refreshBadge() async {

@@ -98,6 +98,8 @@ public actor AppServices {
     var needsLogin: Set<AccountID> = []
     var statuses: [AccountID: AccountSyncStatus] = [:]
     var progress: [AccountID: (done: Int, total: Int)] = [:]
+    /// When a download count last reached the UI: counts are published at most twice a second.
+    var progressPublishedAt: [AccountID: Date] = [:]
     var lastSync: [AccountID: Date] = [:]
     /// When each account last showed it is working (a "syncing" status or a count); the footer ignores work older than `syncStaleAfter`.
     var syncActivity: [AccountID: Date] = [:]

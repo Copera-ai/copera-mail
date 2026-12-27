@@ -13,7 +13,7 @@ struct ReaderPlaceholderView: View {
                 Text(row.subject).font(GNFont.subject).foregroundStyle(GNToken.text.color).multilineTextAlignment(.center)
                 Text("The conversation view arrives with SW-32.").font(GNFont.control).foregroundStyle(GNToken.text3.color)
             } else if model.selection.selected.count > 1 {
-                Text("\(model.selection.selected.count) Conversations Selected").font(GNFont.title).foregroundStyle(GNToken.text.color)
+                BulkSelectionPane(model: model)
             } else {
                 emptyState
             }

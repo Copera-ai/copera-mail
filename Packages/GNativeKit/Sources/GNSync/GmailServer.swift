@@ -14,6 +14,8 @@ public protocol GmailServer: Sendable {
     func deleteMailbox(_ mailbox: String) async throws
     /// SELECT, answering the mailbox's counters (EXISTS, UIDVALIDITY, UIDNEXT, HIGHESTMODSEQ).
     func select(_ mailbox: String) async throws -> IMAPMailboxStatus
+    /// STATUS (MESSAGES UNSEEN): the exact size of a mailbox, without selecting it.
+    func status(mailbox: String) async throws -> IMAPMailboxCounts
     /// Headers (UID, flags, Gmail ids and labels, date, size and the header fields a list row needs) of the messages in the UID sets.
     func fetchHeaders(mailbox: String, uidSets: [String]) async throws -> [IMAPFetchData]
     /// The same records for message sequence sets (`43501:44000`): "the newest N" without a SEARCH.

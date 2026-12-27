@@ -118,6 +118,17 @@ public sealed class FixtureMailSource : IMailSource
         _tally = null;
     }
 
+    /// <summary>Measurement hook: one conversation is marked read, as the live store does when the user opens it. The caller refreshes the view model.</summary>
+    public void MarkRead(ThreadKey key)
+    {
+        foreach (var record in _records.Where(record => record.Row.Key == key && record.Row.IsUnread))
+        {
+            record.Row = record.Row with { IsUnread = false };
+        }
+
+        _tally = null;
+    }
+
     public IReadOnlyList<ThreadRow> Threads(ThreadQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);

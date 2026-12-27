@@ -160,9 +160,11 @@ final class SystemIntegration {
         case .notch:
             // Over a full-screen app the notch is hidden: the message's own notification carries the code instead.
             guard !FullScreenProbe.frontmostAppIsFullScreen() else { return }
-            island.present(shown) { [weak self] in self?.activate(arrival) }
+            island.present(shown, stay: general.codeDisplayDuration.duration) { [weak self] in self?.activate(arrival) }
         case .hud:
-            hud.show(shown, position: general.codeHUDPosition, offset: general.codeHUDOffset) { [weak self] in self?.activate(arrival) }
+            hud.show(
+                shown, position: general.codeHUDPosition, offset: general.codeHUDOffset, duration: general.codeDisplayDuration.duration
+            ) { [weak self] in self?.activate(arrival) }
         case .notification:
             break
         }
@@ -176,7 +178,7 @@ final class SystemIntegration {
             try? await Task.sleep(for: .seconds(1))
             guard let self else { return }
             let content = HUDContent(kind: .code("482 913"), source: "Forge, to Nodo", tint: AccountPalette.entries[8].tint, symbol: "number")
-            island.present(content)
+            island.present(content, stay: preferences.app.general.codeDisplayDuration.duration)
             if Self.debugFlag("-GNDebugCodeIslandCopied") {
                 try? await Task.sleep(for: .milliseconds(600))
                 island.model.copied = true
@@ -189,7 +191,8 @@ final class SystemIntegration {
     private func showDebugMailIsland() {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            self?.island.present(CodeHUDPreview.mailContent)
+            guard let self else { return }
+            island.present(CodeHUDPreview.mailContent, stay: preferences.app.notifications.notchMailDuration.duration)
         }
     }
     #endif
@@ -224,7 +227,7 @@ final class SystemIntegration {
             source: item.sender, tint: main.tintFor(item.accountID), symbol: "envelope"
         )
         let intent = item.payload.intent
-        island.present(content) { [weak self] in Task { await self?.main.open(intent) } }
+        island.present(content, stay: preferences.app.notifications.notchMailDuration.duration) { [weak self] in Task { await self?.main.open(intent) } }
     }
 
     /// "Sent late": a scheduled or queued message left later than planned (the Mac was off or asleep).

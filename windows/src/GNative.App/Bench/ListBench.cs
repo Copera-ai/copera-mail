@@ -136,6 +136,12 @@ internal sealed partial class ListBench
 
     public async Task RunAsync()
     {
+        if (MarkReadRequested())
+        {
+            await MarkReadAsync();
+            return;
+        }
+
         var args = Environment.GetCommandLineArgs();
         var hold = Array.FindIndex(args, arg => string.Equals(arg, "--bench-hold", StringComparison.OrdinalIgnoreCase));
         if (hold >= 0 && hold + 1 < args.Length)

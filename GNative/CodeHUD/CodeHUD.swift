@@ -23,7 +23,7 @@ struct HUDContent: Equatable {
 }
 
 /// The sign-in HUD: a 360 pt card on the screen of the active window (bottom center by default, see `CodeHUDPosition`), over other
-/// apps, without taking the focus. It leaves by itself.
+/// apps, without taking the focus. It leaves by itself after the time chosen in Settings, or when its close button is clicked.
 @MainActor
 final class CodeHUDController {
     private var panel: NSPanel?
@@ -35,11 +35,12 @@ final class CodeHUDController {
     /// Shows the card; a new one replaces the one on screen. `action` runs when the button is clicked (the card closes after it).
     func show(
         _ content: HUDContent, position: CodeHUDPosition = .bottomCenter, offset: Double = CodeHUDPlacement.defaultOffset,
-        duration: Duration = .seconds(9), action: (@MainActor () -> Void)? = nil
+        duration: Duration? = .seconds(9), action: (@MainActor () -> Void)? = nil
     ) {
         dismiss()
         onAction = action
-        let view = CodeHUDView(content: content) { [weak self] in
+        // With no time limit (`duration` is `nil`) the card shows a close button: it is the way to dismiss it.
+        let view = CodeHUDView(content: content, onClose: duration == nil ? { [weak self] in self?.dismiss() } : nil) { [weak self] in
             self?.onAction?()
             self?.dismiss()
         }
@@ -60,7 +61,7 @@ final class CodeHUDController {
         place(panel, position: position, offset: offset)
         panel.orderFrontRegardless()
         self.panel = panel
-        scheduleDismiss(after: duration)
+        if let duration { scheduleDismiss(after: duration) }
     }
 
     /// `visibleFrame` leaves out the menu bar and the Dock; the screen is the one of the window with the keyboard focus.
@@ -79,10 +80,10 @@ final class CodeHUDController {
     }
 
     /// Moves the card that is on screen (the settings preview follows the controls live) and keeps it there a little longer.
-    func reposition(position: CodeHUDPosition, offset: Double, keepFor duration: Duration) {
+    func reposition(position: CodeHUDPosition, offset: Double, keepFor duration: Duration?) {
         guard let panel else { return }
         place(panel, position: position, offset: offset)
-        scheduleDismiss(after: duration)
+        if let duration { scheduleDismiss(after: duration) }
     }
 
     func dismiss() {
@@ -97,6 +98,8 @@ final class CodeHUDController {
 
 struct CodeHUDView: View {
     let content: HUDContent
+    /// Set when the card has no time limit: shows a close button.
+    var onClose: (() -> Void)?
     var onAction: () -> Void = {}
 
     var body: some View {
@@ -134,6 +137,16 @@ struct CodeHUDView: View {
         .frame(width: CodeHUDController.width)
         .background(GNToken.bgRaised.color, in: RoundedRectangle(cornerRadius: GNRadius.sheet, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: GNRadius.sheet, style: .continuous).strokeBorder(GNToken.border.color))
+        .overlay(alignment: .topTrailing) {
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(GNToken.text3.color).frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .padding(8)
+            }
+        }
         .padding(6)
         .accessibilityElement(children: .contain)
     }

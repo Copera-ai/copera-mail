@@ -8,6 +8,12 @@ struct NotificationsPane: View {
     @State private var preview = CodeHUDPreview()
 
     var body: some View {
+        content
+            .task { await preview.refreshPermission() }
+            .onDisappear { preview.dismiss() }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: GNSpacing.xl) {
             SettingsColumns {
                 SettingsGroup(title: "Alerts") {
@@ -31,6 +37,8 @@ struct NotificationsPane: View {
                         SwitchRow(title: "Notify me about new mail", isOn: model.binding(\.notifications.enabled))
                         PopupRow(title: "Banner Action", selection: model.binding(\.notifications.bannerAction), label: \.settingsTitle)
                         deliveryRow
+                        if model.preferences.app.notifications.delivery.showsInNotch { durationRow }
+                        if model.preferences.app.notifications.delivery.showsInSystem, preview.notificationsDenied { deniedRow }
                         soundRow
                         SwitchRow(title: "Show unread count in menu bar", isOn: model.binding(\.general.showUnreadCountInMenuBar))
                     }
@@ -54,12 +62,31 @@ struct NotificationsPane: View {
             Text("Show new mail in").font(GNFont.control).foregroundStyle(GNToken.text.color).fixedSize()
             Spacer(minLength: GNSpacing.m)
             GNPopup(selection: model.binding(\.notifications.delivery), options: DeliveryOptions.global)
-            Button("Preview") { preview.showMailIsland() }
-                .buttonStyle(GNSecondaryButtonStyle())
+            Button("Preview") {
+                let notifications = model.preferences.app.notifications
+                preview.previewMail(delivery: notifications.delivery, stay: notifications.notchMailDuration, sound: notifications.sound == .standard)
+            }
+            .buttonStyle(GNSecondaryButtonStyle())
+            .disabled(model.preferences.app.notifications.delivery == .none)
         }
         .padding(.horizontal, GNSpacing.l)
         .padding(.vertical, GNSpacing.s)
         .frame(maxWidth: .infinity, minHeight: GNSize.settingsRow, alignment: .leading)
+    }
+
+    private var deniedRow: some View {
+        GNSettingsRow("Notifications are off for Copera Mail in System Settings") {
+            Button("Open System Settings") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(url) }
+            }
+            .buttonStyle(GNSecondaryButtonStyle())
+        }
+    }
+
+    private var durationRow: some View {
+        GNSettingsRow("Keep in the notch for", hint: "Hovering pauses the timer.") {
+            GNPopup(selection: model.binding(\.notifications.notchMailDuration), options: DisplayDuration.allCases.map { .init($0.settingsTitle, value: $0) })
+        }
     }
 
     private var soundRow: some View {

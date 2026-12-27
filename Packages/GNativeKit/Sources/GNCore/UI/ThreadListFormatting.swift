@@ -66,7 +66,26 @@ public enum ThreadDateFormatter {
     }
 }
 
-/// Counter pill text shared by the rail and the sidebar: 1...99, then "99+".
+/// Exact counter text of the sidebar rows: nothing at zero, the whole number with the locale's grouping ("1,284") up to 9,999, then
+/// compact with one decimal ("12.5k") so it still fits the row.
+public func sidebarCount(_ count: Int, locale: Locale = .current) -> String? {
+    if count <= 0 { return nil }
+    if count <= 9_999 { return groupedCount(count, locale: locale) }
+    let tenths = (count + 50) / 100
+    let whole = tenths / 10
+    return tenths % 10 == 0 ? "\(whole)k" : "\(whole).\(tenths % 10)k"
+}
+
+/// A count with the locale's digit grouping ("12,480"); zero and negatives print as "0".
+public func groupedCount(_ count: Int, locale: Locale = .current) -> String {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.locale = locale
+    formatter.usesGroupingSeparator = true
+    return formatter.string(from: NSNumber(value: max(count, 0))) ?? String(max(count, 0))
+}
+
+/// Counter pill text of the account rail: 1...99, then "99+".
 public func cappedCount(_ count: Int, cap: Int = 99) -> String? {
     if count <= 0 { return nil }
     return count > cap ? "\(cap)+" : String(count)

@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
 #if GN_BENCH
         if (Bench.ListBench.PathFromArguments() is { } benchPath)
         {
-            _bench = new Bench.ListBench(this, Win32Interop.GetWindowFromWindowId(AppWindow.Id), ThreadList, Root, FilterBar, ViewModel, Fixture, benchPath);
+            _bench = new Bench.ListBench(this, Win32Interop.GetWindowFromWindowId(AppWindow.Id), ThreadList, Root, FilterBar, ViewModel, Fixture!, benchPath);
         }
 #endif
 
@@ -426,6 +426,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (ViewModel.IsSelectMode)
+        {
+            // Select mode: a click toggles the row (ThreadList_PointerPressed) and never opens it; keys do not open one either.
+            SyncSelection();
+            return;
+        }
+
         if (e.AddedItems.FirstOrDefault() is ThreadListEntry { Thread: { } thread })
         {
             ViewModel.SelectThread(thread.Key);
@@ -440,6 +447,11 @@ public sealed partial class MainWindow : Window
             AutomationProperties.SetName(args.ItemContainer, entry.AutomationName);
             NoteRealized(args.ItemIndex);
             args.ItemContainer.Style = (Style)Application.Current.Resources[entry.IsHeader ? "GnThreadHeaderStyle" : "GnThreadItemStyle"];
+            if (!entry.IsHeader)
+            {
+                // The row's tree exists once the container has its content: give it the list's select mode on the next phase.
+                args.RegisterUpdateCallback((_, callback) => ApplySelectMode(callback.ItemContainer as ListViewItem));
+            }
         }
     }
 

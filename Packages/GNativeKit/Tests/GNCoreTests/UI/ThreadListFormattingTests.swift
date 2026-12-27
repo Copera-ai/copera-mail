@@ -56,4 +56,19 @@ struct ThreadListFormattingTests {
         #expect(cappedCount(99) == "99")
         #expect(cappedCount(100) == "99+")
     }
+
+    @Test func sidebarCountsAreExactThenCompact() {
+        let us = Locale(identifier: "en_US")
+        #expect(sidebarCount(0, locale: us) == nil)
+        #expect(sidebarCount(1, locale: us) == "1")
+        #expect(sidebarCount(99, locale: us) == "99")
+        #expect(sidebarCount(100, locale: us) == "100")
+        #expect(sidebarCount(1_284, locale: us) == "1,284")
+        #expect(sidebarCount(9_999, locale: us) == "9,999")
+        #expect(sidebarCount(10_000, locale: us) == "10k")
+        #expect(sidebarCount(12_404, locale: us) == "12.4k")
+        #expect(sidebarCount(12_480, locale: us) == "12.5k")
+        #expect(groupedCount(12_480, locale: us) == "12,480")
+        #expect(groupedCount(12_480, locale: Locale(identifier: "de_DE")) == "12.480")
+    }
 }

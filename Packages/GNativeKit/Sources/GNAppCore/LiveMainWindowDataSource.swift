@@ -47,33 +47,43 @@ public final class LiveMainWindowDataSource: MainWindowDataSource, Sendable {
 
     public func mailboxes() async -> [MailboxItem] {
         let accounts = await services.orderedAccounts()
+        var stored: [AccountID: [String: MailboxCount]] = [:]
+        for account in accounts { stored[account.id] = (try? await store.mailboxCounts(accountID: account.id)) ?? [:] }
         var items: [MailboxItem] = []
         for mailbox in SystemMailbox.allCases {
             var counts: [AccountCount] = []
-            for account in accounts where mailbox.showsPerAccountCounts {
-                counts.append(AccountCount(accountID: account.id, count: await count(of: mailbox, account: account.id)))
+            var stats: [AccountMailboxStats] = []
+            for account in accounts {
+                let known = mailbox.countKey.flatMap { stored[account.id]?[$0] }
+                if let known { stats.append(AccountMailboxStats(accountID: account.id, messages: known.messages, unread: known.unread)) }
+                if mailbox.showsPerAccountCounts {
+                    counts.append(AccountCount(accountID: account.id, count: await count(of: mailbox, account: account.id, known: known)))
+                }
             }
-            items.append(MailboxItem(mailbox: mailbox, counts: counts))
+            items.append(MailboxItem(mailbox: mailbox, counts: counts, stats: stats))
         }
         return items
     }
 
-    private func count(of mailbox: SystemMailbox, account: AccountID) async -> Int {
+    /// The server's number when it has answered (exact, not capped by what was downloaded); the local thread count until then.
+    private func count(of mailbox: SystemMailbox, account: AccountID, known: MailboxCount?) async -> Int {
+        if let known { return mailbox.countsUnread ? known.unread : known.messages }
         switch mailbox {
-        case .inbox: (try? await store.unreadCounts(accountID: account))?[SystemLabel.inbox] ?? 0
-        case .drafts: (try? await store.drafts(accountID: account))?.count ?? 0
-        default: 0
+        case .inbox: return (try? await store.unreadCounts(accountID: account))?[SystemLabel.inbox] ?? 0
+        case .drafts: return (try? await store.drafts(accountID: account))?.count ?? 0
+        default: return 0
         }
     }
 
     public func labels(for account: AccountID) async -> [SidebarLabel] {
         let unread = (try? await store.unreadCounts(accountID: account)) ?? [:]
+        let stored = (try? await store.mailboxCounts(accountID: account)) ?? [:]
         let user = ((try? await store.labels(accountID: account)) ?? []).filter { $0.kind == .user }.sorted { $0.name < $1.name }
         return user.map { label in
             let parts = label.name.split(separator: "/")
             return SidebarLabel(
                 id: label.id, accountID: account, name: parts.last.map(String.init) ?? label.name, colorHex: label.colorBackground,
-                unread: unread[label.id] ?? 0, depth: parts.count > 1 ? 1 : 0,
+                unread: stored[label.id]?.unread ?? unread[label.id] ?? 0, messages: stored[label.id]?.messages, depth: parts.count > 1 ? 1 : 0,
                 isFavorite: preferences.isFavorite(label: label.id, account: account)
             )
         }

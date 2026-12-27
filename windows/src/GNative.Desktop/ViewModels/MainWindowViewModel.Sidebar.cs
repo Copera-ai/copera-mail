@@ -13,30 +13,52 @@ public sealed partial class MainWindowViewModel
     private void BuildRail()
     {
         var scope = Navigation.Scope;
-        Accounts = [.. _accountList.Select((account, index) => new AccountItemViewModel(account, _tintOf(account.Id), index + 1)
-        {
-            IsActive = scope.Account == account.Id,
-        })];
         var byId = _accountList.ToDictionary(account => account.Id);
-        Views =
-        [
-            .. _viewStore.Views.Select(view =>
+        // A refresh that only changes counts updates the circles in place (their controls are not rebuilt); the set or order of accounts,
+        // views, colours or members changing replaces the list.
+        var accounts = _accountList.Select((account, index) => (Account: account, Tint: _tintOf(account.Id), Index: index + 1)).ToList();
+        if (Accounts.Count == accounts.Count && Accounts.Select((item, index) => item.IsSameItem(accounts[index].Account, accounts[index].Tint, accounts[index].Index)).All(same => same))
+        {
+            for (var index = 0; index < accounts.Count; index++)
             {
-                var members = view.AccountIds.Where(byId.ContainsKey).ToList();
-                return new ViewItemViewModel(
-                    view,
-                    [.. members.Select(id => byId[id].Name)],
-                    [.. members.Select(id => TintKeys.For(_tintOf(id)))],
-                    AccountViewRules.Unread(view, _accountList.Select(account => (account.Id, account.Unread))))
-                {
-                    IsActive = scope.View == view.Id,
-                };
-            }),
-        ];
+                Accounts[index].Update(accounts[index].Account);
+                Accounts[index].IsActive = scope.Account == accounts[index].Account.Id;
+            }
+        }
+        else
+        {
+            Accounts = [.. accounts.Select(entry => new AccountItemViewModel(entry.Account, entry.Tint, entry.Index) { IsActive = scope.Account == entry.Account.Id })];
+        }
+
+        var views = _viewStore.Views.Select(view =>
+        {
+            var members = view.AccountIds.Where(byId.ContainsKey).ToList();
+            return new ViewItemViewModel(
+                view,
+                [.. members.Select(id => byId[id].Name)],
+                [.. members.Select(id => TintKeys.For(_tintOf(id)))],
+                AccountViewRules.Unread(view, _accountList.Select(account => (account.Id, account.Unread))))
+            {
+                IsActive = scope.View == view.Id,
+            };
+        }).ToList();
+        if (Views.Count == views.Count && Views.Select((item, index) => item.IsSameItem(views[index])).All(same => same))
+        {
+            for (var index = 0; index < views.Count; index++)
+            {
+                Views[index].UpdateUnread(views[index]);
+                Views[index].IsActive = views[index].IsActive;
+            }
+        }
+        else
+        {
+            Views = views;
+        }
+
         Raise(nameof(HasViews));
         Raise(nameof(CanAddView));
         Raise(nameof(AddViewDisabledReason));
-        AllAccounts = ShowsAllAccounts
+        var all = ShowsAllAccounts
             ? new AllAccountsItemViewModel(
                 [.. _accountList.Take(3).Select(account => TintKeys.For(_tintOf(account.Id)))],
                 _accountList.Sum(account => account.Unread))
@@ -44,6 +66,16 @@ public sealed partial class MainWindowViewModel
                 IsActive = scope.IsAll,
             }
             : null;
+        if (all is not null && AllAccounts is { } current && current.TintKeys.SequenceEqual(all.TintKeys))
+        {
+            current.UpdateUnread(all);
+            current.IsActive = all.IsActive;
+        }
+        else
+        {
+            AllAccounts = all;
+        }
+
         Raise(nameof(ShowsAllAccounts));
     }
 
@@ -100,6 +132,17 @@ public sealed partial class MainWindowViewModel
                     items.AddRange(labels.Select(label => LabelItem(label, showsDot: false)));
                 }
             }
+        }
+
+        // A refresh that only changes counts (a conversation was read, mail arrived) updates the lines in place: the sidebar is not replaced.
+        if (_sidebarItems.Count == items.Count && items.Select((item, index) => _sidebarItems[index].IsSameLine(item)).All(same => same))
+        {
+            for (var index = 0; index < items.Count; index++)
+            {
+                _sidebarItems[index].UpdateCounts(items[index]);
+            }
+
+            return;
         }
 
         SidebarItems = items;

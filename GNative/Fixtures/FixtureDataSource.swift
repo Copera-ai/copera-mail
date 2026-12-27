@@ -20,6 +20,8 @@ actor FixtureDataSource: MainWindowDataSource {
         case offline
         case manyAccounts
         case empty
+        /// Server-exact counts in the thousands and a mailbox download in flight (SW-94).
+        case largeMailbox
     }
 
     static let personal = AccountID("fixture-personal")
@@ -80,7 +82,9 @@ actor FixtureDataSource: MainWindowDataSource {
     func mailboxes() async -> [MailboxItem] {
         let ids = accountList.map(\.id)
         return SystemMailbox.allCases.map { box in
-            MailboxItem(mailbox: box, counts: ids.map { AccountCount(accountID: $0, count: count(box, account: $0)) })
+            var item = MailboxItem(mailbox: box, counts: ids.map { AccountCount(accountID: $0, count: count(box, account: $0)) })
+            if scenario == .largeMailbox { Self.applyLargeCounts(to: &item, accounts: ids) }
+            return item
         }
     }
 
@@ -122,6 +126,7 @@ actor FixtureDataSource: MainWindowDataSource {
         switch scenario {
         case .offline: .offline(lastSynced: FixtureData.date(daysAgo: 0, hour: 9, minute: 14))
         case .manyAccounts: .syncing(done: 120, total: 500)
+        case .largeMailbox: .syncing(done: 4_200, total: 22_000)
         default: .synced(at: Self.now)
         }
     }
@@ -151,6 +156,19 @@ actor FixtureDataSource: MainWindowDataSource {
 
     private func unreadInbox(_ account: AccountID) -> Int {
         records.filter { $0.row.key.accountID == account && $0.boxes.contains(.inbox) && $0.row.isUnread }.count
+    }
+
+    /// Fictional server totals (messages, unread) of the first account's mailboxes; the others stay small.
+    private static func applyLargeCounts(to item: inout MailboxItem, accounts: [AccountID]) {
+        let big: [SystemMailbox: (messages: Int, unread: Int)] = [
+            .inbox: (12_480, 1_284), .sent: (3_902, 0), .drafts: (14, 14), .allMail: (22_000, 0), .spam: (310, 212), .trash: (1_150, 0),
+        ]
+        guard let first = accounts.first, let value = big[item.mailbox] else { return }
+        item.stats = [AccountMailboxStats(accountID: first, messages: value.messages, unread: value.unread)]
+        if item.mailbox.showsPerAccountCounts {
+            let shown = item.mailbox.countsUnread ? value.unread : value.messages
+            item.counts = item.counts.map { $0.accountID == first ? AccountCount(accountID: first, count: shown) : $0 }
+        }
     }
 
     private func count(_ box: SystemMailbox, account: AccountID) -> Int {

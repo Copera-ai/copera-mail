@@ -16,7 +16,10 @@ extension AccountSync {
                 changes.append(OperationChange(messageID: id, add: add, remove: remove))
             }
         }
+        // The labels are read before the change lands: the sidebar numbers move with the action, until the server's next STATUS.
+        let deltas = await countDeltas(messageIDs: changes.map(\.messageID), add: add, remove: remove)
         guard let operation = try await store.record(accountID: accountID, kind: kind, changes: changes, now: clock.now()) else { return nil }
+        if (try? await store.adjustMailboxCounts(accountID: accountID, deltas: deltas)) == true { emit(.countsChanged) }
         emit(.threadsChanged(threads))
         wake()
         return operation

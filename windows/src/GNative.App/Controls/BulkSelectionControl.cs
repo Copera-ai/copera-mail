@@ -1,5 +1,6 @@
 using GNative.Desktop.Design;
 using GNative.Desktop.Services;
+using GNative.Desktop.ViewModels;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -8,7 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace GNative.App.Controls;
 
 /// <summary>
-/// The reader area while two or more conversations are chosen (ReaderPlaceholderView.swift, "N Conversations Selected"): a title and the
+/// The reader area while two or more conversations are chosen (ReaderPlaceholderView.swift, "N Conversations Selected"): a title, a line and the
 /// four bulk actions, Archive, Move to Trash, Mark as read and Mark as unread. It only reports the action; the window runs it.
 /// </summary>
 public sealed partial class BulkSelectionControl : ThemedControl
@@ -16,7 +17,8 @@ public sealed partial class BulkSelectionControl : ThemedControl
     private static readonly Microsoft.UI.Xaml.Media.FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     private readonly TextBlock _title = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
-    private readonly TextBlock _hint = new() { FontSize = 12, Text = "Press Esc to clear the selection.", HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _message = new() { FontSize = 13, Text = MainWindowViewModel.BulkMessage, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _hint = new() { FontSize = 12, Text = MainWindowViewModel.BulkHint, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly List<(Border Pill, FontIcon Icon, TextBlock Label)> _buttons = [];
     private readonly Grid _root = new();
 
@@ -36,6 +38,7 @@ public sealed partial class BulkSelectionControl : ThemedControl
         Place(row, Pill("\uE715", "Mark as unread", ThreadAction.MarkUnread), 1, 1);
         var stack = new StackPanel { Spacing = 18, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         stack.Children.Add(_title);
+        stack.Children.Add(_message);
         stack.Children.Add(row);
         stack.Children.Add(_hint);
         _root.Children.Add(stack);
@@ -96,6 +99,7 @@ public sealed partial class BulkSelectionControl : ThemedControl
     {
         _root.Background = Token(GnToken.BgSurface);
         _title.Foreground = Token(GnToken.Text);
+        _message.Foreground = Token(GnToken.Text2);
         _hint.Foreground = Token(GnToken.Text3);
         foreach (var (pill, icon, label) in _buttons)
         {

@@ -31,10 +31,13 @@ public sealed partial class MainWindowViewModel
         UpdateSyncFooter();
 
         var fresh = BuildEntries(incremental);
+        // The view binds to the list instance: it is told only when the instance or its whole content changed. Edits (insert, remove) reach
+        // it through the collection's own events, and re-assigning the same list would make the view treat it as a new source.
+        var replaced = true;
         if (incremental && _entries.Count > 0)
         {
             EntriesUpdating?.Invoke(this, EventArgs.Empty);
-            ApplyDifference(fresh);
+            replaced = ApplyDifference(fresh);
         }
         else
         {
@@ -43,7 +46,11 @@ public sealed partial class MainWindowViewModel
             _selectedPosition = -1;
         }
 
-        Raise(nameof(Entries));
+        if (replaced)
+        {
+            Raise(nameof(Entries));
+        }
+
         Raise(nameof(Filter));
         Raise(nameof(SortText));
     }
@@ -100,7 +107,7 @@ public sealed partial class MainWindowViewModel
     /// Edits the list into <paramref name="fresh"/> with the fewest insertions and removals (entries are compared by instance:
     /// unchanged rows were reused). A change that touches too many rows is a reset instead.
     /// </summary>
-    private void ApplyDifference(List<ThreadListEntry> fresh)
+    private bool ApplyDifference(List<ThreadListEntry> fresh)
     {
         const int MaxEdits = 400;
         var current = _entries.ToArray();
@@ -147,7 +154,7 @@ public sealed partial class MainWindowViewModel
         if (edits.Count > MaxEdits)
         {
             _entries.ReplaceAll(fresh);
-            return;
+            return true;
         }
 
         foreach (var (insert, index, entry) in edits)
@@ -161,6 +168,8 @@ public sealed partial class MainWindowViewModel
                 _entries.RemoveAt(index);
             }
         }
+
+        return false;
     }
 
     private ThreadRowViewModel RowOf(ThreadRow row)
