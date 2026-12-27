@@ -3,6 +3,11 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.0
+
+- **gnative is now Copera Mail**: new name, new icon, same app. It installs as a separate app ("Copera Mail") with its own data, so add your inboxes again with an App Password. gnative is no longer maintained.
+- **Fixed**: a rare crash when an AI feature that uses the local `claude` or `codex` CLI finished.
+
 ## 0.5.0
 
 - **Sign in with a Google App Password**: gnative now connects to Gmail the way classic mail apps do, over IMAP and SMTP with an App Password. No more Google sign-in window, no OAuth limits. Add an inbox with your email, then paste the App Password; a step-by-step guide shows how to create one. Accounts added with Google sign-in in older versions must be added again: this version starts with a fresh mail database.
