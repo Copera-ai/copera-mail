@@ -173,6 +173,8 @@ final class CodeIslandController {
     private var timerStart: ContinuousClock.Instant?
     private var hovering = false
     private var graceTask: Task<Void, Never>?
+    /// Follows the pointer for a message: SwiftUI's hover can miss an exit when the panel resizes under a parked pointer.
+    private var hoverPoll: Task<Void, Never>?
     private var monitors: [Any] = []
     private let forcePill: Bool
     /// Screenshots: the panel stays until dismissed and can be captured.
@@ -229,6 +231,7 @@ final class CodeIslandController {
         model.extra = 0
         model.actionsShown = false
         graceTask?.cancel()
+        hoverPoll?.cancel()
         transition?.cancel()
         let closing: Duration = .milliseconds(model.reduceMotion ? 180 : 320)
         transition = Task { [weak self] in
@@ -311,6 +314,7 @@ final class CodeIslandController {
         panel.orderFrontRegardless()
         self.panel = panel
         installMonitors()
+        startHoverPoll()
         transition?.cancel()
         transition = Task { [weak self] in
             // One turn of the run loop with the collapsed shape on screen, so the growth is animated.
@@ -382,8 +386,8 @@ final class CodeIslandController {
         }
     }
 
-    /// A message's actions follow the pointer: the panel grows first, the card then reveals them; on leaving they wait a moment, so moving
-    /// toward a button does not flicker, and the panel shrinks back once they are gone (the area below the card never catches clicks).
+    /// A message's actions follow the pointer: the panel grows first, the card then reveals them; on leaving they hide at once and the panel
+    /// shrinks back when that animation is over (the area below the card never catches clicks).
     private func setActions(shown: Bool) {
         graceTask?.cancel()
         guard let item = current, Self.isMail(item.content), model.geometry.actionsHeight > 0 else { return }
@@ -391,15 +395,35 @@ final class CodeIslandController {
             resizePanel(withActions: true)
             withAnimation(.easeOut(duration: 0.18)) { model.actionsShown = true }
         } else {
+            // Leaving hides them at once; the panel follows when the animation is over.
+            withAnimation(.easeInOut(duration: 0.18)) { model.actionsShown = false }
             graceTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.18)) { self?.model.actionsShown = false }
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled, self?.model.confirmation == nil else { return }
                 self?.resizePanel(withActions: false)
             }
         }
+    }
+
+    private func startHoverPoll() {
+        hoverPoll?.cancel()
+        guard let content = current?.content, Self.isMail(content) else { return }
+        hoverPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80))
+                self?.syncHover()
+            }
+        }
+    }
+
+    /// The card, buttons row included, is one hover area: the pointer is in it or it is not.
+    private func syncHover() {
+        guard current != nil, panel != nil else { return }
+        let frame = model.geometry.panelFrame
+        let height = frame.height - (model.actionsShown || model.confirmation != nil ? 0 : model.geometry.actionsHeight)
+        let point = NSEvent.mouseLocation
+        let inside = point.x >= frame.minX && point.x <= frame.maxX && point.y <= frame.maxY && point.y >= frame.maxY - height
+        setHovering(inside)
     }
 
     private func resizePanel(withActions: Bool) {
