@@ -3,6 +3,16 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.5.0
+
+- **Sign in with a Google App Password**: gnative now connects to Gmail the way classic mail apps do, over IMAP and SMTP with an App Password. No more Google sign-in window, no OAuth limits. Add an inbox with your email, then paste the App Password; a step-by-step guide shows how to create one. Accounts added with Google sign-in in older versions must be added again: this version starts with a fresh mail database.
+- **Login codes in the notch**: a sign-in code that arrives while you are in another app shows up in the MacBook notch (a floating pill on Macs without one). The banner and the notification stay available in Settings › General › Sign-in Codes.
+- **New mail in seconds without a server**: new messages arrive through IMAP IDLE straight from Gmail.
+- **Labels**: create, rename (nested labels move with it) and delete labels from gnative.
+- **Paperclip right away**: the attachment icon shows in the list before you open the message.
+- **Send mail as**: add the addresses you verified in Gmail under Send mail as in Settings › Account › Aliases and pick them in the composer.
+- **Removed**: Gmail filters editing (not available over IMAP).
+
 ## 0.4.0
 
 - **Views**: group two or more accounts into a view of their own. Click "+" in the account bar and choose Add View…, pick a name and the accounts, and the view gets its own circle under "All accounts". It works like the unified inbox, but only for those accounts: the mailboxes, counters, labels and search show only their mail, and the circle's badge is their unread total. Right-click a view to edit, mark all as read or delete it; drag to reorder.
