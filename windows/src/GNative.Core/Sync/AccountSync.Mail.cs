@@ -429,11 +429,12 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
     /// <summary>A notification (and login-code detection) for each new unread Inbox message: the start of each is read, so the text is there.</summary>
     private async Task AnnounceNewMailAsync(IReadOnlyList<(MessageHeaderRecord Record, uint Uid)> arrived, CancellationToken cancellationToken)
     {
+        var inboxArrivals = arrived.Where(item => item.Record.LabelIds.Contains(SystemLabel.Inbox)).Take(Config.Prefetch.NewMailFullLimit).ToList();
         var fresh = arrived
             .Where(item => item.Record.LabelIds.Contains(SystemLabel.Inbox) && item.Record.LabelIds.Contains(SystemLabel.Unread))
             .Take(Config.Prefetch.NewMailFullLimit)
             .ToList();
-        if (fresh.Count == 0)
+        if (fresh.Count == 0 && inboxArrivals.Count == 0)
         {
             return;
         }
@@ -448,6 +449,7 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
             Log("new mail text failed: " + SyncFailure.LogText(error));
         }
 
+        var storedWhole = new HashSet<string>(StringComparer.Ordinal);
         var messages = new List<NewMessage>();
         var snippets = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (record, uid) in fresh)
@@ -467,6 +469,7 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
                 if (data.Length < Config.CodePrefixBytes)
                 {
                     await BestEffort.TryAsync(() => StoreBodyAsync(record.MessageId, data, cancellationToken)).ConfigureAwait(false);
+                    _ = storedWhole.Add(record.MessageId);
                 }
             }
 
@@ -477,6 +480,56 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
         await BestEffort.TryAsync(() => Store.UpdateSnippetsAsync(AccountId, snippets, cancellationToken)).ConfigureAwait(false);
         Emit(new SyncEventKind.ThreadsChanged(messages.Select(message => message.ThreadId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToValueList()));
         Emit(new SyncEventKind.NewMessages(messages.ToValueList()));
+        await DownloadArrivalsAsync(inboxArrivals.Where(item => !storedWhole.Contains(item.Record.MessageId)).ToList(), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Messages downloaded per round trip on arrival: the newest come first and show up in the list's store before the rest.</summary>
+    private const int ArrivalBatch = 5;
+
+    /// <summary>
+    /// After the announcement: the full body of each new Inbox message, newest first, so opening it (from the list or the notification) needs
+    /// no network. Foreground priority (the user is likely to open it); a message over <c>NewMailFullMaxBytes</c> is left to the click.
+    /// Each batch emits <c>ThreadsChanged</c> for the threads it stored.
+    /// </summary>
+    private async Task DownloadArrivalsAsync(IReadOnlyList<(MessageHeaderRecord Record, uint Uid)> pending, CancellationToken cancellationToken)
+    {
+        var wanted = pending
+            .Where(item => item.Record.SizeEstimate <= Config.Prefetch.NewMailFullMaxBytes)
+            .OrderByDescending(item => item.Record.InternalDate)
+            .ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+
+        using var priority = ImapPriority.Foreground();
+        EnterForeground();
+        try
+        {
+            foreach (var batch in wanted.Chunk(ArrivalBatch))
+            {
+                try
+                {
+                    var stored = await DownloadBodiesAsync([.. batch.Select(item => item.Record.MessageId)], cancellationToken).ConfigureAwait(false);
+                    if (stored.Count > 0)
+                    {
+                        var threads = batch.Where(item => stored.Contains(item.Record.MessageId)).Select(item => item.Record.ThreadId)
+                            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToValueList();
+                        Emit(new SyncEventKind.ThreadsChanged(threads));
+                    }
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // The click path downloads it later; one failure does not stop the cycle.
+                    Log("new mail full body failed: " + SyncFailure.LogText(error));
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            LeaveForeground();
+        }
     }
 
     private static MessageContent? TryParse(byte[] raw)
@@ -591,7 +644,13 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
 
             try
             {
-                var records = await Server.FetchHeadersAsync(names.AllMail, ranges, cancellationToken).ConfigureAwait(false);
+                // One window per gate hold: the connection is released between windows so a waiting foreground request is served first.
+                var records = new List<ImapFetchData>();
+                foreach (var range in ranges)
+                {
+                    records.AddRange(await Server.FetchHeadersAsync(names.AllMail, [range], cancellationToken).ConfigureAwait(false));
+                }
+
                 var summary = await IngestAsync(records, inAllMail: true, binLabel: null, cancellationToken).ConfigureAwait(false);
                 done += summary.InsertedMessageIds.Count;
                 upper = cursor;
@@ -615,8 +674,15 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
                 return;
             }
 
-            // Let a foreground request (opening a conversation, an action) take the connection between steps.
-            await SleepQuietlyAsync(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
+            // The gate already serves foreground work first; only pause when the user is busy, so an idle backfill loses no time.
+            if (ForegroundBusy > 0)
+            {
+                await SleepQuietlyAsync(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await Task.Yield();
+            }
         }
 
         Emit(new SyncEventKind.Progress(total, total));
@@ -810,6 +876,9 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
             return;
         }
 
+        // Newest first: the message the user clicked is usually the newest, so it is stored (and announced) alone before the rest.
+        var newestFirst = messages.Where(message => missing.Contains(message.Id)).OrderByDescending(message => message.InternalDate).Select(message => message.Id).ToList();
+        using var priority = ImapPriority.Foreground();
         EnterForeground();
         try
         {
@@ -821,7 +890,18 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
                     Clock,
                     Config.ThreadOpenDeadline,
                     heartbeat: null,
-                    async token => await DownloadBodiesAsync(missing, token).ConfigureAwait(false),
+                    async token =>
+                    {
+                        var first = await DownloadBodiesAsync([newestFirst[0]], token).ConfigureAwait(false);
+                        if (first.Count > 0 && newestFirst.Count > 1)
+                        {
+                            Emit(new SyncEventKind.ThreadsChanged([threadId]));
+                        }
+
+                        return newestFirst.Count > 1
+                            ? await DownloadBodiesAsync(newestFirst.Skip(1).ToList(), token).ConfigureAwait(false)
+                            : first;
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error)
@@ -848,6 +928,7 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
             return cached;
         }
 
+        using var priority = ImapPriority.Foreground();
         EnterForeground();
         try
         {
@@ -931,6 +1012,7 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
             _foregroundBusy++;
         }
 
+        using var priority = ImapPriority.Foreground();
         try
         {
             NoteUserActivity();
@@ -955,6 +1037,7 @@ public sealed partial class AccountSync : Search.IRemoteMessageSearching
             return new MailboxPageResult([], false);
         }
 
+        using var priority = ImapPriority.Foreground();
         EnterForeground();
         try
         {

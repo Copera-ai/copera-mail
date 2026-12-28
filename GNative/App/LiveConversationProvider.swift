@@ -23,10 +23,32 @@ struct LiveConversationProvider: ConversationProviding {
         AvatarResolver(directory: AppIdentity.current.dataDirectory.appendingPathComponent("avatars", isDirectory: true))
     }()
 
+    /// The complete conversation: downloads the bodies the pages left out and the attachment previews first. The reader runs it
+    /// behind `localConversation`, never in front of it.
     func conversation(for key: ThreadKey) async throws -> ConversationContent {
-        let store = services.mailStore
         // Pages download headers and snippets only; the bodies of a conversation come when it is opened.
         await services.ensureFullThread(account: key.accountID, threadID: key.threadID)
+        return try await read(key, local: false).content
+    }
+
+    /// Reads the store and nothing else. Messages without a stored body are headers with their snippet; attachment previews are only
+    /// the ones already cached. A thread with nothing stored yet (a search hit, a link) is the one case that still downloads first.
+    func localConversation(for key: ThreadKey) async throws -> ConversationLoad {
+        if (try? await services.mailStore.messages(accountID: key.accountID, threadID: key.threadID))?.isEmpty ?? true {
+            await services.ensureFullThread(account: key.accountID, threadID: key.threadID)
+            return try await read(key, local: false)
+        }
+        return try await read(key, local: true)
+    }
+
+    func recentInboxThreads(account: AccountID, limit: Int) async -> [ThreadKey] {
+        guard let page = try? await services.mailStore.threads(in: .label(account, SystemLabel.inbox), limit: limit) else { return [] }
+        return page.threads.map { ThreadKey(accountID: account, threadID: $0.id) }
+    }
+
+    /// `local`: no network at all (bodies and previews come from the store only); otherwise the previews may be downloaded.
+    private func read(_ key: ThreadKey, local: Bool) async throws -> ConversationLoad {
+        let store = services.mailStore
         let stored = try await store.messages(accountID: key.accountID, threadID: key.threadID)
         guard !stored.isEmpty, let account = await services.account(key.accountID) else { throw Failure.notFound }
         let thread = try await store.thread(accountID: key.accountID, id: key.threadID)
@@ -35,47 +57,65 @@ struct LiveConversationProvider: ConversationProviding {
         let me = account.email.lowercased()
 
         var messages: [ConversationMessage] = []
+        var pendingBodies: Set<String> = []
+        var missingPreviews = false
         for message in stored {
-            messages.append(await build(message, account: account.id, me: me))
+            let content = await services.messageContent(account: account.id, messageID: message.id)
+            if content == nil { pendingBodies.insert(message.id) }
+            let built = await build(message, account: account.id, me: me, content: content, previews: local ? .cached : .download)
+            if built.missingPreview { missingPreviews = true }
+            messages.append(built.message)
         }
         let labelIDs = Set(thread?.labelIDs ?? stored.flatMap(\.labelIDs))
         let chips = labels.filter { $0.kind == .user && labelIDs.contains($0.id) }
             .map { ConversationChip(id: $0.id, title: $0.name, colorHex: $0.colorBackground) }
-        return ConversationContent(
+        let content = ConversationContent(
             key: key, subject: thread?.subject ?? stored.last?.subject ?? "", accountName: account.name,
             mailbox: Self.mailboxName(labelIDs), labelIDs: labelIDs, labels: chips, messages: messages, snoozedUntil: snooze?.until,
             meName: account.name, meEmail: account.email
         )
+        return ConversationLoad(content: content, pendingBodies: pendingBodies, needsCompletion: !pendingBodies.isEmpty || missingPreviews)
     }
 
     /// Reads only what the sync already stored: no body download, no attachment previews, no network. A message whose body is not
     /// in the store is left out. The messages are only used to prepare their documents.
-    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] {
+    func localMessages(for key: ThreadKey, last count: Int, excluding: Set<String>) async -> [LocalMessage] {
         guard count > 0, let stored = try? await services.mailStore.messages(accountID: key.accountID, threadID: key.threadID),
               let account = await services.account(key.accountID) else { return [] }
         let me = account.email.lowercased()
         var result: [LocalMessage] = []
+        var seen = 0
         for (index, message) in stored.enumerated().reversed() {
-            guard result.count < count, !Task.isCancelled else { break }
+            guard seen < count, !Task.isCancelled else { break }
+            // Already prepared: no read, no parse, but it still counts as one of the last messages.
+            if excluding.contains(message.id) { seen += 1; continue }
             guard let content = await services.messageContent(account: account.id, messageID: message.id) else { continue }
-            result.append(LocalMessage(index: index, message: await build(message, account: account.id, me: me, content: content, local: true)))
+            let built = await build(message, account: account.id, me: me, content: content, previews: .none)
+            seen += 1
+            result.append(LocalMessage(index: index, message: built.message))
         }
         return result.reversed()
     }
 
-    private func build(_ message: Message, account: AccountID, me: String) async -> ConversationMessage {
-        let content = await services.messageContent(account: account, messageID: message.id)
-        return await build(message, account: account, me: me, content: content, local: false)
+    /// Where an attachment's preview bytes may come from.
+    private enum Previews {
+        /// Not at all (the prebuild never shows them).
+        case none
+        /// Only the copy the store already has; a missing one is reported and fills in later.
+        case cached
+        /// The store, else Gmail.
+        case download
     }
 
-    /// `local` skips the attachment previews (they can be fetched from Gmail); it is for the prebuild, which never shows them.
-    private func build(_ message: Message, account: AccountID, me: String, content: MessageContent?, local: Bool) async -> ConversationMessage {
+    private func build(
+        _ message: Message, account: AccountID, me: String, content: MessageContent?, previews: Previews
+    ) async -> (message: ConversationMessage, missingPreview: Bool) {
         let html = content?.html
         let plain = content?.plainText ?? HTMLText.decodeSnippet(message.snippet)
         let htmlSplit = html.map(QuoteDetector.splitHTML)
         let textSplit = (html == nil && content?.text != nil) ? QuoteDetector.splitText(plain) : nil
         let inline = await inlineResources(of: content, html: html, account: account, messageID: message.id)
-        let attachments = local ? [] : await attachmentList(message, account: account)
+        let (attachments, missingPreview) = previews == .none ? ([], false) : await attachmentList(message, account: account, previews: previews)
         let unsubscribe = content.flatMap { Unsubscribe.parse($0.headers) }.flatMap(Self.map)
         let found = content?.loginCode
             ?? LoginCodeDetector.detect(subject: message.subject, text: plain, sender: message.from?.email)
@@ -84,7 +124,7 @@ struct LiveConversationProvider: ConversationProviding {
         // A draft shows only what the user wrote, never the quoted original; empty when there is none.
         let draftText = html.map { QuoteDetector.draftText(html: $0).text }
             ?? textSplit?.body.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return ConversationMessage(
+        let built = ConversationMessage(
             id: message.id, sender: sender, to: message.to.map { Self.participant($0, me: me) }, cc: message.cc.map { Self.participant($0, me: me) },
             date: message.dateHeader ?? message.internalDate, html: htmlSplit?.body,
             plainText: textSplit?.body ?? plain, snippet: isDraft ? draftText : HTMLText.decodeSnippet(message.snippet),
@@ -93,6 +133,7 @@ struct LiveConversationProvider: ConversationProviding {
             quotedHTML: htmlSplit?.quoted, quotedText: textSplit?.quoted, unsubscribe: unsubscribe, loginCode: found?.code, loginLink: found?.link,
             avatarURL: message.from.flatMap { avatars?.avatar(for: $0.email)?.fileURL }
         )
+        return (built, missingPreview)
     }
 
     private func inlineResources(of content: MessageContent?, html: String?, account: AccountID, messageID: String) async -> [String: InlineResource] {
@@ -106,18 +147,26 @@ struct LiveConversationProvider: ConversationProviding {
         return result
     }
 
-    private func attachmentList(_ message: Message, account: AccountID) async -> [ConversationAttachment] {
+    private func attachmentList(
+        _ message: Message, account: AccountID, previews: Previews
+    ) async -> (list: [ConversationAttachment], missingPreview: Bool) {
         var list: [ConversationAttachment] = []
+        var missing = false
         for attachment in message.attachments where !attachment.isInline && !attachment.filename.isEmpty {
             var preview: Data?
             if attachment.mimeType.hasPrefix("image/"), attachment.size <= Self.maxPreviewBytes {
-                preview = try? await services.attachmentData(account: account, messageID: message.id, partID: attachment.partID)
+                if previews == .download {
+                    preview = try? await services.attachmentData(account: account, messageID: message.id, partID: attachment.partID)
+                } else {
+                    preview = (try? await services.mailStore.attachmentData(accountID: account, messageID: message.id, partID: attachment.partID))
+                    if preview == nil { missing = true }
+                }
             }
             list.append(ConversationAttachment(
                 id: attachment.partID, filename: attachment.filename, byteCount: attachment.size, mimeType: attachment.mimeType, previewData: preview
             ))
         }
-        return list
+        return (list, missing)
     }
 
     static func participant(_ address: EmailAddress?, me: String) -> ConversationParticipant {

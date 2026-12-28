@@ -47,6 +47,25 @@ struct ReaderColumn: View {
         .onChange(of: model.messageDarkMode, initial: true) { _, value in conversation.darkMode = value }
         .onChange(of: model.messageZoom, initial: true) { _, value in conversation.baseZoom = value }
         .onChange(of: model.isOffline, initial: true) { _, offline in conversation.isOffline = offline }
+        .task(id: model.services != nil) { await followStore() }
+    }
+
+    /// The sync stored something: the shown conversation swaps in the bodies that arrived. Mail that just arrived (and only that) gets
+    /// its documents prepared. Both read the store only.
+    private func followStore() async {
+        guard let services = model.services else { return }
+        // Once at launch: the newest Inbox threads of every account (cheap when they are already prepared).
+        let accounts = await services.orderedAccounts()
+        var recent: [ThreadKey] = []
+        for account in accounts { recent += await model.conversations.recentInboxThreads(account: account.id, limit: 5) }
+        conversation.prebuildArrivals(recent, scheme: scheme)
+        let arrivals = Task { @MainActor in
+            for await arrival in services.mailArrivals {
+                conversation.prebuildArrivals(arrival.threadIDs.map { ThreadKey(accountID: arrival.accountID, threadID: $0) }, scheme: scheme)
+            }
+        }
+        defer { arrivals.cancel() }
+        for await update in services.accountUpdates() { conversation.storeDidChange(accounts: update.changedAccounts) }
     }
 
     private var targets: [ThreadKey] {

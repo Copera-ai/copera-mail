@@ -12,7 +12,7 @@ namespace GNative.Desktop.Services;
 /// and what the reader shows (quoted text, unsubscribe, sign-in code, attachments, avatars) is decided here, never in the view
 /// (LiveConversationProvider.swift).
 /// </summary>
-public sealed class LiveConversationProvider : IConversationProvider
+public sealed class LiveConversationProvider : IConversationProvider, IConversationRefreshSource, IDisposable
 {
     /// <summary>Inline images larger than this are not fetched for the page (they load when the user opens the attachment).</summary>
     public const int MaxInlineBytes = 4_000_000;
@@ -22,6 +22,9 @@ public sealed class LiveConversationProvider : IConversationProvider
 
     private readonly AppServices _services;
     private readonly AvatarResolver? _avatars;
+    private readonly object _lock = new();
+    private CancellationTokenSource? _completion;
+    private bool _disposed;
 
     public LiveConversationProvider(AppServices services, AvatarResolver? avatars = null)
     {
@@ -30,11 +33,92 @@ public sealed class LiveConversationProvider : IConversationProvider
         _avatars = avatars;
     }
 
+    /// <summary>Raised (on a background thread) when the download behind a conversation this provider returned has landed.</summary>
+    public event Action<ConversationContent>? ContentRefreshed;
+
+    /// <summary>
+    /// Local first: what the store holds is returned at once, with no network wait. A message whose body is missing comes as a header with its
+    /// snippet (<see cref="ConversationMessage.IsLoadingBody"/>); the bodies (and attachment previews) are downloaded in the background and
+    /// arrive through <see cref="ContentRefreshed"/>.
+    /// </summary>
     public async Task<ConversationContent> GetConversationAsync(ThreadKey key, CancellationToken cancellationToken)
     {
+        var (content, incomplete) = await BuildContentAsync(key, network: false, cancellationToken).ConfigureAwait(false);
+        if (incomplete)
+        {
+            StartCompletion(key);
+        }
+        else
+        {
+            CancelCompletion();
+        }
+
+        return content;
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            _disposed = true;
+        }
+
+        CancelCompletion();
+    }
+
+    private void CancelCompletion()
+    {
+        CancellationTokenSource? previous;
+        lock (_lock)
+        {
+            previous = _completion;
+            _completion = null;
+        }
+
+        previous?.Cancel();
+        previous?.Dispose();
+    }
+
+    private void StartCompletion(ThreadKey key)
+    {
+        CancellationTokenSource source;
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var previous = _completion;
+            source = new CancellationTokenSource();
+            _completion = source;
+            previous?.Cancel();
+            previous?.Dispose();
+        }
+
+        // Tied to the shown conversation: opening another one cancels it. Failures leave the local content as it is.
+        _ = Task.Run(() => CompleteAsync(key, source.Token), CancellationToken.None);
+    }
+
+    private async Task CompleteAsync(ThreadKey key, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _services.EnsureFullThreadAsync(key.Account, key.ThreadId, cancellationToken).ConfigureAwait(false);
+            var (content, _) = await BuildContentAsync(key, network: true, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            ContentRefreshed?.Invoke(content);
+        }
+        catch (Exception error) when (error is OperationCanceledException or InvalidOperationException or AppServicesException or IOException
+            or GNative.Core.Imap.ImapException or GNative.Core.Sync.SyncException)
+        {
+            // Cancelled, offline or gone: the reader keeps what it shows.
+        }
+    }
+
+    private async Task<(ConversationContent Content, bool Incomplete)> BuildContentAsync(ThreadKey key, bool network, CancellationToken cancellationToken)
+    {
         var store = _services.Store;
-        // Pages download headers and snippets only; the bodies of a conversation come when it is opened.
-        await _services.EnsureFullThreadAsync(key.Account, key.ThreadId, cancellationToken).ConfigureAwait(false);
         var stored = await store.GetMessagesAsync(key.Account, key.ThreadId, cancellationToken).ConfigureAwait(false);
         if (stored.Count == 0 || _services.Account(key.Account) is not { } account)
         {
@@ -47,9 +131,10 @@ public sealed class LiveConversationProvider : IConversationProvider
         var me = account.Email.ToLowerInvariant();
 
         var messages = new List<ConversationMessage>(stored.Count);
+        var progress = new Completeness();
         foreach (var message in stored)
         {
-            messages.Add(await BuildAsync(message, account.Id, me, cancellationToken).ConfigureAwait(false));
+            messages.Add(await BuildAsync(message, account.Id, me, network, progress, cancellationToken).ConfigureAwait(false));
         }
 
         var labelIds = (thread?.LabelIds ?? [.. stored.SelectMany(message => message.LabelIds)]).ToHashSet(StringComparer.Ordinal);
@@ -57,7 +142,7 @@ public sealed class LiveConversationProvider : IConversationProvider
             .Where(label => label.Kind == LabelKind.User && labelIds.Contains(label.Id))
             .Select(label => new ConversationChip(label.Id, label.Name, label.ColorBackground))
             .ToList();
-        return new ConversationContent
+        var built = new ConversationContent
         {
             Key = key,
             Subject = thread?.Subject ?? stored[^1].Subject,
@@ -70,6 +155,13 @@ public sealed class LiveConversationProvider : IConversationProvider
             MeName = account.Name,
             MeEmail = account.Email,
         };
+        return (built, progress.Missing);
+    }
+
+    /// <summary>Whether something the reader shows is still to come (a body or a preview that is not local).</summary>
+    private sealed class Completeness
+    {
+        public bool Missing { get; set; }
     }
 
     public static string MailboxName(IReadOnlySet<string> labels)
@@ -97,15 +189,22 @@ public sealed class LiveConversationProvider : IConversationProvider
             : null;
     }
 
-    private async Task<ConversationMessage> BuildAsync(Message message, AccountId account, string me, CancellationToken cancellationToken)
+    private async Task<ConversationMessage> BuildAsync(
+        Message message, AccountId account, string me, bool network, Completeness progress, CancellationToken cancellationToken)
     {
         var content = await _services.MessageContentAsync(account, message.Id, cancellationToken).ConfigureAwait(false);
+        var loading = content is null;
+        if (loading)
+        {
+            progress.Missing = true;
+        }
+
         var html = content?.Html;
         var plain = content?.PlainText ?? HtmlText.DecodeSnippet(message.Snippet);
         var htmlSplit = html is null ? null : QuoteDetector.SplitHtml(html);
         var textSplit = html is null && content?.Text is not null ? QuoteDetector.SplitText(plain) : null;
         var inline = await InlineResourcesAsync(content, html).ConfigureAwait(false);
-        var attachments = await AttachmentListAsync(message, account, cancellationToken).ConfigureAwait(false);
+        var attachments = await AttachmentListAsync(message, account, network, progress, cancellationToken).ConfigureAwait(false);
         var unsubscribe = content is null ? null : GNative.Core.Mime.Unsubscribe.Parse(content.Headers) is { } parsed ? Map(parsed) : null;
         var found = content?.LoginCode ?? LoginCodeDetector.Detect(message.Subject, plain, null, message.From?.Email);
         var isDraft = message.LabelIds.Contains(SystemLabel.Draft);
@@ -132,6 +231,7 @@ public sealed class LiveConversationProvider : IConversationProvider
             LoginCode = found?.Code,
             LoginLink = found?.Link,
             AvatarPath = message.From is { } from ? _avatars?.Avatar(from.Email)?.FilePath : null,
+            IsLoadingBody = loading && !isDraft,
         };
     }
 
@@ -154,7 +254,8 @@ public sealed class LiveConversationProvider : IConversationProvider
         return result;
     }
 
-    private async Task<IReadOnlyList<ConversationAttachment>> AttachmentListAsync(Message message, AccountId account, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<ConversationAttachment>> AttachmentListAsync(
+        Message message, AccountId account, bool network, Completeness progress, CancellationToken cancellationToken)
     {
         var list = new List<ConversationAttachment>();
         foreach (var attachment in message.Attachments.Where(attachment => !attachment.IsInline && attachment.Filename.Length > 0))
@@ -164,7 +265,14 @@ public sealed class LiveConversationProvider : IConversationProvider
             {
                 try
                 {
-                    preview = await _services.AttachmentDataAsync(account, message.Id, attachment.PartId, cancellationToken).ConfigureAwait(false);
+                    // The first pass reads only what is stored; the background pass may download the message for the thumbnail.
+                    preview = network
+                        ? await _services.AttachmentDataAsync(account, message.Id, attachment.PartId, cancellationToken).ConfigureAwait(false)
+                        : await _services.LocalAttachmentDataAsync(account, message.Id, attachment.PartId, cancellationToken).ConfigureAwait(false);
+                    if (preview is null)
+                    {
+                        progress.Missing = true;
+                    }
                 }
                 catch (Exception error) when (error is AppServicesException or IOException or GNative.Core.Imap.ImapException or GNative.Core.Sync.SyncException)
                 {

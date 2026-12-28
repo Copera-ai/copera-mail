@@ -133,7 +133,8 @@ internal sealed class ServiceRig : IAsyncDisposable
         string email = "alice@example.test",
         TimeProvider? time = null,
         TimeSpan? staleAfter = null,
-        Func<string, Exception?>? fault = null)
+        Func<string, Exception?>? fault = null,
+        bool prefetch = true)
     {
         var store = MailStore.InMemory();
         var account = new Account(email, "Alice Test");
@@ -167,7 +168,7 @@ internal sealed class ServiceRig : IAsyncDisposable
             },
             Preferences = new DomainPreferences(preferences, backend, new AccountViewStore()),
             MakeServices = (_, _, config, avatars) => new AccountServices(gmail, submitter, config, avatars),
-            SyncConfig = new SyncConfig { IdleEnabled = false, BackfillEnabled = false },
+            SyncConfig = new SyncConfig { IdleEnabled = false, BackfillEnabled = false, Prefetch = new PrefetchPolicy { IsEnabled = () => prefetch } },
             NotificationCenter = center,
             Clock = new ManualClock().Clock,
             Time = time ?? TimeProvider.System,

@@ -22,6 +22,8 @@ public struct PrefetchPolicy: Sendable {
     public var maxBackoff: TimeInterval = 900
     /// Threads a fresh sync pulls in full, right away, before it announces them; a bigger catch-up leaves the bodies to the prefetch.
     public var newMailFullLimit = 25
+    /// A new message bigger than this (by the server's size estimate) is not downloaded on arrival; opening it fetches it.
+    public var newMailFullMaxBytes = 10_000_000
 
     public init() {}
 }

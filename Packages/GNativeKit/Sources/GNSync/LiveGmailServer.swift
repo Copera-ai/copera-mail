@@ -2,24 +2,45 @@ import Foundation
 import GNImap
 import GNSmtp
 
+/// How urgent an IMAP operation is. The command connection runs one operation at a time; when it frees up, a waiting foreground
+/// operation (the user opened a conversation, an attachment, Show Original) goes before every queued background one (backfill,
+/// prefetch, sweeps). A running operation is never interrupted. Set it with `GatePriority.$current.withValue(.foreground)`; it flows
+/// into the child tasks, so a deadline wrapper keeps it. The default is background.
+public enum GatePriority: Sendable {
+    case foreground
+    case background
+
+    @TaskLocal public static var current: GatePriority = .background
+}
+
 /// Runs one operation at a time on the command connection (SELECT plus the command must not interleave with another SELECT).
+/// Two lanes, each FIFO: foreground waiters are served before background ones.
 actor SerialGate {
     private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var foregroundWaiters: [CheckedContinuation<Void, Never>] = []
+    private var backgroundWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func acquire() async {
+    /// Operations queued behind the running one (tests).
+    var waitingCount: (foreground: Int, background: Int) { (foregroundWaiters.count, backgroundWaiters.count) }
+
+    func acquire(_ priority: GatePriority = GatePriority.current) async {
         if !busy {
             busy = true
             return
         }
-        await withCheckedContinuation { waiters.append($0) }
+        switch priority {
+        case .foreground: await withCheckedContinuation { foregroundWaiters.append($0) }
+        case .background: await withCheckedContinuation { backgroundWaiters.append($0) }
+        }
     }
 
     func release() {
-        if waiters.isEmpty {
-            busy = false
+        if !foregroundWaiters.isEmpty {
+            foregroundWaiters.removeFirst().resume()
+        } else if !backgroundWaiters.isEmpty {
+            backgroundWaiters.removeFirst().resume()
         } else {
-            waiters.removeFirst().resume()
+            busy = false
         }
     }
 

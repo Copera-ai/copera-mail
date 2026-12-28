@@ -16,8 +16,18 @@ final class SwitchingConversationProvider: ConversationProviding {
         return try await provider.conversation(for: key)
     }
 
-    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] {
+    func localConversation(for key: ThreadKey) async throws -> ConversationLoad {
         let provider = current.withLock { $0 }
-        return await provider.localMessages(for: key, last: count)
+        return try await provider.localConversation(for: key)
+    }
+
+    func recentInboxThreads(account: AccountID, limit: Int) async -> [ThreadKey] {
+        let provider = current.withLock { $0 }
+        return await provider.recentInboxThreads(account: account, limit: limit)
+    }
+
+    func localMessages(for key: ThreadKey, last count: Int, excluding: Set<String>) async -> [LocalMessage] {
+        let provider = current.withLock { $0 }
+        return await provider.localMessages(for: key, last: count, excluding: excluding)
     }
 }

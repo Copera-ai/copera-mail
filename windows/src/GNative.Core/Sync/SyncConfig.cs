@@ -36,6 +36,9 @@ public sealed record PrefetchPolicy
 
     /// <summary>Threads a fresh sync pulls in full, right away, before it announces them; a bigger catch-up leaves the bodies to the prefetch.</summary>
     public int NewMailFullLimit { get; init; } = 25;
+
+    /// <summary>A new Inbox message larger than this (by its size estimate) is not downloaded on arrival; opening it downloads it.</summary>
+    public int NewMailFullMaxBytes { get; init; } = 10_000_000;
 }
 
 /// <summary>The knobs of one account's sync engine.</summary>

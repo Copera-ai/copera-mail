@@ -105,6 +105,9 @@ public sealed record ConversationMessage
 
     /// <summary>A cached sender photo or logo (the avatar service), a file on disk.</summary>
     public string? AvatarPath { get; init; }
+
+    /// <summary>The body is not in the store yet (its download is running in the background): the header and snippet show, the body fills in when it lands.</summary>
+    public bool IsLoadingBody { get; init; }
 }
 
 public sealed record ConversationChip(string Id, string Title, string? ColorHex = null);

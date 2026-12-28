@@ -74,6 +74,36 @@ internal sealed class FakeGmailServer : IGmailServer
         }
     }
 
+    private readonly List<int> _headerRanges = [];
+    private readonly List<uint[]> _bodyFetches = [];
+
+    /// <summary>The number of UID ranges of each FETCH-HEADERS call, in order.</summary>
+    public IReadOnlyList<int> HeaderRangeCounts
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _headerRanges];
+            }
+        }
+    }
+
+    /// <summary>The UIDs of each full-body FETCH call, in order (prefix fetches are not counted).</summary>
+    public IReadOnlyList<uint[]> BodyFetches
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _bodyFetches];
+            }
+        }
+    }
+
+    /// <summary>When set, a full-body FETCH answers only after this long (a slow server behind the backfill).</summary>
+    public TimeSpan? BodyDelay { get; set; }
+
     public int CallCount(string prefix) => Calls.Count(call => call.StartsWith(prefix, StringComparison.Ordinal));
 
     public static string Hex(ulong id) => id.ToString("x", CultureInfo.InvariantCulture);
@@ -449,6 +479,7 @@ internal sealed class FakeGmailServer : IGmailServer
         Enter("FETCH-HEADERS " + mailbox);
         lock (_gate)
         {
+            _headerRanges.Add(uidRanges.Count);
             var members = Refresh(mailbox);
             var top = members.Count == 0 ? 0 : members.Max(entry => UidOf(mailbox, entry));
             bool Wanted(uint uid) => uidRanges.Any(range => uid >= range.First && uid <= (range.Last == uint.MaxValue ? top : range.Last));
@@ -492,6 +523,11 @@ internal sealed class FakeGmailServer : IGmailServer
         Enter("FETCH-BODIES " + mailbox);
         lock (_gate)
         {
+            if (prefix is null)
+            {
+                _bodyFetches.Add([.. uids]);
+            }
+
             var result = new Dictionary<uint, byte[]>();
             foreach (var uid in uids)
             {
@@ -501,8 +537,16 @@ internal sealed class FakeGmailServer : IGmailServer
                 }
             }
 
-            return Task.FromResult<IReadOnlyDictionary<uint, byte[]>>(result);
+            return BodyDelay is { } delay && prefix is null
+                ? AfterAsync(delay, result, cancellationToken)
+                : Task.FromResult<IReadOnlyDictionary<uint, byte[]>>(result);
         }
+    }
+
+    private static async Task<IReadOnlyDictionary<uint, byte[]>> AfterAsync(TimeSpan delay, Dictionary<uint, byte[]> result, CancellationToken cancellationToken)
+    {
+        await Task.Delay(delay, cancellationToken);
+        return result;
     }
 
     public Task UpdateFlagsAsync(string mailbox, IReadOnlyList<uint> uids, ImapStoreMode mode, IReadOnlyList<string> flags, CancellationToken cancellationToken)

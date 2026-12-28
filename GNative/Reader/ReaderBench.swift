@@ -13,13 +13,23 @@ import SwiftUI
 enum ReaderBench {
     private struct Provider: ConversationProviding {
         let contents: [String: ConversationContent]
-        func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] {
+        func localMessages(for key: ThreadKey, last count: Int, excluding: Set<String>) async -> [LocalMessage] {
             guard let messages = contents[key.threadID]?.messages else { return [] }
-            return messages.enumerated().suffix(count).map { LocalMessage(index: $0.offset, message: $0.element) }
+            return messages.enumerated().suffix(count).filter { !excluding.contains($0.element.id) }.map { LocalMessage(index: $0.offset, message: $0.element) }
         }
         func conversation(for key: ThreadKey) async throws -> ConversationContent {
             guard let content = contents[key.threadID] else { throw URLError(.fileDoesNotExist) }
+            // The local-first rows: the complete load (the downloads the sync has not done) takes two seconds.
+            if key.threadID.hasPrefix("lf-") { try await Task.sleep(for: .seconds(2)) }
             return content
+        }
+        /// For the local-first rows the older message has no body yet (header and snippet); the newest one is stored.
+        func localConversation(for key: ThreadKey) async throws -> ConversationLoad {
+            guard var content = contents[key.threadID] else { throw URLError(.fileDoesNotExist) }
+            guard key.threadID.hasPrefix("lf-"), content.messages.count > 1 else { return ConversationLoad(content: content) }
+            content.messages[0].html = nil
+            content.messages[0].plainText = content.messages[0].snippet
+            return ConversationLoad(content: content, pendingBodies: [content.messages[0].id], needsCompletion: true)
         }
     }
 
@@ -57,12 +67,40 @@ enum ReaderBench {
         return ConversationContent(key: key, subject: "CI report \(name)", accountName: "Nodo", messages: messages, meName: me.name, meEmail: me.email)
     }
 
+    /// Waits for the older message of a local-first conversation to get its body and reports how long that took.
+    private static func fillInLine(model: ConversationViewModel, messageID: String) async -> String {
+        let start = ContinuousClock.now
+        var landed = -1.0
+        while ContinuousClock.now - start < .seconds(4) {
+            try? await Task.sleep(for: .milliseconds(20))
+            if model.message(messageID)?.html != nil, !model.isLoadingBody(messageID) {
+                let gone = ContinuousClock.now - start
+                landed = Double(gone.components.seconds) * 1000 + Double(gone.components.attoseconds) / 1e15
+                break
+            }
+        }
+        return String(format: "  older body filled in %.0f ms after the open (spinner cleared)", landed)
+    }
+
+    private static func stageTotals(_ records: [ReaderTrace.Record]) -> [String] {
+        var lines = ["", "Stage totals over all steps (count, mean ms, max ms):"]
+        for stage in ReaderStage.allCases {
+            let list = records.filter { $0.stage == stage }.map(\.milliseconds)
+            guard !list.isEmpty else { continue }
+            lines.append(String(format: "%@ n=%d mean=%.1f max=%.1f", stage.rawValue, list.count, list.reduce(0, +) / Double(list.count), list.max() ?? 0))
+        }
+        return lines
+    }
+
     static func run(directory: String, dark: Bool) async {
         let names = ["bench-A", "bench-B", "bench-C"]
         let nav = ["nav-off-A", "nav-off-B", "nav-off-C", "nav-off-D", "nav-on-A", "nav-on-B", "nav-on-C", "nav-on-D"]
         var contents: [String: ConversationContent] = [:]
         for (index, name) in names.enumerated() { contents[name] = content(name, seed: index + 1) }
         for (index, name) in nav.enumerated() { contents[name] = content(name, seed: index + 10) }
+        let localFirst = ["lf-A", "lf-B", "lf-C"]
+        for (index, name) in localFirst.enumerated() { contents[name] = content(name, seed: index + 30) }
+        let scheme: ColorScheme = dark ? .dark : .light
         let size = reportHTML(seed: 1).utf8.count
         let model = ConversationViewModel(provider: Provider(contents: contents), calendar: FixtureDataSource.calendar, clock: { FixtureDataSource.now })
         let tint = AccountPalette.entries[0].tint
@@ -75,8 +113,6 @@ enum ReaderBench {
         window.contentView = NSHostingView(rootView: ConversationView(model: model, tint: tint, fromOptions: []).frame(width: 760, height: 860))
         window.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(600))
-
-        let scheme: ColorScheme = dark ? .dark : .light
 
         /// Selects one conversation the way the reader column does and returns the line for the table.
         func measure(_ step: String, _ name: String, kind: String, next: String? = nil) async -> String {
@@ -119,8 +155,7 @@ enum ReaderBench {
         }
         // J / K: each conversation is opened for the first time, from the previous one. "off" is the plain open; "on" has the
         // reader prebuild the next conversation after the selection settled (the pause is the time a person takes to press J).
-        lines.append("")
-        lines.append("Next-row open (J), first time, without and with the neighbour prebuild:")
+        lines += ["", "Next-row open (J), first time, without and with the neighbour prebuild:"]
         for group in ["off", "on"] {
             let names = nav.filter { $0.hasPrefix("nav-\(group)-") }
             for (step, name) in names.enumerated() {
@@ -129,14 +164,16 @@ enum ReaderBench {
                 try? await Task.sleep(for: .milliseconds(1500))
             }
         }
-        let records = ReaderTrace.stopRecording()
-        lines.append("")
-        lines.append("Stage totals over all steps (count, mean ms, max ms):")
-        for stage in ReaderStage.allCases {
-            let list = records.filter { $0.stage == stage }.map(\.milliseconds)
-            guard !list.isEmpty else { continue }
-            lines.append(String(format: "%@ n=%d mean=%.1f max=%.1f", stage.rawValue, list.count, list.reduce(0, +) / Double(list.count), list.max() ?? 0))
+        // Local-first: the newest message is stored, the older one still downloads and the complete load takes 2 s. The open must not
+        // wait for it (visible stays far below 2000 ms), and the older body fills in afterwards.
+        lines += ["", "Local-first open (newest message local; the complete load takes 2000 ms behind it):"]
+        for name in localFirst {
+            lines.append(await measure("lf", name, kind: "local-first"))
+            lines.append(await fillInLine(model: model, messageID: "\(name)-1"))
+            try? await Task.sleep(for: .milliseconds(700))
         }
+        let records = ReaderTrace.stopRecording()
+        lines += stageTotals(records)
         let schemeName = dark ? "dark" : "light"
         if let frameView = window.contentView?.superview, let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
             frameView.cacheDisplay(in: frameView.bounds, to: rep)

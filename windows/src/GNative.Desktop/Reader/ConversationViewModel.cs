@@ -10,6 +10,15 @@ public interface IConversationProvider
     Task<ConversationContent> GetConversationAsync(ThreadKey key, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A provider that returns what is local at once and completes the conversation in the background raises this when the completed content
+/// is ready (the reader swaps it in place, keeping its scroll and which messages are open). It may be raised on any thread.
+/// </summary>
+public interface IConversationRefreshSource
+{
+    event Action<ConversationContent>? ContentRefreshed;
+}
+
 /// <summary>Finds text in the rendered body of one message (the page does it inside the message frame).</summary>
 public interface IBodyFinder
 {
@@ -122,6 +131,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private double _baseZoom = 1;
     private MessageDarkMode _darkMode = MessageDarkMode.Automatic;
     private ConversationIntent? _lastIntent;
+    private ConversationContent? _pendingRefresh;
+    private readonly SynchronizationContext? _context = SynchronizationContext.Current;
 
     public ConversationViewModel(
         IConversationProvider provider,
@@ -135,6 +146,10 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         _clock = clock ?? TimeProvider.System;
         _trustedStore = trustedSenders ?? new MemoryTrustedSenderStore();
         _trustedSenders = [.. _trustedStore.Load()];
+        if (provider is IConversationRefreshSource source)
+        {
+            source.ContentRefreshed += OnContentRefreshed;
+        }
     }
 
     public TimeZoneInfo Zone { get; }
@@ -394,6 +409,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public async Task LoadAsync(ThreadKey key, CancellationToken cancellationToken = default)
     {
         _currentKey = key;
+        _pendingRefresh = null;
         ResetViewState();
         _replyText = _drafts.GetValueOrDefault(key, string.Empty);
         Phase = new ConversationPhase.Loading(key);
@@ -417,6 +433,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             _summary = new SummaryState.None();
             Phase = new ConversationPhase.Loaded(content);
             RefreshSuggestions();
+            if (_pendingRefresh is { } early && early.Key == key)
+            {
+                // The background completion landed before the first content was shown.
+                _pendingRefresh = null;
+                Refresh(early);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -428,6 +450,40 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             {
                 Phase = new ConversationPhase.Failed(key);
             }
+        }
+    }
+
+    private void OnContentRefreshed(ConversationContent content)
+    {
+        if (_context is { } context)
+        {
+            context.Post(_ => Refresh(content), null);
+        }
+        else
+        {
+            Refresh(content);
+        }
+    }
+
+    /// <summary>
+    /// Swaps in the completed content of the conversation on screen (bodies and previews that arrived after the first paint) without
+    /// resetting anything the user did: open messages, quotes, details, the reply box and the scroll all stay.
+    /// </summary>
+    public void Refresh(ConversationContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (_currentKey != content.Key)
+        {
+            return;
+        }
+
+        if (_phase is ConversationPhase.Loaded loaded)
+        {
+            Phase = new ConversationPhase.Loaded(content with { Suggestions = loaded.Content.Suggestions });
+        }
+        else if (_phase is ConversationPhase.Loading)
+        {
+            _pendingRefresh = content;
         }
     }
 

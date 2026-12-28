@@ -37,12 +37,14 @@ struct MessageBodyView: View {
         var dark: Bool
         var darkMode: MessageDarkMode
         var quote: Bool
+        /// The body arrived (or changed) after the message was first shown: the document is built again.
+        var bodyLength: Int
     }
 
     private var loadKey: LoadKey {
         LoadKey(
             id: message.id, remote: model.remoteContent(for: message.id), dark: scheme == .dark, darkMode: model.darkMode(for: message.id),
-            quote: model.quoteOpen.contains(message.id)
+            quote: model.quoteOpen.contains(message.id), bodyLength: (message.html?.utf8.count ?? -1) + message.plainText.utf8.count
         )
     }
 
@@ -131,14 +133,18 @@ enum MessageDocumentRecipe {
         var quote: Bool
     }
 
-    static func document(
-        _ source: Source, preventTracking: Bool, appearance: MessageAppearance, priority: TaskPriority
-    ) async -> MessageDocument {
-        let cacheKey = MessageDocumentCache.Key(
+    static func cacheKey(_ source: Source, preventTracking: Bool, appearance: MessageAppearance) -> MessageDocumentCache.Key {
+        MessageDocumentCache.Key(
             messageID: source.messageID, index: source.index, htmlLength: source.html?.utf8.count ?? -1, textLength: source.text.utf8.count,
             quote: source.quote, preventTracking: preventTracking, inlineContentIDs: source.inlineIDs, appearance: appearance
         )
-        return await MessageDocumentCache.shared.document(for: cacheKey, priority: priority) {
+    }
+
+    static func document(
+        _ source: Source, preventTracking: Bool, appearance: MessageAppearance, priority: TaskPriority
+    ) async -> MessageDocument {
+        let key = cacheKey(source, preventTracking: preventTracking, appearance: appearance)
+        return await MessageDocumentCache.shared.document(for: key, priority: priority) {
             MessageDocument.build(
                 html: source.html, plainText: source.text, inlineContentIDs: source.inlineIDs, generation: 1, index: source.index,
                 appearance: appearance, preventTracking: preventTracking

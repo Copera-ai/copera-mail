@@ -88,6 +88,7 @@ public actor AppServices {
     let coordinator: SyncCoordinator
     let hub = UpdateHub()
     let codeHub = LoginCodeHub()
+    let arrivalHub = ArrivalHub()
     let sendHub = SendUpdateHub()
     let focusMute = FocusMute()
     let preferences: DomainPreferences

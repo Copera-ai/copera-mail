@@ -28,7 +28,7 @@ public sealed class MailKitGmailServer : IGmailServer
     private readonly string _email;
     private readonly Func<string> _password;
     private readonly TimeSpan _operationTimeout;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly PriorityGate _gate = new();
     private readonly object _stateGate = new();
     private ImapClient? _command;
     private ImapException? _authFailure;
@@ -119,7 +119,7 @@ public sealed class MailKitGmailServer : IGmailServer
 
     private async Task<T> RunAsync<T>(Func<ImapClient, CancellationToken, Task<T>> work, CancellationToken cancellationToken)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(ImapPriority.IsForeground, cancellationToken).ConfigureAwait(false);
         try
         {
             if (_command is not { IsConnected: true, IsAuthenticated: true })
@@ -698,7 +698,7 @@ public sealed class MailKitGmailServer : IGmailServer
 
     public async Task CloseAsync()
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
+        await _gate.WaitAsync(foreground: false, CancellationToken.None).ConfigureAwait(false);
         try
         {
             var client = _command;
@@ -738,7 +738,6 @@ public sealed class MailKitGmailServer : IGmailServer
 
         await CloseAsync().ConfigureAwait(false);
         _disposed = true;
-        _gate.Dispose();
     }
 
     internal static string Describe(ulong id) => id.ToString("x", CultureInfo.InvariantCulture);

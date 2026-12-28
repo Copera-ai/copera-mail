@@ -43,6 +43,29 @@ public sealed partial class AppServices
         }
     }
 
+    /// <summary>An attachment's bytes from what is already stored (the cached copy, or cut out of the stored message), never from the network. Null when not local.</summary>
+    public async Task<byte[]?> LocalAttachmentDataAsync(AccountId account, string messageId, string partId, CancellationToken cancellationToken = default)
+    {
+        if (await BestEffort(() => _store.GetAttachmentDataAsync(account, messageId, partId, cancellationToken)).ConfigureAwait(false) is { } cached)
+        {
+            return cached;
+        }
+
+        if (await BestEffort(() => _store.GetBodyAsync(account, messageId, BodyFormat.Full, cancellationToken)).ConfigureAwait(false) is not { } raw)
+        {
+            return null;
+        }
+
+        try
+        {
+            return MessageReader.ExtractPart(raw, partId);
+        }
+        catch (MimeException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The bytes of an inline (cid:) image of a message: they travel inside the message.</summary>
     public static Task<byte[]?> InlineImageDataAsync(InlineImage image)
     {

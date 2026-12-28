@@ -3,26 +3,8 @@ import GNCore
 import GNDesign
 import GNWeb
 import Observation
+import os
 import SwiftUI
-
-/// Where the reader gets a conversation from. SW-33 implements it over GNStore; the fixtures implement it today.
-protocol ConversationProviding: Sendable {
-    func conversation(for key: ThreadKey) async throws -> ConversationContent
-    /// The last `count` messages of a conversation whose bodies are already in the local store, with their position in the full
-    /// conversation. Never goes to the network (no download of bodies, no previews): a message whose body is not local is left out.
-    /// Only used to prepare documents ahead of time.
-    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage]
-}
-
-extension ConversationProviding {
-    func localMessages(for key: ThreadKey, last count: Int) async -> [LocalMessage] { [] }
-}
-
-/// A message read from the local store, and its index in the conversation (the index is part of its document's cache key).
-struct LocalMessage: Sendable {
-    var index: Int
-    var message: ConversationMessage
-}
 
 /// Presentation state of the conversation reader. It knows nothing about the store: it loads a
 /// `ConversationContent` and reports what the user does as typed `ConversationIntent`s.
@@ -116,13 +98,25 @@ final class ConversationViewModel {
 
     let calendar: Calendar
     private let clock: @MainActor () -> Date
-    private let provider: any ConversationProviding
+    let provider: any ConversationProviding
     /// The host (main window, message window, SW-33) handles intents here.
     var onIntent: (ConversationIntent) -> Void = { _ in }
     private var drafts: [ThreadKey: String] = [:]
     private var loadTask: Task<Void, Never>?
     /// The idle-time build of the neighbours' documents; cancelled by the next selection.
-    private var prebuildTask: Task<Void, Never>?
+    var prebuildTask: Task<Void, Never>?
+    /// The idle-time build of the documents of mail that just arrived (not cancelled by selections), and when it last ran.
+    var arrivalsTask: Task<Void, Never>?
+    var arrivalsQueue: [ThreadKey] = []
+    /// The cache key of each message document the prebuild made, to skip what is still cached.
+    var prebuiltKeys: [String: MessageDocumentCache.Key] = [:]
+    /// The download of what the shown conversation is missing, and the re-read of the store while it runs.
+    var completionTask: Task<Void, Never>?
+    var rereadTask: Task<Void, Never>?
+    /// Messages of the shown conversation that are header and snippet only until their body arrives.
+    var pendingBodies: Set<String> = []
+    /// Marks the moment the background completion lands (Instruments > os_signpost, category `reader`).
+    static let signposter = OSSignposter(subsystem: GNLog.subsystem, category: "reader")
     /// The conversation being loaded while the previous one is still shown.
     private(set) var pendingKey: ThreadKey?
     private var contentCache: [ThreadKey: ConversationContent] = [:]
@@ -162,6 +156,8 @@ final class ConversationViewModel {
         prebuildTask?.cancel()
         guard let key else {
             loadTask?.cancel()
+            completionTask?.cancel()
+            completionTask = nil
             pendingKey = nil
             currentKey = nil
             phase = .none
@@ -176,40 +172,6 @@ final class ConversationViewModel {
         }
         loadTask?.cancel()
         loadTask = Task { await load(key) }
-    }
-
-    // MARK: Neighbour prebuild
-
-    /// How long a selection stays put before the neighbours are prepared, and how much is prepared per neighbour.
-    static let prebuildDelay: Duration = .milliseconds(150)
-    static let prebuildMessages = 3
-
-    /// When the selection settles, builds the documents of the next and previous conversations into the cache, so J and K open
-    /// them from memory. Local data only (see `ConversationProviding.localMessages`), low priority, and cancelled by the next
-    /// selection (a build already running finishes and still fills the cache). At most two conversations of their last three messages.
-    func prebuildNeighbours(_ keys: [ThreadKey], scheme: ColorScheme) {
-        prebuildTask?.cancel()
-        let keys = Array(keys.prefix(2))
-        guard !keys.isEmpty else { return }
-        let provider = provider
-        prebuildTask = Task(priority: .utility) { [weak self] in
-            try? await Task.sleep(for: Self.prebuildDelay)
-            for key in keys {
-                let messages = await provider.localMessages(for: key, last: Self.prebuildMessages)
-                for local in messages {
-                    guard !Task.isCancelled, let self else { return }
-                    let message = local.message
-                    let source = MessageDocumentRecipe.Source(
-                        messageID: message.id, html: message.html, text: message.plainText, inlineIDs: Set(message.inline.keys),
-                        index: local.index, quote: false
-                    )
-                    _ = await MessageDocumentRecipe.document(
-                        source, preventTracking: readingPreferences().preventTracking,
-                        appearance: MessageDocumentRecipe.appearance(scheme: scheme, darkMode: darkMode), priority: .utility
-                    )
-                }
-            }
-        }
     }
 
     /// A message body reported its height: the first one ends the "body visible" interval of the selection.
@@ -238,7 +200,9 @@ final class ConversationViewModel {
         defer { spinner?.cancel() }
         do {
             let loading = ReaderTrace.begin(.load, tag: tag)
-            let content = try await provider.conversation(for: key)
+            // The store only: the conversation is on screen without waiting for the network. What is missing downloads behind it.
+            let local = try await provider.localConversation(for: key)
+            let content = local.content
             ReaderTrace.end(loading)
             guard !Task.isCancelled, pendingKey == key else { return }
             pendingKey = nil
@@ -248,6 +212,7 @@ final class ConversationViewModel {
             } else {
                 commit(content, key: key)
             }
+            beginCompletion(for: key, local)
         } catch {
             guard !Task.isCancelled, pendingKey == key else { return }
             pendingKey = nil
@@ -283,14 +248,14 @@ final class ConversationViewModel {
     }
 
     /// Fresher content of the conversation already on screen: swapped in place, keeping what the user opened and typed.
-    private func refresh(with content: ConversationContent) {
+    func refresh(with content: ConversationContent) {
         guard case let .loaded(shown) = phase, shown != content else { return }
         let known = Set(shown.messages.map(\.id))
         if content.messages.contains(where: { !known.contains($0.id) }) { open = ConversationLayout.initiallyOpen(content.messages) }
         phase = .loaded(content)
     }
 
-    private func remember(_ content: ConversationContent) {
+    func remember(_ content: ConversationContent) {
         contentCache[content.key] = content
         contentOrder.removeAll { $0 == content.key }
         contentOrder.append(content.key)
@@ -314,6 +279,11 @@ final class ConversationViewModel {
     }
 
     private func resetViewState() {
+        completionTask?.cancel()
+        completionTask = nil
+        rereadTask?.cancel()
+        rereadTask = nil
+        pendingBodies = []
         for (id, controller) in bodies { retiring[id] = controller }
         bodies = [:]
         open = []
@@ -346,6 +316,9 @@ final class ConversationViewModel {
             if isOffline && !replyText.isEmpty { .queuedOffline } else if !replyText.isEmpty || isReplyFocused { .inProgress } else { .idle }
         }
     }
+
+    /// The message is shown as header and snippet while its body downloads.
+    func isLoadingBody(_ id: String) -> Bool { pendingBodies.contains(id) }
 
     func message(_ id: String) -> ConversationMessage? { content?.messages.first { $0.id == id } }
 

@@ -262,6 +262,28 @@ extension AccountSync {
         try? await store.updateSnippets(accountID: accountID, snippets: snippets)
         emit(.threadsChanged(Set(messages.map(\.threadID)).sorted()))
         emit(.newMessages(messages))
+        await downloadArrivals(fresh.map(\.record))
+    }
+
+    /// The prefix read above only stores messages smaller than it. The rest get their full body now, ahead of the user's click: up to
+    /// `newMailFullLimit` messages (the caller's cut), none bigger than `newMailFullMaxBytes`. Foreground priority on the gate; the
+    /// threads are announced again (`.threadsChanged`) when their bodies land, so the reader can prebuild them.
+    private func downloadArrivals(_ records: [MessageHeaderRecord]) async {
+        var wanted: [String] = []
+        var threads: [String: String] = [:]
+        for record in records where record.sizeEstimate <= config.prefetch.newMailFullMaxBytes {
+            guard (try? await store.body(accountID: accountID, messageID: record.messageID, format: .full)) == nil else { continue }
+            wanted.append(record.messageID)
+            threads[record.messageID] = record.threadID
+        }
+        guard !wanted.isEmpty else { return }
+        do {
+            let stored = try await GatePriority.$current.withValue(.foreground) { try await downloadBodies(messageIDs: wanted) }
+            let changed = Set(stored.compactMap { threads[$0] })
+            if !changed.isEmpty { emit(.threadsChanged(changed.sorted())) }
+        } catch {
+            GNLog.sync.error("new mail full body failed: \(logText(error), privacy: .public)")
+        }
     }
 
     /// The first 200 characters of a message's text, on one line.
@@ -303,8 +325,16 @@ extension AccountSync {
                 cursor = lower - 1
             }
             do {
-                let records = try await server.fetchHeaders(mailbox: names.allMail, uidSets: sets)
-                let summary = try await ingest(records, inAllMail: true)
+                // One window per gate hold (at most `backfillBatch` headers): a foreground request waits behind one small step at most.
+                var summary = HeaderUpsertSummary(insertedMessageIDs: [], updatedCount: 0, threadIDs: [])
+                for set in sets {
+                    let records = try await server.fetchHeaders(mailbox: names.allMail, uidSets: [set])
+                    let part = try await ingest(records, inAllMail: true)
+                    summary.insertedMessageIDs += part.insertedMessageIDs
+                    summary.updatedCount += part.updatedCount
+                    summary.threadIDs.formUnion(part.threadIDs)
+                    if Task.isCancelled { return }
+                }
                 done += summary.insertedMessageIDs.count
                 upper = cursor
                 state.backfillLowUID = UInt32(cursor + 1)
@@ -318,8 +348,9 @@ extension AccountSync {
                 if case .loginExpired = SyncFailure(error) { setStatus(.loginExpired) }
                 return
             }
-            // Let a foreground request (opening a conversation, an action) take the connection between steps.
-            try? await clock.sleep(0.05)
+            // A foreground request already queued on the gate goes first (see `GatePriority`); pause only while the user is waiting
+            // on the connection, so an idle backfill runs at full speed.
+            if foregroundBusy > 0 { try? await clock.sleep(0.05) }
         }
         emit(.progress(done: total, total: total))
         let seconds = clock.now().timeIntervalSince(started)
@@ -376,13 +407,13 @@ extension AccountSync {
     func locate(_ messageIDs: [String]) async throws -> [Location] {
         let known = try await store.allMailUIDs(accountID: accountID, messageIDs: messageIDs)
         var found = messageIDs.compactMap { id in known[id].map { Location(messageID: id, mailbox: names.allMail, uid: $0) } }
-        for id in messageIDs where known[id] == nil {
-            guard let decimal = HeaderMapping.decimalID(ofHex: id) else { continue }
-            for bin in [names.trash, names.spam] {
-                if let uid = try await server.search(mailbox: bin, criteria: "X-GM-MSGID \(decimal)").first {
-                    found.append(Location(messageID: id, mailbox: bin, uid: uid))
-                    break
-                }
+        // A message with an All Mail UID never costs a Trash or Spam search. The rest (Trash and Spam are small) are looked up with one
+        // identity listing per bin, not one search per message.
+        var pending = Set(messageIDs.filter { known[$0] == nil })
+        for bin in [names.trash, names.spam] where !pending.isEmpty {
+            for item in try await server.fetchIdentities(mailbox: bin) {
+                guard let hex = item.gmMsgIDHex, let uid = item.uid, pending.remove(hex) != nil else { continue }
+                found.append(Location(messageID: hex, mailbox: bin, uid: uid))
             }
         }
         return found
@@ -429,19 +460,29 @@ extension AccountSync {
     /// Makes sure the bodies of a conversation are stored (the reader needs them): the list only has headers. Runs ahead of the prefetch.
     public func loadFullThread(id: String) async throws {
         let messages = try await store.messages(accountID: accountID, threadID: id)
-        var missing: [String] = []
+        var missing: [Message] = []
         for message in messages where try await store.body(accountID: accountID, messageID: message.id, format: .full) == nil {
-            missing.append(message.id)
+            missing.append(message)
         }
         guard !missing.isEmpty else { return }
         foregroundBusy += 1
         defer { foregroundBusy -= 1 }
-        let wanted = missing
+        // Newest first: the message the user is looking at arrives alone and is announced at once; the older ones follow in one batch.
+        let ordered = missing.sorted { $0.internalDate > $1.internalDate }.map(\.id)
+        let newest = Array(ordered.prefix(1))
+        let rest = Array(ordered.dropFirst())
         let started = clock.now()
         let tag = GNLog.tag(id)
         GNLog.pages.info("full thread start thread=\(tag, privacy: .public)")
         do {
-            _ = try await clock.withDeadline(config.threadOpenDeadline) { try await self.downloadBodies(messageIDs: wanted) }
+            try await GatePriority.$current.withValue(.foreground) {
+                try await clock.withDeadline(config.threadOpenDeadline) {
+                    // Unstructured tasks started by the deadline inherit the foreground priority.
+                    let first = try await self.downloadBodies(messageIDs: newest)
+                    if !first.isEmpty, !rest.isEmpty { await self.emit(.threadsChanged([id])) }
+                    try await self.downloadBodies(messageIDs: rest)
+                }
+            }
         } catch {
             GNLog.pages.error("full thread failed thread=\(tag, privacy: .public): \(logText(error), privacy: .public)")
             throw error
@@ -456,7 +497,7 @@ extension AccountSync {
         if let cached = try await store.body(accountID: accountID, messageID: messageID, format: .full) { return cached }
         foregroundBusy += 1
         defer { foregroundBusy -= 1 }
-        _ = try await downloadBodies(messageIDs: [messageID])
+        _ = try await GatePriority.$current.withValue(.foreground) { try await downloadBodies(messageIDs: [messageID]) }
         guard let data = try await store.body(accountID: accountID, messageID: messageID, format: .full) else {
             throw SyncError.invalid("the message is not on the server")
         }
@@ -486,7 +527,7 @@ extension AccountSync {
             foregroundBusy -= 1
         }
         noteUserActivity()
-        return try await fetchLabelPage(labelID, skipping: 0)
+        return try await GatePriority.$current.withValue(.foreground) { try await fetchLabelPage(labelID, skipping: 0) }
     }
 
     /// The list ran out of local rows: while the backfill is still running, the next older messages of the label are fetched ahead of it.
@@ -497,7 +538,7 @@ extension AccountSync {
         defer { foregroundBusy -= 1 }
         noteUserActivity()
         let have = try await store.messageIDs(accountID: accountID, labelID: labelID == SyntheticMailbox.allMail ? SystemLabel.inbox : labelID).count
-        return try await fetchLabelPage(labelID, skipping: have)
+        return try await GatePriority.$current.withValue(.foreground) { try await fetchLabelPage(labelID, skipping: have) }
     }
 
     private func isBehindBackfill() async throws -> Bool {

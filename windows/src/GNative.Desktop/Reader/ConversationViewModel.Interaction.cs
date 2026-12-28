@@ -85,6 +85,11 @@ public sealed partial class ConversationViewModel
     /// <summary>Stops a load that is still running.</summary>
     public void Dispose()
     {
+        if (_provider is IConversationRefreshSource source)
+        {
+            source.ContentRefreshed -= OnContentRefreshed;
+        }
+
         _loadCancel?.Cancel();
         _loadCancel?.Dispose();
         _loadCancel = null;

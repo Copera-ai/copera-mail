@@ -232,6 +232,14 @@ struct MessageCard: View {
             if model.detailsOpen.contains(message.id) { details.padding(.top, 8) }
             MessageBodyView(model: model, message: message, index: index)
                 .padding(.top, 16)
+            if model.isLoadingBody(message.id) {
+                // Only this message waits for its body; the snippet above stays readable meanwhile.
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading message…").font(GNFont.control).foregroundStyle(GNToken.text3.color)
+                }
+                .padding(.top, 10)
+            }
             if message.quotedHTML != nil || message.quotedText != nil { quoteToggle.padding(.top, 8) }
             if message.unsubscribe != nil { extras.padding(.top, 10) }
             if !message.attachments.isEmpty {

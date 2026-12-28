@@ -45,10 +45,12 @@ extension AppServices {
                 hub.publish([account])
             }
         case let .threadsChanged(threads):
+            arrivalHub.changed(threads, account: account)
             await retireNotifications(account: account, threads: Set(threads))
             await refreshBadge()
             hub.publish([account])
         case let .newMessages(messages):
+            arrivalHub.arrived(messages.map(\.threadID), account: account)
             publishCodes(messages, account: account)
             await announce(messages, account: account)
             hub.publish([account])

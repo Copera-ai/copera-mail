@@ -1,5 +1,6 @@
 using GNative.Core.Mail;
 using GNative.Core.Model;
+using GNative.Core.Tests.Sync;
 using GNative.Core.Web;
 using GNative.Desktop.Composer;
 using GNative.Desktop.Services;
@@ -26,6 +27,74 @@ public class ReaderServicesTests
         Assert.False(message.Sender.IsMe);
         Assert.True(message.IsUnread);
         Assert.Contains("fictitious sender", message.PlainText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AThreadWhoseNewestMessageIsLocalOpensWithoutWaitingForTheNetwork()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 1, prefetch: false);
+        var (oldest, newest, key) = await TwoMessageThreadAsync(rig);
+        rig.Gmail.BodyDelay = TimeSpan.FromSeconds(2);
+        using var provider = new LiveConversationProvider(rig.Services);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var content = await provider.GetConversationAsync(key, CancellationToken.None);
+        clock.Stop();
+
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(1000), $"opened in {clock.ElapsedMilliseconds} ms");
+        var older = content.Messages.Single(message => message.Id == FakeGmailServer.Hex(oldest));
+        var latest = content.Messages.Single(message => message.Id == FakeGmailServer.Hex(newest));
+        Assert.True(older.IsLoadingBody);
+        Assert.False(latest.IsLoadingBody);
+        Assert.Contains("fictitious sender", latest.PlainText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OlderBodiesFillInAfterwardsThroughTheRefreshEvent()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 1, prefetch: false);
+        var (oldest, _, key) = await TwoMessageThreadAsync(rig);
+        using var provider = new LiveConversationProvider(rig.Services);
+        var refreshed = new TaskCompletionSource<ConversationContent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.ContentRefreshed += content => refreshed.TrySetResult(content);
+
+        _ = await provider.GetConversationAsync(key, CancellationToken.None);
+        var done = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.All(done.Messages, message => Assert.False(message.IsLoadingBody));
+        Assert.Contains("fictitious sender", done.Messages.Single(message => message.Id == FakeGmailServer.Hex(oldest)).PlainText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheReaderSwapsTheRefreshedContentInPlaceKeepingItsState()
+    {
+        await using var rig = await ServiceRig.CreateAsync(threads: 1, prefetch: false);
+        var (_, newest, key) = await TwoMessageThreadAsync(rig);
+        using var provider = new LiveConversationProvider(rig.Services);
+        using var model = new GNative.Desktop.Reader.ConversationViewModel(provider);
+        var refreshed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.ContentRefreshed += _ => refreshed.TrySetResult();
+
+        await model.LoadAsync(key);
+        var open = model.Open.ToHashSet(StringComparer.Ordinal);
+        await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ServiceRig.UntilAsync(() => Task.FromResult(model.Content is { } shown && shown.Messages.All(message => !message.IsLoadingBody)));
+
+        Assert.Equal(FakeGmailServer.Hex(newest), Assert.Single(open));
+        Assert.Equal(open, model.Open.ToHashSet(StringComparer.Ordinal));
+        Assert.IsType<GNative.Desktop.Reader.ConversationPhase.Loaded>(model.Phase);
+    }
+
+    /// <summary>A two-message thread; only the newest message's body is stored (what a thread opened from a fresh arrival looks like).</summary>
+    private static async Task<(ulong Oldest, ulong Newest, ThreadKey Key)> TwoMessageThreadAsync(ServiceRig rig)
+    {
+        // The older message is not an Inbox arrival, so the sync leaves it headers-only.
+        var oldest = rig.Gmail.Add("Plan", inbox: false, ageSeconds: 500);
+        var newest = rig.Gmail.Add("Re: Plan", thread: oldest, ageSeconds: 100);
+        _ = await rig.Services.Sync(rig.Id)!.SyncNowAsync();
+        var thread = FakeGmailServer.Hex(oldest);
+        await rig.Store.StoreBodyAsync(rig.Id, FakeGmailServer.Hex(newest), GNative.Core.Model.BodyFormat.Full, rig.Gmail.RawOf(newest));
+        return (oldest, newest, new ThreadKey(rig.Id, thread));
     }
 
     [Fact]

@@ -48,7 +48,7 @@ public sealed class ConversationDocuments
         var remote = model.RemoteContentFor(message.Id);
         var darkMode = model.DarkModeFor(message.Id);
         var quote = model.QuoteOpen.Contains(message.Id);
-        var key = new LoadKey(message.Id, remote, appearance.IsDark, darkMode, quote);
+        var key = new LoadKey(message.Id, remote, appearance.IsDark, darkMode, quote, message.IsLoadingBody, message.Html?.Length ?? -1, message.PlainText.Length, message.Inline.Count);
         if (_slots.TryGetValue(index, out var existing) && _keys[index] == key)
         {
             return existing;
@@ -85,5 +85,5 @@ public sealed class ConversationDocuments
             url, served is null ? null : new ServedMessage(Generation, served.Index, served.Document, served.Inline, served.Remote));
     }
 
-    private sealed record LoadKey(string Id, RemoteContent Remote, bool Dark, MessageDarkMode DarkMode, bool Quote);
+    private sealed record LoadKey(string Id, RemoteContent Remote, bool Dark, MessageDarkMode DarkMode, bool Quote, bool Loading, int HtmlLength, int TextLength, int InlineCount);
 }

@@ -3,6 +3,12 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.10
+
+- **Conversations open instantly (Mac and Windows)**: clicking a conversation shows what's already on your computer right away instead of first waiting for Gmail to send the older messages of the thread; those fill in by themselves a moment later, without blanking the reader.
+- **New mail is ready before you click (Mac and Windows)**: when a message arrives, the app still reads its first 16 KB to spot login codes for the alert, and then downloads the whole message right away, so opening it from the list or the alert is instant. On Mac it is also prepared for display in advance.
+- **Your clicks go first**: opening a conversation, an attachment or Show Original no longer waits behind background downloads on the Gmail connection.
+
 ## 0.6.9
 
 - **Fixed (Mac)**: a new-mail or code alert in the notch could vanish the instant it appeared if you happened to click anywhere at that moment, so you heard the sound but never saw the message. Clicks elsewhere no longer close it; it stays for the time you chose, and Esc, the close button or its actions still dismiss it.
