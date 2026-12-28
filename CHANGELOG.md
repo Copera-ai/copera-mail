@@ -3,6 +3,10 @@
 All notable changes to gnative. Each `## <version>` section is used as the
 GitHub Release notes and the in-app (Sparkle) update notes.
 
+## 0.6.9
+
+- **Fixed (Mac)**: a new-mail or code alert in the notch could vanish the instant it appeared if you happened to click anywhere at that moment, so you heard the sound but never saw the message. Clicks elsewhere no longer close it; it stays for the time you chose, and Esc, the close button or its actions still dismiss it.
+
 ## 0.6.8
 
 - **Much faster switching between conversations (Mac)**: going back to a conversation you already opened is near-instant, opening a new one no longer blanks the reader, and heavy HTML messages open several times faster, especially in dark mode. The next and previous conversations are prepared in advance when they're already on your Mac.

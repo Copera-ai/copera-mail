@@ -139,7 +139,7 @@ final class CodeIslandPanel: NSPanel {
 
 /// The island: grows out of the notch (a capsule under the menu bar without one). It shows a login code with Copy or Open Link, or a
 /// new message (sender, subject, snippet; a click opens its thread), for the time the user chose in Settings (`nil`: until dismissed).
-/// Hovering pauses the timer; a click outside or Esc leaves. Several arrivals queue and each has its turn, codes before mail; an item that
+/// Hovering pauses the timer; Esc, the close button or an action leaves (a click elsewhere never does). Several arrivals queue and each has its turn, codes before mail; an item that
 /// stays until dismissed gives way to the next arrival.
 @MainActor
 final class CodeIslandController {
@@ -433,24 +433,14 @@ final class CodeIslandController {
         panel.setFrame(CGRect(x: full.minX, y: full.maxY - height, width: full.width, height: height), display: true)
     }
 
-    // MARK: Dismissing from outside
+    // MARK: Dismissing with Esc
 
+    /// Esc while the app is active. The island is unsolicited, so a click elsewhere (another app or window) must never close it.
     private func installMonitors() {
         removeMonitors()
-        let mouse: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        // A click in another app.
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: mouse, handler: { [weak self] _ in
-            Task { @MainActor in self?.dismiss() }
-        }) { monitors.append(global) }
-        // A click in one of our windows, or Esc while the app is active.
-        if let local = NSEvent.addLocalMonitorForEvents(matching: mouse.union(.keyDown), handler: { [weak self] event in
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                if event.type == .keyDown {
-                    if event.keyCode == 53 { self.dismiss() }
-                } else if event.window !== self.panel {
-                    self.dismiss()
-                }
+                if event.keyCode == 53 { self?.dismiss() }
             }
             return event
         }) { monitors.append(local) }
